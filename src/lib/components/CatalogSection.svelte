@@ -76,8 +76,8 @@
   let loading = $state(false);
   let loadingMore = $state(false);
   let errorMsg = $state<string | null>(null);
-  let imageErrors = $state<Record<number, boolean>>({});
-  let imageLoaded = $state<Record<number, boolean>>({});
+  let imageErrors = $state<Record<string, boolean>>({});
+  let imageLoaded = $state<Record<string, boolean>>({});
 
   let spotlightWork = $derived(
     initialWorks.find((w) => w.bannerImage) ?? initialWorks[0]
@@ -163,13 +163,26 @@
       <div
         class="relative mb-10 grid grid-cols-1 overflow-hidden rounded-3xl border border-sky-300/15 bg-[#0A1428]/92 shadow-[0_24px_64px_rgba(3,10,28,0.8)] md:bg-[#0A1428]/55 md:backdrop-blur-2xl sm:mb-14 lg:grid-cols-12"
       >
-        <div class="relative aspect-[16/9] overflow-hidden lg:col-span-7 lg:aspect-auto lg:min-h-[340px]">
-          <img
-            src={spotlightWork.bannerImage || spotlightWork.coverImage || ''}
-            alt={`${spotlightWork.title} spotlight`}
-            referrerpolicy="no-referrer"
-            class="h-full w-full object-cover object-center transition-transform duration-700 hover:scale-[1.03]"
-          />
+        <div class="relative aspect-[16/9] overflow-hidden bg-[#050C1D] lg:col-span-7 lg:aspect-auto lg:min-h-[340px]">
+          {#if (spotlightWork.bannerImage || spotlightWork.coverImage)}
+            {@const spotSrc = spotlightWork.bannerImage || spotlightWork.coverImage || ''}
+            {#if !imageLoaded[spotSrc]}
+              <div class="absolute inset-0 animate-pulse bg-sky-300/10"></div>
+            {/if}
+            <img
+              use:watchImg={{
+                src: spotSrc,
+                onLoad: () => (imageLoaded[spotSrc] = true),
+                onError: () => (imageErrors[spotSrc] = true),
+              }}
+              src={spotSrc}
+              alt={`${spotlightWork.title} spotlight`}
+              loading="eager"
+              decoding="async"
+              referrerpolicy="no-referrer"
+              class="h-full w-full object-cover object-center transition-[transform,opacity] duration-700 hover:scale-[1.03] {imageLoaded[spotSrc] ? 'opacity-100' : 'opacity-0'}"
+            />
+          {/if}
           <div
             class="pointer-events-none absolute inset-0 hidden bg-gradient-to-r from-transparent via-transparent to-[#0A1428]/95 lg:block"
           ></div>
@@ -428,22 +441,23 @@
                 aria-label={`Open ${work.title}`}
                 class="block h-full w-full text-left"
               >
-                {#if !imageErrors[work.id] && work.coverImage}
-                  {#if !imageLoaded[work.id]}
+                {#if work.coverImage && !imageErrors[work.coverImage]}
+                  {@const coverSrc = work.coverImage}
+                  {#if !imageLoaded[coverSrc]}
                     <div class="absolute inset-0 animate-pulse bg-sky-300/10"></div>
                   {/if}
                   <img
                     use:watchImg={{
-                      src: work.coverImage,
-                      onLoad: () => (imageLoaded[work.id] = true),
-                      onError: () => (imageErrors[work.id] = true),
+                      src: coverSrc,
+                      onLoad: () => (imageLoaded[coverSrc] = true),
+                      onError: () => (imageErrors[coverSrc] = true),
                     }}
-                    src={work.coverImage}
+                    src={coverSrc}
                     alt=""
                     loading="lazy"
                     decoding="async"
                     referrerpolicy="no-referrer"
-                    class="h-full w-full object-cover object-center transition-[transform,opacity] duration-300 ease-out group-hover:scale-105 {imageLoaded[work.id] ? 'opacity-100' : 'opacity-0'}"
+                    class="h-full w-full object-cover object-center transition-[transform,opacity] duration-300 ease-out group-hover:scale-105 {imageLoaded[coverSrc] ? 'opacity-100' : 'opacity-0'}"
                   />
                 {:else}
                   <div

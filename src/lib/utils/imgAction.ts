@@ -22,11 +22,14 @@ export function watchImg(node: HTMLImageElement, handlers: WatchImgHandlers) {
   };
 
   const handleLoad = () => {
-    loadedForSrc = node.getAttribute('src') || '';
+    const attrSrc = node.getAttribute('src') || '';
+    if (!attrSrc) return;
+    loadedForSrc = attrSrc;
     current.onLoad();
   };
 
   const handleError = () => {
+    loadedForSrc = null;
     current.onError?.();
   };
 
@@ -36,9 +39,10 @@ export function watchImg(node: HTMLImageElement, handlers: WatchImgHandlers) {
 
   return {
     update(next: WatchImgHandlers) {
-      const prevSrc = current.src;
+      const prevSrc = current.src ?? node.getAttribute('src') ?? '';
       current = next;
-      if (prevSrc !== next.src) {
+      const nextSrc = next.src ?? node.getAttribute('src') ?? '';
+      if (prevSrc !== nextSrc) {
         loadedForSrc = null;
       }
       queueMicrotask(checkCachedLoad);

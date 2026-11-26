@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import {
     Clock,
     ExternalLink,
@@ -159,13 +160,15 @@
   }
 
   $effect(() => {
-    try {
-      localStorage.removeItem(LEGACY_SCRIPT_URL_STORAGE_KEY);
-    } catch {
-      // Ignore storage errors
-    }
+    untrack(() => {
+      try {
+        localStorage.removeItem(LEGACY_SCRIPT_URL_STORAGE_KEY);
+      } catch {
+        // Ignore storage errors
+      }
 
-    void fetchReleases(false);
+      void fetchReleases(false);
+    });
 
     const interval = setInterval(() => {
       void fetchReleases(false);
@@ -380,6 +383,7 @@
       <div class="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
         {#each visibleReleases as item (item.id)}
           {@const thumbUrl = item.episodeThumbnail}
+          {@const imgKey = thumbUrl ? `${item.id}::${thumbUrl}` : item.id}
           <article
             class="group flex flex-col overflow-hidden rounded-2xl border border-sky-300/15 bg-[#081228]/94 shadow-[0_14px_36px_rgba(3,10,28,0.6)] md:bg-[#081228]/80 md:backdrop-blur-xl transition-colors duration-200 hover:border-cyan-300/45 hover:bg-[#0B1936]/95"
           >
@@ -393,22 +397,22 @@
                 ? 'cursor-pointer'
                 : 'cursor-default'}"
             >
-              {#if thumbUrl && !imageErrors[item.id]}
-                {#if !imageLoaded[item.id]}
+              {#if thumbUrl && !imageErrors[imgKey]}
+                {#if !imageLoaded[imgKey]}
                   <div class="absolute inset-0 animate-pulse bg-sky-300/10"></div>
                 {/if}
                 <img
                   use:watchImg={{
                     src: thumbUrl,
-                    onLoad: () => (imageLoaded[item.id] = true),
-                    onError: () => (imageErrors[item.id] = true),
+                    onLoad: () => (imageLoaded[imgKey] = true),
+                    onError: () => (imageErrors[imgKey] = true),
                   }}
                   src={thumbUrl}
                   alt=""
                   loading="lazy"
                   decoding="async"
                   referrerpolicy="no-referrer"
-                  class="h-full w-full object-cover transition-[transform,opacity] duration-500 group-hover:scale-105 {imageLoaded[item.id] ? 'opacity-100' : 'opacity-0'}"
+                  class="h-full w-full object-cover transition-[transform,opacity] duration-500 group-hover:scale-105 {imageLoaded[imgKey] ? 'opacity-100' : 'opacity-0'}"
                 />
               {:else}
                 <div

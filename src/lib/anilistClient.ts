@@ -443,6 +443,74 @@ export async function fetchHomeFeedFromBrowser(
       source: sourceLabel,
     };
 
+    let artworkMapPromise:
+      | Promise<Record<
+          string,
+          {
+            titleLogo: string | null;
+            heroBackdrop: string | null;
+            bannerSrcSet: string | null;
+            heroPoster: string | null;
+          }
+        > | null>
+      | null = null;
+
+    const getArtworkMap = () => {
+      if (artworkMapPromise) return artworkMapPromise;
+      artworkMapPromise = (async () => {
+        if (trendingBase.length === 0) return null;
+        try {
+          const res = await fetch('/api/enrich/artwork', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: AbortSignal.timeout(getAdaptiveTimeoutMs(14000)),
+            body: JSON.stringify({
+              items: trendingBase.map((item) => ({
+                id: item.id,
+                title: item.title,
+                format: item.format,
+                romajiTitle: item.romajiTitle,
+              })),
+            }),
+          });
+          if (!res.ok) return null;
+          const json = (await res.json()) as {
+            artwork?: Record<
+              string,
+              {
+                titleLogo: string | null;
+                heroBackdrop: string | null;
+                bannerSrcSet: string | null;
+                heroPoster: string | null;
+              }
+            >;
+          };
+          return json.artwork ?? null;
+        } catch {
+          return null;
+        }
+      })();
+      return artworkMapPromise;
+    };
+
+    const applyArtwork = (
+      list: AnimeSummary[],
+      artworkMap: Awaited<ReturnType<typeof getArtworkMap>>
+    ): AnimeSummary[] => {
+      if (!artworkMap) return list;
+      return list.map((item) => {
+        const art = artworkMap[String(item.id)];
+        if (!art) return item;
+        return {
+          ...item,
+          titleLogo: art.titleLogo ?? item.titleLogo ?? null,
+          bannerImage: art.heroBackdrop || item.bannerImage,
+          bannerSrcSet: art.bannerSrcSet ?? item.bannerSrcSet ?? null,
+          heroPoster: item.coverImage || art.heroPoster,
+        };
+      });
+    };
+
     const runSupplementalAndArtwork = async (): Promise<HomeFeedResponse> => {
       let currentTrending = trendingBase;
       let currentSimulcasts = simulcastsBase;
@@ -503,65 +571,8 @@ export async function fetchHomeFeedFromBrowser(
         }
       })();
 
-      const artworkTask = (async (): Promise<
-        Record<
-          string,
-          {
-            titleLogo: string | null;
-            heroBackdrop: string | null;
-            bannerSrcSet: string | null;
-            heroPoster: string | null;
-          }
-        > | null
-      > => {
-        if (trendingBase.length === 0) return null;
-        try {
-          const res = await fetch('/api/enrich/artwork', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            signal: AbortSignal.timeout(getAdaptiveTimeoutMs(14000)),
-            body: JSON.stringify({
-              items: trendingBase.map((item) => ({
-                id: item.id,
-                title: item.title,
-                format: item.format,
-                romajiTitle: item.romajiTitle,
-              })),
-            }),
-          });
-          if (!res.ok) return null;
-          const json = (await res.json()) as {
-            artwork?: Record<
-              string,
-              {
-                titleLogo: string | null;
-                heroBackdrop: string | null;
-                bannerSrcSet: string | null;
-                heroPoster: string | null;
-              }
-            >;
-          };
-          return json.artwork ?? null;
-        } catch {
-          return null;
-        }
-      })();
-
-      const [, artworkMap] = await Promise.all([countdownTask, artworkTask]);
-
-      if (artworkMap) {
-        currentTrending = currentTrending.map((item) => {
-          const art = artworkMap[String(item.id)];
-          if (!art) return item;
-          return {
-            ...item,
-            titleLogo: art.titleLogo ?? item.titleLogo ?? null,
-            bannerImage: art.heroBackdrop || item.bannerImage,
-            bannerSrcSet: art.bannerSrcSet ?? item.bannerSrcSet ?? null,
-            heroPoster: item.coverImage || art.heroPoster,
-          };
-        });
-      }
+      const [, artworkMap] = await Promise.all([countdownTask, getArtworkMap()]);
+      currentTrending = applyArtwork(currentTrending, artworkMap);
 
       const enrichedPayload: HomeFeedResponse = {
         trending: currentTrending,
@@ -575,14 +586,40 @@ export async function fetchHomeFeedFromBrowser(
       return enrichedPayload;
     };
 
-    // Progressive mode when caller supplies onArtworkReady: return base lists immediately so slow connections render instantly!
+    const existingSwr = readSwrCache<HomeFeedResponse>(swrKey, 7 * 24 * 60 * 60 * 1000);
+    const hasEnrichedSwr = Boolean(
+      existingSwr?.trending?.some((t) => Boolean(t.titleLogo || t.bannerSrcSet))
+    );
+
+    if (onArtworkReady && hasEnrichedSwr) {
+      // UI already displays enriched SWR snapshot immediately; settle full refresh before notifying so hero never flickers back to un-enriched images
+      return runSupplementalAndArtwork();
+    }
+
     if (onArtworkReady) {
-      setClientCached(cacheKey, basePayload, 30 * 1000);
-      writeSwrCache(swrKey, basePayload);
+      // Cold load: wait briefly (up to 2.5s) for artwork enrichment so the hero mounts directly with the final image & logo without double-downloading
+      const artworkPromise = getArtworkMap();
+      const timedArtwork = await Promise.race([
+        artworkPromise,
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+      ]);
+
+      const initialPayload: HomeFeedResponse = timedArtwork
+        ? {
+            ...basePayload,
+            trending: applyArtwork(trendingBase, timedArtwork),
+          }
+        : basePayload;
+
+      setClientCached(cacheKey, initialPayload, timedArtwork ? CLIENT_CACHE_TTL_MS : 30 * 1000);
+      if (timedArtwork) {
+        writeSwrCache(swrKey, initialPayload);
+      }
+
       void runSupplementalAndArtwork().then((enriched) => {
         onArtworkReady(enriched.trending, enriched.simulcasts);
       });
-      return basePayload;
+      return initialPayload;
     }
 
     return runSupplementalAndArtwork();
@@ -1953,6 +1990,8 @@ async function resolveBatchReleasesFromBrowser(
   const pass3Results =
     pass3Queries.length > 0 ? await runBrowserAliasedSearchBatch(pass3Queries) : {};
 
+  const unresolvedForClix: typeof uncached = [];
+
   for (const item of uncached) {
     const candidates =
       (pass1Results[item.alias]?.length ?? 0) > 0
@@ -1962,8 +2001,7 @@ async function resolveBatchReleasesFromBrowser(
           : pass3Results[item.alias] ?? [];
 
     if (candidates.length === 0) {
-      setClientCached(item.cacheKey, null, 2 * 60 * 1000);
-      resolvedMap.set(item.key, null);
+      unresolvedForClix.push(item);
       continue;
     }
 
@@ -1976,6 +2014,79 @@ async function resolveBatchReleasesFromBrowser(
     );
     setClientCached(item.cacheKey, best, 6 * 60 * 60 * 1000);
     resolvedMap.set(item.key, best);
+  }
+
+  if (unresolvedForClix.length > 0) {
+    const clixIndex = await loadClixIndex();
+    const clixNodes = clixIndex ? Object.entries(clixIndex.n) : [];
+    const normTitle = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+    for (const item of unresolvedForClix) {
+      const targetNorm = normTitle(sanitizeAniListSearchString(item.animeTitle) || item.animeTitle);
+      let clixBest: ResolvedReleaseSeries | null = null;
+      if (targetNorm.length >= 3 && clixNodes.length > 0) {
+        let bestScore = -1;
+        for (const [malIdStr, tuple] of clixNodes) {
+          const malId = Number(malIdStr);
+          if (!Number.isInteger(malId) || malId <= 0) continue;
+          const [anilistId, titleEn, titleRo, format, , , , year, avgScore, coverPath] = tuple;
+          const enNorm = normTitle(titleEn || '');
+          const roNorm = normTitle(titleRo || '');
+          let matchScore = 0;
+          if (enNorm === targetNorm || roNorm === targetNorm) {
+            matchScore = 100;
+          } else if (
+            targetNorm.length >= 5 &&
+            ((enNorm && (enNorm.includes(targetNorm) || targetNorm.includes(enNorm))) ||
+              (roNorm && (roNorm.includes(targetNorm) || targetNorm.includes(roNorm))))
+          ) {
+            matchScore = 60;
+          }
+          if (matchScore === 0) continue;
+          if (item.yearHint && year === item.yearHint) matchScore += 25;
+          if (matchScore > bestScore) {
+            bestScore = matchScore;
+            const cover =
+              coverPath && coverPath.startsWith('http')
+                ? coverPath
+                : coverPath
+                  ? `https://cdn.myanimelist.net/images/anime/${coverPath}`
+                  : null;
+            const struct = extractSeriesStructure(
+              titleEn || null,
+              titleRo || titleEn || item.animeTitle,
+              item.seasonNumber,
+              item.partNumber
+            );
+            clixBest = {
+              anime: {
+                id: malId,
+                anilistId: anilistId || null,
+                title: (titleEn || titleRo || item.animeTitle).trim(),
+                romajiTitle: titleRo || titleEn || item.animeTitle,
+                coverImage: cover,
+                bannerImage: null,
+                coverColor: null,
+                format: format || 'TV',
+                averageScore: avgScore || null,
+                seasonYear: year || null,
+                studios: [],
+              },
+              mainSeriesTitle: struct.mainSeriesTitle || titleEn || titleRo || item.animeTitle,
+              seasonLabel:
+                item.seasonNumber && item.seasonNumber > 1
+                  ? `Season ${item.seasonNumber}`
+                  : struct.seasonLabel,
+              partLabel: item.partNumber ? `Part ${item.partNumber}` : struct.partLabel,
+              resolvedSeasonNum: struct.resolvedSeasonNum,
+              streamingEpisodes: [],
+            };
+          }
+        }
+      }
+      setClientCached(item.cacheKey, clixBest, clixBest ? 60 * 60 * 1000 : 2 * 60 * 1000);
+      resolvedMap.set(item.key, clixBest);
+    }
   }
 
   return resolvedMap;

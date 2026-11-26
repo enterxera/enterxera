@@ -83,12 +83,14 @@
   let enrichingEpisodes = $state(false);
   let seasonEpisodesError = $state<string | null>(null);
   let copiedShare = $state(false);
-  let bannerFailed = $state(false);
-  let bannerLoaded = $state(false);
-  let posterFailed = $state(false);
-  let posterLoaded = $state(false);
-  let logoFailed = $state(false);
-  let logoLoaded = $state(false);
+  let bannerFailedMap = $state<Record<string, boolean>>({});
+  let bannerLoadedMap = $state<Record<string, boolean>>({});
+  let posterFailedMap = $state<Record<string, boolean>>({});
+  let posterLoadedMap = $state<Record<string, boolean>>({});
+  let logoFailedMap = $state<Record<string, boolean>>({});
+  let logoLoadedMap = $state<Record<string, boolean>>({});
+  let episodeLoadedMap = $state<Record<string, boolean>>({});
+  let episodeFailedMap = $state<Record<string, boolean>>({});
   let personalNote = $state('');
   let noteSaved = $state(false);
   let seasonRequestSeq = 0;
@@ -150,12 +152,14 @@
     loadingSeasonEpisodes = false;
     enrichingEpisodes = true;
     seasonEpisodesError = null;
-    bannerFailed = false;
-    bannerLoaded = false;
-    posterFailed = false;
-    posterLoaded = false;
-    logoFailed = false;
-    logoLoaded = false;
+    bannerFailedMap = {};
+    bannerLoadedMap = {};
+    posterFailedMap = {};
+    posterLoadedMap = {};
+    logoFailedMap = {};
+    logoLoadedMap = {};
+    episodeLoadedMap = {};
+    episodeFailedMap = {};
     personalNote = loadNoteForId(id);
     noteSaved = false;
 
@@ -618,15 +622,15 @@
         {@const detailPosterSrc = detail.heroPoster || detail.coverImage}
         <div class="relative min-h-[560px] w-full lg:min-h-[640px]">
           <!-- Crisp GPU-composited hero backdrop -->
-          {#if !bannerFailed && detailBannerSrc}
-            {#if !bannerLoaded}
+          {#if detailBannerSrc && !bannerFailedMap[detailBannerSrc]}
+            {#if !bannerLoadedMap[detailBannerSrc]}
               <div class="absolute inset-0 animate-pulse bg-[#081228]"></div>
             {/if}
             <img
               use:watchImg={{
                 src: detailBannerSrc,
-                onLoad: () => (bannerLoaded = true),
-                onError: () => (bannerFailed = true),
+                onLoad: () => (bannerLoadedMap[detailBannerSrc] = true),
+                onError: () => (bannerFailedMap[detailBannerSrc] = true),
               }}
               src={detailBannerSrc}
               srcset={detail.bannerImage && detail.bannerSrcSet ? detail.bannerSrcSet : undefined}
@@ -636,7 +640,7 @@
               alt={`${detail.title} hero backdrop`}
               decoding="async"
               referrerpolicy="no-referrer"
-              class="animate-ken-burns gpu-layer absolute inset-0 h-full w-full object-cover object-center transition-opacity duration-300 {bannerLoaded ? 'opacity-55' : 'opacity-0'}"
+              class="animate-ken-burns gpu-layer absolute inset-0 h-full w-full object-cover object-center transition-opacity duration-300 {bannerLoadedMap[detailBannerSrc] ? 'opacity-55' : 'opacity-0'}"
             />
           {:else}
             <div
@@ -695,22 +699,22 @@
               <!-- Floating Crisp Poster -->
               <div class="flex items-end gap-5 lg:block lg:shrink-0">
                 <div class="relative aspect-[2/3] w-28 shrink-0 overflow-hidden rounded-2xl border border-sky-300/25 bg-[#08132B] shadow-[0_24px_60px_rgba(2,10,30,0.9)] sm:w-36 lg:w-56">
-                  {#if !posterFailed && detailPosterSrc}
-                    {#if !posterLoaded}
+                  {#if detailPosterSrc && !posterFailedMap[detailPosterSrc]}
+                    {#if !posterLoadedMap[detailPosterSrc]}
                       <div class="absolute inset-0 animate-pulse bg-sky-300/12"></div>
                     {/if}
                     <img
                       use:watchImg={{
                         src: detailPosterSrc,
-                        onLoad: () => (posterLoaded = true),
-                        onError: () => (posterFailed = true),
+                        onLoad: () => (posterLoadedMap[detailPosterSrc] = true),
+                        onError: () => (posterFailedMap[detailPosterSrc] = true),
                       }}
                       src={detailPosterSrc}
                       alt=""
                       loading="eager"
                       decoding="async"
                       referrerpolicy="no-referrer"
-                      class="h-full w-full object-cover transition-opacity duration-200 {posterLoaded ? 'opacity-100' : 'opacity-0'}"
+                      class="h-full w-full object-cover transition-opacity duration-200 {posterLoadedMap[detailPosterSrc] ? 'opacity-100' : 'opacity-0'}"
                     />
                   {:else}
                     <div
@@ -727,22 +731,23 @@
                   <div class="text-xs font-bold tracking-wider text-[#38BDF8] uppercase">
                     {detail.studios[0] ?? detail.format}
                   </div>
-                  {#if detail.titleLogo && !logoFailed}
+                  {#if detail.titleLogo && !logoFailedMap[detail.titleLogo]}
+                    {@const mobLogoUrl = detail.titleLogo}
                     <h1 class="sr-only">{detail.title}</h1>
                     <div class="relative mt-2 min-h-[48px]">
-                      {#if !logoLoaded}
+                      {#if !logoLoadedMap[mobLogoUrl]}
                         <div class="h-12 w-48 max-w-full animate-pulse rounded-lg bg-sky-300/15"></div>
                       {/if}
                       <img
                         use:watchImg={{
-                          src: detail.titleLogo,
-                          onLoad: () => (logoLoaded = true),
-                          onError: () => (logoFailed = true),
+                          src: mobLogoUrl,
+                          onLoad: () => (logoLoadedMap[mobLogoUrl] = true),
+                          onError: () => (logoFailedMap[mobLogoUrl] = true),
                         }}
-                        src={detail.titleLogo}
+                        src={mobLogoUrl}
                         alt=""
                         referrerpolicy="no-referrer"
-                        class="exe-carved-logo gpu-layer max-h-20 w-auto max-w-[220px] object-contain object-left transition-opacity duration-200 sm:max-h-24 sm:max-w-[280px] {logoLoaded ? 'opacity-100' : 'absolute inset-0 opacity-0'}"
+                        class="exe-carved-logo gpu-layer max-h-20 w-auto max-w-[220px] object-contain object-left transition-opacity duration-200 sm:max-h-24 sm:max-w-[280px] {logoLoadedMap[mobLogoUrl] ? 'opacity-100' : 'absolute inset-0 opacity-0'}"
                       />
                     </div>
                     {#if titleParts?.seasonPart}
@@ -787,23 +792,24 @@
                     </div>
                   {/if}
 
-                  {#if detail.titleLogo && !logoFailed}
+                  {#if detail.titleLogo && !logoFailedMap[detail.titleLogo]}
+                    {@const deskLogoUrl = detail.titleLogo}
                     <div in:fly={{ y: 14, duration: 300 }} class="mt-3">
                       <h1 class="sr-only">{detail.title}</h1>
                       <div class="relative min-h-[56px]">
-                        {#if !logoLoaded}
+                        {#if !logoLoadedMap[deskLogoUrl]}
                           <div class="h-14 w-72 max-w-full animate-pulse rounded-xl bg-sky-300/15"></div>
                         {/if}
                         <img
                           use:watchImg={{
-                            src: detail.titleLogo,
-                            onLoad: () => (logoLoaded = true),
-                            onError: () => (logoFailed = true),
+                            src: deskLogoUrl,
+                            onLoad: () => (logoLoadedMap[deskLogoUrl] = true),
+                            onError: () => (logoFailedMap[deskLogoUrl] = true),
                           }}
-                          src={detail.titleLogo}
+                          src={deskLogoUrl}
                           alt=""
                           referrerpolicy="no-referrer"
-                          class="exe-carved-logo gpu-layer max-h-28 w-auto max-w-[440px] object-contain object-left transition-opacity duration-200 {logoLoaded ? 'opacity-100' : 'absolute inset-0 opacity-0'}"
+                          class="exe-carved-logo gpu-layer max-h-28 w-auto max-w-[440px] object-contain object-left transition-opacity duration-200 {logoLoadedMap[deskLogoUrl] ? 'opacity-100' : 'absolute inset-0 opacity-0'}"
                         />
                       </div>
                       {#if titleParts?.seasonPart}
@@ -1593,14 +1599,23 @@
                   : 'border-sky-300/15 bg-[#09152E]/85 hover:border-emerald-300/55'}"
               >
                 <div class="relative aspect-[16/9] w-full overflow-hidden bg-[#040814]">
-                  {#if ep.thumbnail}
+                  {#if ep.thumbnail && !episodeFailedMap[ep.thumbnail]}
+                    {@const epThumb = ep.thumbnail}
+                    {#if !episodeLoadedMap[epThumb]}
+                      <div class="absolute inset-0 animate-pulse bg-sky-300/10"></div>
+                    {/if}
                     <img
-                      src={ep.thumbnail}
+                      use:watchImg={{
+                        src: epThumb,
+                        onLoad: () => (episodeLoadedMap[epThumb] = true),
+                        onError: () => (episodeFailedMap[epThumb] = true),
+                      }}
+                      src={epThumb}
                       alt={ep.title}
                       loading="lazy"
                       decoding="async"
                       referrerpolicy="no-referrer"
-                      class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                      class="h-full w-full object-cover transition-[transform,opacity] duration-300 group-hover:scale-105 {episodeLoadedMap[epThumb] ? 'opacity-100' : 'opacity-0'}"
                     />
                   {:else}
                     <div class="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#0F2347] to-[#040814]">
@@ -1660,14 +1675,23 @@
                 class="gpu-layer group flex flex-col overflow-hidden rounded-2xl border border-sky-300/15 bg-[#09152E]/85 transition-transform duration-200 ease-out hover:-translate-y-1 hover:border-cyan-300/45"
               >
                 <div class="relative aspect-[16/9] w-full overflow-hidden bg-[#040814]">
-                  {#if ep.thumbnail}
+                  {#if ep.thumbnail && !episodeFailedMap[ep.thumbnail]}
+                    {@const epThumbOut = ep.thumbnail}
+                    {#if !episodeLoadedMap[epThumbOut]}
+                      <div class="absolute inset-0 animate-pulse bg-sky-300/10"></div>
+                    {/if}
                     <img
-                      src={ep.thumbnail}
+                      use:watchImg={{
+                        src: epThumbOut,
+                        onLoad: () => (episodeLoadedMap[epThumbOut] = true),
+                        onError: () => (episodeFailedMap[epThumbOut] = true),
+                      }}
+                      src={epThumbOut}
                       alt={ep.title}
                       loading="lazy"
                       decoding="async"
                       referrerpolicy="no-referrer"
-                      class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                      class="h-full w-full object-cover transition-[transform,opacity] duration-300 group-hover:scale-105 {episodeLoadedMap[epThumbOut] ? 'opacity-100' : 'opacity-0'}"
                     />
                   {:else}
                     <div class="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#0F2347] to-[#040814]">

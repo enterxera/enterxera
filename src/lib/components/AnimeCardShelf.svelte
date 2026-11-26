@@ -30,8 +30,8 @@
   }: Props = $props();
 
   let railEl: HTMLDivElement | undefined = $state();
-  let imageErrors = $state<Record<number, boolean>>({});
-  let imageLoaded = $state<Record<number, boolean>>({});
+  let imageErrors = $state<Record<string, boolean>>({});
+  let imageLoaded = $state<Record<string, boolean>>({});
 
   function scrollRail(direction: -1 | 1) {
     if (!railEl) return;
@@ -94,22 +94,23 @@
                 aria-label={`Open ${work.title}`}
                 class="block h-full w-full text-left"
               >
-                {#if !imageErrors[work.id] && work.coverImage}
-                  {#if !imageLoaded[work.id]}
+                {#if work.coverImage && !imageErrors[work.coverImage]}
+                  {@const coverSrc = work.coverImage}
+                  {#if !imageLoaded[coverSrc]}
                     <div class="absolute inset-0 animate-pulse bg-sky-300/10"></div>
                   {/if}
                   <img
                     use:watchImg={{
-                      src: work.coverImage,
-                      onLoad: () => (imageLoaded[work.id] = true),
-                      onError: () => (imageErrors[work.id] = true),
+                      src: coverSrc,
+                      onLoad: () => (imageLoaded[coverSrc] = true),
+                      onError: () => (imageErrors[coverSrc] = true),
                     }}
-                    src={work.coverImage}
+                    src={coverSrc}
                     alt=""
                     loading="lazy"
                     decoding="async"
                     referrerpolicy="no-referrer"
-                    class="h-full w-full object-cover object-center transition-[transform,opacity] duration-300 ease-out group-hover:scale-105 {imageLoaded[work.id] ? 'opacity-100' : 'opacity-0'}"
+                    class="h-full w-full object-cover object-center transition-[transform,opacity] duration-300 ease-out group-hover:scale-105 {imageLoaded[coverSrc] ? 'opacity-100' : 'opacity-0'}"
                   />
                 {:else}
                   <div

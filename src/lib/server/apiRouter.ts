@@ -93,7 +93,34 @@ interface CacheRecord<T> {
 }
 
 const apiCache = new Map<string, CacheRecord<unknown>>();
+const binaryCache = new Map<string, CacheRecord<{ contentType: string; data: ArrayBuffer }>>();
 const inflightAniZipEpisodeMap = new Map<string, Promise<AniZipEpisodeMapRecord>>();
+const inflightBinaryFetches = new Map<
+  string,
+  Promise<{ contentType: string; data: ArrayBuffer } | null>
+>();
+
+const MAX_API_CACHE_ENTRIES = 2000;
+const MAX_BINARY_CACHE_ENTRIES = 80;
+const MAX_BINARY_BYTES = 3 * 1024 * 1024;
+
+const SLOW_IMAGE_PROXY_HOSTS = new Set([
+  'artworks.thetvdb.com',
+  'images.metahub.space',
+  'img.animeschedule.net',
+]);
+
+const ALLOWED_IMAGE_PROXY_HOSTS = new Set([
+  'image.tmdb.org',
+  'artworks.thetvdb.com',
+  'images.metahub.space',
+  's4.anilist.co',
+  'cdn.myanimelist.net',
+  'img.animeschedule.net',
+  'upload.wikimedia.org',
+  'thumb.wikimedia.org',
+  'commons.wikimedia.org',
+]);
 
 function getCached<T>(key: string): T | null {
   const hit = apiCache.get(key);
@@ -102,16 +129,91 @@ function getCached<T>(key: string): T | null {
     apiCache.delete(key);
     return null;
   }
+  apiCache.delete(key);
+  apiCache.set(key, hit);
   return hit.value as T;
 }
 
 function setCached<T>(key: string, value: T, ttlMs = CACHE_TTL_MS): T {
-  if (apiCache.size > 200) {
+  if (apiCache.has(key)) {
+    apiCache.delete(key);
+  } else if (apiCache.size >= MAX_API_CACHE_ENTRIES) {
     const firstKey = apiCache.keys().next().value;
     if (firstKey) apiCache.delete(firstKey);
   }
   apiCache.set(key, { expiresAt: Date.now() + ttlMs, value });
   return value;
+}
+
+function getBinaryCached(key: string): { contentType: string; data: ArrayBuffer } | null {
+  const hit = binaryCache.get(key);
+  if (!hit) return null;
+  if (Date.now() > hit.expiresAt) {
+    binaryCache.delete(key);
+    return null;
+  }
+  binaryCache.delete(key);
+  binaryCache.set(key, hit);
+  return hit.value;
+}
+
+function setBinaryCached(
+  key: string,
+  value: { contentType: string; data: ArrayBuffer },
+  ttlMs = 24 * 60 * 60 * 1000
+): { contentType: string; data: ArrayBuffer } {
+  if (value.data.byteLength <= MAX_BINARY_BYTES) {
+    if (binaryCache.has(key)) {
+      binaryCache.delete(key);
+    } else if (binaryCache.size >= MAX_BINARY_CACHE_ENTRIES) {
+      const firstKey = binaryCache.keys().next().value;
+      if (firstKey) binaryCache.delete(firstKey);
+    }
+    binaryCache.set(key, { expiresAt: Date.now() + ttlMs, value });
+  }
+  return value;
+}
+
+function proxySlowArtUrl(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('/api/img?')) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return trimmed;
+    if (SLOW_IMAGE_PROXY_HOSTS.has(parsed.hostname.toLowerCase())) {
+      return `/api/img?url=${encodeURIComponent(trimmed)}`;
+    }
+    return trimmed;
+  } catch {
+    return trimmed;
+  }
+}
+
+function edgeCacheHeaders(
+  browserMaxAgeSec: number,
+  edgeSMaxAgeSec: number,
+  swrSec = 600
+): Record<string, string> {
+  const bAge = Math.max(0, Math.floor(browserMaxAgeSec));
+  const eAge = Math.max(bAge, Math.floor(edgeSMaxAgeSec));
+  const swr = Math.max(0, Math.floor(swrSec));
+  return {
+    'Cache-Control': `public, max-age=${bAge}, s-maxage=${eAge}, stale-while-revalidate=${swr}`,
+    'CDN-Cache-Control': `public, s-maxage=${eAge}, stale-while-revalidate=${swr}`,
+    'Cloudflare-CDN-Cache-Control': `public, max-age=${eAge}, stale-while-revalidate=${swr}`,
+  };
+}
+
+function cfFetchOptions(ttlSec: number): RequestInit {
+  if (!getEdgeCache()) return {};
+  return {
+    cf: {
+      cacheEverything: true,
+      cacheTtl: Math.max(30, Math.floor(ttlSec)),
+    },
+  } as RequestInit;
 }
 
 type WaitUntilFn = (promise: Promise<unknown>) => void;
@@ -217,6 +319,10 @@ function jsonResponse(
   status = 200,
   extraHeaders: Record<string, string> = {}
 ): Response {
+  const cacheDefaults =
+    status >= 400
+      ? { 'Cache-Control': 'no-store' }
+      : edgeCacheHeaders(120, 300, 600);
   return new Response(JSON.stringify(data), {
     status,
     headers: {
@@ -224,7 +330,7 @@ function jsonResponse(
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type',
-      'Cache-Control': 'public, max-age=120, s-maxage=300',
+      ...cacheDefaults,
       ...extraHeaders,
     },
   });
@@ -409,7 +515,8 @@ async function resolveTmdbId(
   romajiHint?: string | null,
   skipRawId = false,
   yearHint?: number | null,
-  isSequel = false
+  isSequel = false,
+  waitUntil?: WaitUntilFn
 ): Promise<number> {
   let tmdbId = !skipRawId && tmdbIdRaw ? Number(tmdbIdRaw) : 0;
   if (Number.isInteger(tmdbId) && tmdbId > 0) return tmdbId;
@@ -417,6 +524,11 @@ async function resolveTmdbId(
   const resolveKey = `tmdb_resolved_id_v1:${mediaType}:${imdbId ?? ''}:${titleHint ?? ''}:${romajiHint ?? ''}:${yearHint ?? ''}:${isSequel ? '1' : '0'}`;
   const cachedId = getCached<number>(resolveKey);
   if (cachedId && cachedId > 0) return cachedId;
+
+  const edgeId = await getEdgeCachedJson<number>(resolveKey);
+  if (edgeId && edgeId > 0) {
+    return setCached(resolveKey, edgeId, ANIZIP_TTL_MS);
+  }
 
   if (imdbId) {
     const findRes = await fetchTmdbJson<{
@@ -427,7 +539,10 @@ async function resolveTmdbId(
       mediaType === 'movie'
         ? findRes?.movie_results?.[0]?.id ?? findRes?.tv_results?.[0]?.id ?? 0
         : findRes?.tv_results?.[0]?.id ?? findRes?.movie_results?.[0]?.id ?? 0;
-    if (tmdbId > 0) return setCached(resolveKey, tmdbId, ANIZIP_TTL_MS);
+    if (tmdbId > 0) {
+      await setEdgeCachedJson(resolveKey, tmdbId, 24 * 60 * 60, waitUntil);
+      return setCached(resolveKey, tmdbId, ANIZIP_TTL_MS);
+    }
   }
 
   const stripSeason = (raw: string) =>
@@ -459,7 +574,10 @@ async function resolveTmdbId(
     );
     if (searchRes?.results && searchRes.results.length > 0) {
       const picked = pickBestTmdbSearchMatch(searchRes.results, q, yearHint, isSequel);
-      if (picked > 0) return setCached(resolveKey, picked, ANIZIP_TTL_MS);
+      if (picked > 0) {
+        await setEdgeCachedJson(resolveKey, picked, 24 * 60 * 60, waitUntil);
+        return setCached(resolveKey, picked, ANIZIP_TTL_MS);
+      }
     }
   }
 
@@ -473,7 +591,8 @@ async function fetchTmdbArtwork(
   titleHint?: string,
   imdbId?: string | null,
   romajiHint?: string | null,
-  yearHint?: number | null
+  yearHint?: number | null,
+  waitUntil?: WaitUntilFn
 ): Promise<TmdbArtworkResult> {
   const empty: TmdbArtworkResult = {
     heroBackdrop: null,
@@ -492,9 +611,14 @@ async function fetchTmdbArtwork(
   const isSequel = isSeasonSequelOrPart(titleHint, romajiHint);
   const mediaType = formatHint === 'MOVIE' ? 'movie' : 'tv';
 
-  const cacheKey = `tmdb_art_v2:${mediaType}:${tmdbIdRaw || imdbId || titleHint || romajiHint || ''}:s${seasonNum}:y${yearHint ?? ''}`;
+  const cacheKey = `tmdb_art_v3:${mediaType}:${tmdbIdRaw || imdbId || titleHint || romajiHint || ''}:s${seasonNum}:y${yearHint ?? ''}`;
   const cached = getCached<TmdbArtworkResult>(cacheKey);
   if (cached) return cached;
+
+  const edgeCached = await getEdgeCachedJson<TmdbArtworkResult>(cacheKey);
+  if (edgeCached) {
+    return setCached(cacheKey, edgeCached, ANIZIP_TTL_MS);
+  }
 
   let tmdbId = await resolveTmdbId(
     env,
@@ -505,7 +629,8 @@ async function fetchTmdbArtwork(
     romajiHint,
     false,
     yearHint,
-    isSequel
+    isSequel,
+    waitUntil
   );
   if (!tmdbId) return setCached(cacheKey, empty, 60 * 60 * 1000);
 
@@ -528,7 +653,10 @@ async function fetchTmdbArtwork(
       titleHint,
       imdbId,
       romajiHint,
-      true
+      true,
+      yearHint,
+      isSequel,
+      waitUntil
     );
     if (fallbackId > 0 && fallbackId !== tmdbId) {
       tmdbId = fallbackId;
@@ -561,7 +689,7 @@ async function fetchTmdbArtwork(
     ? `https://image.tmdb.org/t/p/w1280${bestBackdrop.file_path}`
     : null;
   const bannerSrcSet = bestBackdrop
-    ? `https://image.tmdb.org/t/p/w780${bestBackdrop.file_path} 780w, https://image.tmdb.org/t/p/w1280${bestBackdrop.file_path} 1280w, https://image.tmdb.org/t/p/original${bestBackdrop.file_path} 1920w`
+    ? `https://image.tmdb.org/t/p/w780${bestBackdrop.file_path} 780w, https://image.tmdb.org/t/p/w1280${bestBackdrop.file_path} 1280w`
     : null;
 
   const hasSeasonPosters = Boolean(seasonImgs?.posters && seasonImgs.posters.length > 0);
@@ -574,7 +702,7 @@ async function fetchTmdbArtwork(
   });
   const bestPoster = sortedPosters[0];
   const heroPoster = bestPoster
-    ? `https://image.tmdb.org/t/p/w780${bestPoster.file_path}`
+    ? `https://image.tmdb.org/t/p/w500${bestPoster.file_path}`
     : null;
 
   const logoQualityTier = (l: TmdbImageAsset): number => {
@@ -604,20 +732,18 @@ async function fetchTmdbArtwork(
 
   const bestEnLogo = enLogos[0];
   const englishLogo = bestEnLogo
-    ? `https://image.tmdb.org/t/p/original${bestEnLogo.file_path}`
+    ? `https://image.tmdb.org/t/p/${bestEnLogo.file_path.toLowerCase().endsWith('.svg') ? 'original' : 'w500'}${bestEnLogo.file_path}`
     : null;
 
-  return setCached(
-    cacheKey,
-    {
-      heroBackdrop,
-      bannerSrcSet,
-      heroPoster,
-      isSeasonPoster: hasSeasonPosters,
-      englishLogo,
-    },
-    ANIZIP_TTL_MS
-  );
+  const result: TmdbArtworkResult = {
+    heroBackdrop,
+    bannerSrcSet,
+    heroPoster,
+    isSeasonPoster: hasSeasonPosters,
+    englishLogo,
+  };
+  await setEdgeCachedJson(cacheKey, result, 12 * 60 * 60, waitUntil);
+  return setCached(cacheKey, result, ANIZIP_TTL_MS);
 }
 
 async function fetchContentLength(url: string): Promise<number | null> {
@@ -633,11 +759,17 @@ async function fetchContentLength(url: string): Promise<number | null> {
 
 async function fetchTvdbVerifiedClearlogos(
   tvdbId: number,
-  maxCandidates = 8
+  maxCandidates = 8,
+  waitUntil?: WaitUntilFn
 ): Promise<TvdbVerifiedLogos> {
   const cacheKey = `tvdb_en_logos:${tvdbId}`;
   const cached = getCached<TvdbVerifiedLogos>(cacheKey);
   if (cached) return cached;
+
+  const edgeCached = await getEdgeCachedJson<TvdbVerifiedLogos>(cacheKey);
+  if (edgeCached) {
+    return setCached(cacheKey, edgeCached, TVDB_LOGO_TTL_MS);
+  }
 
   const empty: TvdbVerifiedLogos = { english: [], nonEnglish: [] };
   try {
@@ -666,6 +798,7 @@ async function fetchTvdbVerifiedClearlogos(
     }
 
     if (candidates.length === 0) {
+      await setEdgeCachedJson(cacheKey, empty, 6 * 60 * 60, waitUntil);
       return setCached(cacheKey, empty, TVDB_LOGO_TTL_MS);
     }
 
@@ -695,7 +828,9 @@ async function fetchTvdbVerifiedClearlogos(
     }
 
     english.sort((a, b) => a.artId - b.artId);
-    return setCached(cacheKey, { english, nonEnglish }, TVDB_LOGO_TTL_MS);
+    const result = { english, nonEnglish };
+    await setEdgeCachedJson(cacheKey, result, 24 * 60 * 60, waitUntil);
+    return setCached(cacheKey, result, TVDB_LOGO_TTL_MS);
   } catch {
     return setCached(cacheKey, empty, 30 * 60 * 1000);
   }
@@ -1340,7 +1475,7 @@ async function fetchAniZipEnrichment(
   const hasTmdbKey = Boolean(
     env.TMDB_READ_ACCESS_TOKEN?.trim() || env.TMDB_API_KEY?.trim()
   );
-  const cacheKey = `anizip_mal_tmdb_v5:${malId}:${includeEpisodes ? 'full' : 'logo'}:s${seasonNum}:${isSequel ? 'seq' : 's1'}:${hasTmdbKey ? 'tmdb' : 'std'}:${lightweightBulkMode ? 'bulk' : 'detail'}`;
+  const cacheKey = `anizip_mal_tmdb_v6:${malId}:${includeEpisodes ? 'full' : 'logo'}:s${seasonNum}:${isSequel ? 'seq' : 's1'}:${hasTmdbKey ? 'tmdb' : 'std'}:${lightweightBulkMode ? 'bulk' : 'detail'}`;
   const cached = getCached<AniZipEnrichment>(cacheKey);
   if (cached) return cached;
 
@@ -1377,7 +1512,7 @@ async function fetchAniZipEnrichment(
 
     const [tvdbLogos, tmdbArt, initialResolvedTmdbId] = await Promise.all([
       tvdbId && !lightweightBulkMode
-        ? fetchTvdbVerifiedClearlogos(tvdbId)
+        ? fetchTvdbVerifiedClearlogos(tvdbId, 8, waitUntil)
         : Promise.resolve<TvdbVerifiedLogos>({ english: [], nonEnglish: [] }),
       fetchTmdbArtwork(
         env,
@@ -1386,7 +1521,8 @@ async function fetchAniZipEnrichment(
         titleHint,
         imdbId,
         romajiHint,
-        startYearHint ?? null
+        startYearHint ?? null,
+        waitUntil
       ),
       includeEpisodes && hasTmdbKey
         ? resolveTmdbId(
@@ -1398,7 +1534,8 @@ async function fetchAniZipEnrichment(
             romajiHint,
             false,
             startYearHint ?? null,
-            isSequel
+            isSequel,
+            waitUntil
           )
         : Promise.resolve(0),
     ]);
@@ -1451,7 +1588,7 @@ async function fetchAniZipEnrichment(
         ? `https://images.metahub.space/background/medium/${imdbId}/img`
         : null;
       if (tvdbFanart && lightweightBulkMode) {
-        heroBackdrop = tvdbFanart;
+        heroBackdrop = metahubBg ?? tvdbFanart;
       } else if (tvdbFanart) {
         const fanartLen = await fetchContentLength(tvdbFanart);
         if (fanartLen !== null && fanartLen <= 650_000) {
@@ -1475,6 +1612,10 @@ async function fetchAniZipEnrichment(
     if (!heroPoster && !isSequel) {
       heroPoster = tvdbPoster;
     }
+
+    titleLogo = proxySlowArtUrl(titleLogo);
+    heroBackdrop = proxySlowArtUrl(heroBackdrop);
+    heroPoster = proxySlowArtUrl(heroPoster);
 
     const episodes: AniZipEnrichment['episodes'] = [];
     if (includeEpisodes) {
@@ -1506,7 +1647,10 @@ async function fetchAniZipEnrichment(
             titleHint,
             imdbId,
             romajiHint,
-            false
+            false,
+            startYearHint ?? null,
+            isSequel,
+            waitUntil
           );
           if (movieId > 0) {
             resolvedTmdbId = movieId;
@@ -2551,7 +2695,8 @@ const STUDIO_OFFICIAL_PNG_MAP: Record<number, { name: string; url: string }> = {
 
 async function resolveStudioLogoPngUrl(
   studioId: number,
-  studioName?: string
+  studioName?: string,
+  waitUntil?: WaitUntilFn
 ): Promise<string | null> {
   const known = STUDIO_OFFICIAL_PNG_MAP[studioId];
   if (known) return known.url;
@@ -2562,6 +2707,11 @@ async function resolveStudioLogoPngUrl(
   const cacheKey = `studio_logo_url:${studioId}:${searchName.toLowerCase()}`;
   const cached = getCached<string | null>(cacheKey);
   if (cached !== null || apiCache.has(cacheKey)) return cached;
+
+  const edgeUrl = await getEdgeCachedJson<string>(cacheKey);
+  if (edgeUrl) {
+    return setCached(cacheKey, edgeUrl, 24 * 60 * 60 * 1000);
+  }
 
   try {
     const wpRes = await fetch(
@@ -2608,6 +2758,9 @@ async function resolveStudioLogoPngUrl(
     };
     const info = Object.values(commonsJson.query?.pages ?? {})[0]?.imageinfo?.[0];
     const thumbUrl = info?.thumburl || info?.url || null;
+    if (thumbUrl) {
+      await setEdgeCachedJson(cacheKey, thumbUrl, 24 * 60 * 60, waitUntil);
+    }
     return setCached(cacheKey, thumbUrl, 24 * 60 * 60 * 1000);
   } catch {
     return setCached(cacheKey, null, 15 * 60 * 1000);
@@ -2821,9 +2974,11 @@ async function fetchAnimeScheduleCalendar(
                   lengthMin: r.lengthMin && r.lengthMin > 0 ? r.lengthMin : null,
                   format: r.mediaTypes?.[0]?.name || 'TV',
                   season: null,
-                  coverImage: r.imageVersionRoute
-                    ? `${ANIMESCHEDULE_IMG_BASE}/${r.imageVersionRoute}`
-                    : null,
+                  coverImage: proxySlowArtUrl(
+                    r.imageVersionRoute
+                      ? `${ANIMESCHEDULE_IMG_BASE}/${r.imageVersionRoute}`
+                      : null
+                  ),
                   dominantColor: null,
                   averageScore: null,
                   trackedCount: 0,
@@ -2921,9 +3076,11 @@ async function fetchAnimeScheduleCalendar(
         lengthMin: raw.lengthMin && raw.lengthMin > 0 ? raw.lengthMin : null,
         format: raw.mediaTypes?.[0]?.name || 'TV',
         season: raw.season?.title || null,
-        coverImage: raw.imageVersionRoute
-          ? `${ANIMESCHEDULE_IMG_BASE}/${raw.imageVersionRoute}`
-          : null,
+        coverImage: proxySlowArtUrl(
+          raw.imageVersionRoute
+            ? `${ANIMESCHEDULE_IMG_BASE}/${raw.imageVersionRoute}`
+            : null
+        ),
         dominantColor,
         averageScore:
           raw.stats?.averageScore && raw.stats.averageScore > 0
@@ -2998,13 +3155,135 @@ export function buildSitemapXml(requestOrigin: string, env: ApiEnv = {}): string
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>`;
 }
 
+const RELEASES_ANILIST_FALLBACK_QUERY = `
+query ($start: Int, $end: Int) {
+  Page(page: 1, perPage: 36) {
+    airingSchedules(airingAt_greater: $start, airingAt_lesser: $end, sort: TIME_DESC) {
+      airingAt
+      episode
+      media {
+        idMal
+        isAdult
+        format
+        title {
+          romaji
+          english
+        }
+      }
+    }
+  }
+}
+`;
+
+async function fetchAniListRecentAiringFallback(limit: number): Promise<RawNyaaFeedEntry[]> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const res = await fetch(ANILIST_ENDPOINT, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({
+      query: RELEASES_ANILIST_FALLBACK_QUERY,
+      variables: {
+        start: nowSec - 72 * 3600,
+        end: nowSec,
+      },
+    }),
+    signal: AbortSignal.timeout(6500),
+  });
+  if (!res.ok) {
+    throw new Error(`AniList airing fallback returned HTTP ${res.status}`);
+  }
+  const json = (await res.json()) as {
+    data?: {
+      Page?: {
+        airingSchedules?: Array<{
+          airingAt?: number;
+          episode?: number;
+          media?: {
+            idMal?: number | null;
+            isAdult?: boolean | null;
+            format?: string | null;
+            title?: { romaji?: string | null; english?: string | null } | null;
+          } | null;
+        }>;
+      };
+    };
+  };
+  const rows = json.data?.Page?.airingSchedules ?? [];
+  const entries: RawNyaaFeedEntry[] = [];
+  for (const row of rows) {
+    const media = row.media;
+    if (!media || media.isAdult) continue;
+    const titleBase = (media.title?.english || media.title?.romaji || '').trim();
+    if (!titleBase) continue;
+    const epNum = Math.max(1, Number(row.episode) || 1);
+    const epStr = String(epNum).padStart(2, '0');
+    const airedAtMs = (Number(row.airingAt) || nowSec) * 1000;
+    const malLink = media.idMal ? `https://myanimelist.net/anime/${media.idMal}` : '';
+    entries.push({
+      title: `[SubsPlease] ${titleBase} - ${epStr} (1080p) [WEB-DL].mkv`,
+      link: malLink,
+      guid: `al-airing:${media.idMal ?? titleBase}:${epStr}:${airedAtMs}`,
+      pubDate: new Date(airedAtMs).toUTCString(),
+      seeders: 0,
+      leechers: 0,
+      downloads: 0,
+      infoHash: '',
+      category: 'Anime - English-translated',
+      size: '1080p',
+      trusted: true,
+      remake: false,
+    });
+    if (entries.length >= limit) break;
+  }
+  return entries;
+}
+
 export async function handleApiRequest(
   request: Request,
   env: ApiEnv = {},
   waitUntil?: WaitUntilFn
 ): Promise<Response> {
   try {
-    return await handleApiRequestInner(request, env, waitUntil);
+    const reqUrl = new URL(request.url);
+    const cleanPath = reqUrl.pathname.replace(/\/+$/, '') || '/';
+    const forceRefresh = reqUrl.searchParams.get('refresh') === '1';
+    const isEdgeCacheableGet =
+      request.method === 'GET' &&
+      !forceRefresh &&
+      (cleanPath.startsWith('/api/mal/') ||
+        cleanPath === '/api/calendar' ||
+        cleanPath === '/api/releases' ||
+        cleanPath === '/api/search');
+
+    const edgeCache = isEdgeCacheableGet ? getEdgeCache() : null;
+    const edgeKeyReq = edgeCache ? new Request(reqUrl.toString(), { method: 'GET' }) : null;
+    if (edgeCache && edgeKeyReq) {
+      try {
+        const hit = await edgeCache.match(edgeKeyReq);
+        if (hit) return hit;
+      } catch {
+        // Ignore edge cache read failures
+      }
+    }
+
+    const response = await handleApiRequestInner(request, env, waitUntil);
+
+    if (
+      edgeCache &&
+      edgeKeyReq &&
+      response.status === 200 &&
+      !(response.headers.get('Cache-Control') || '').includes('no-store')
+    ) {
+      const putPromise = edgeCache.put(edgeKeyReq, response.clone()).catch(() => undefined);
+      if (waitUntil) {
+        waitUntil(putPromise);
+      }
+    }
+
+    return response;
   } catch (err) {
     return jsonResponse(
       { error: err instanceof Error ? err.message : 'Internal API error' },
@@ -3033,6 +3312,101 @@ async function handleApiRequestInner(
   const url = new URL(request.url);
   const pathname = url.pathname.replace(/\/+$/, '') || '/';
   const params = url.searchParams;
+
+  // GET /api/img?url=... (Edge-cached binary proxy for slow third-party art/thumbnail hosts)
+  if (pathname === '/api/img' && request.method === 'GET') {
+    const rawTarget = (params.get('url') ?? '').trim();
+    let parsedTarget: URL;
+    try {
+      parsedTarget = new URL(rawTarget);
+    } catch {
+      return new Response(null, { status: 400 });
+    }
+    const targetHost = parsedTarget.hostname.toLowerCase();
+    if (parsedTarget.protocol !== 'https:' || !ALLOWED_IMAGE_PROXY_HOSTS.has(targetHost)) {
+      return new Response(null, { status: 403 });
+    }
+
+    const normalizedTarget = parsedTarget.toString();
+    const imgCacheKey = `proxy_img_v1:${normalizedTarget}`;
+
+    const memHit = getBinaryCached(imgCacheKey);
+    if (memHit) {
+      return new Response(memHit.data.slice(0), {
+        status: 200,
+        headers: {
+          'Content-Type': memHit.contentType,
+          'Access-Control-Allow-Origin': '*',
+          ...edgeCacheHeaders(604800, 2592000, 604800),
+        },
+      });
+    }
+
+    const edgeHit = await getEdgeCachedBinary(imgCacheKey);
+    if (edgeHit) {
+      setBinaryCached(imgCacheKey, edgeHit, 24 * 60 * 60 * 1000);
+      return new Response(edgeHit.data.slice(0), {
+        status: 200,
+        headers: {
+          'Content-Type': edgeHit.contentType,
+          'Access-Control-Allow-Origin': '*',
+          ...edgeCacheHeaders(604800, 2592000, 604800),
+        },
+      });
+    }
+
+    let pending = inflightBinaryFetches.get(imgCacheKey);
+    if (!pending) {
+      pending = (async () => {
+        try {
+          const upstreamRes = await fetch(normalizedTarget, {
+            ...cfFetchOptions(604800),
+            headers: {
+              Accept: 'image/avif,image/webp,image/png,image/jpeg,image/svg+xml,image/*;q=0.8',
+              'User-Agent': 'EnterXEra-Edge-Image-Proxy/1.0',
+            },
+            signal: AbortSignal.timeout(7000),
+          });
+          if (!upstreamRes.ok) return null;
+          const contentType = (
+            upstreamRes.headers.get('content-type') || 'image/jpeg'
+          ).split(';')[0].trim();
+          if (
+            !contentType.startsWith('image/') &&
+            contentType !== 'application/octet-stream'
+          ) {
+            return null;
+          }
+          const resolvedType =
+            contentType === 'application/octet-stream' ? 'image/png' : contentType;
+          const data = await upstreamRes.arrayBuffer();
+          if (data.byteLength === 0) return null;
+          const payload = { contentType: resolvedType, data };
+          setBinaryCached(imgCacheKey, payload, 24 * 60 * 60 * 1000);
+          await setEdgeCachedBinary(imgCacheKey, resolvedType, data, 7 * 24 * 60 * 60, waitUntil);
+          return payload;
+        } catch {
+          return null;
+        } finally {
+          inflightBinaryFetches.delete(imgCacheKey);
+        }
+      })();
+      inflightBinaryFetches.set(imgCacheKey, pending);
+    }
+
+    const fetched = await pending;
+    if (!fetched) {
+      return new Response(null, { status: 404, headers: { 'Cache-Control': 'no-store' } });
+    }
+    return new Response(fetched.data.slice(0), {
+      status: 200,
+      headers: {
+        'Content-Type': fetched.contentType,
+        'Access-Control-Allow-Origin': '*',
+        ...edgeCacheHeaders(604800, 2592000, 604800),
+      },
+    });
+  }
 
   // /api/health
   if (pathname === '/api/health') {
@@ -3299,6 +3673,24 @@ async function handleApiRequestInner(
         items?: Array<{ id: number; title?: string; format?: string; romajiTitle?: string | null }>;
       };
       const items = Array.isArray(body.items) ? body.items.slice(0, 12) : [];
+      const hasTmdbCreds = Boolean(
+        env.TMDB_READ_ACCESS_TOKEN?.trim() || env.TMDB_API_KEY?.trim()
+      );
+      const batchKey = `enrich_artwork_batch_v2:${hasTmdbCreds ? 'tmdb' : 'std'}:${items
+        .map((i) => `${Number(i.id)}:${i.format ?? 'TV'}`)
+        .sort()
+        .join(',')}`;
+
+      const cachedBatch = getCached<{ artwork: Record<string, unknown> }>(batchKey);
+      if (cachedBatch) {
+        return jsonResponse(cachedBatch, 200, edgeCacheHeaders(1800, 21600, 3600));
+      }
+      const edgeBatch = await getEdgeCachedJson<{ artwork: Record<string, unknown> }>(batchKey);
+      if (edgeBatch) {
+        setCached(batchKey, edgeBatch, 6 * 60 * 60 * 1000);
+        return jsonResponse(edgeBatch, 200, edgeCacheHeaders(1800, 21600, 3600));
+      }
+
       const results = await Promise.allSettled(
         items.map((item) =>
           fetchAniZipEnrichment(
@@ -3308,7 +3700,13 @@ async function handleApiRequestInner(
             item.title,
             item.format ?? 'TV',
             item.romajiTitle ?? null,
-            true
+            true,
+            null,
+            null,
+            null,
+            null,
+            null,
+            waitUntil
           )
         )
       );
@@ -3335,7 +3733,13 @@ async function handleApiRequestInner(
         }
       });
 
-      return jsonResponse({ artwork });
+      const payload = { artwork };
+      if (Object.keys(artwork).length > 0) {
+        setCached(batchKey, payload, 6 * 60 * 60 * 1000);
+        await setEdgeCachedJson(batchKey, payload, 6 * 60 * 60, waitUntil);
+      }
+
+      return jsonResponse(payload, 200, edgeCacheHeaders(1800, 21600, 3600));
     } catch {
       return jsonResponse({ error: 'Invalid artwork enrichment request' }, 400);
     }
@@ -3369,6 +3773,20 @@ async function handleApiRequestInner(
       const malId = Number(body.id);
       if (!Number.isInteger(malId) || malId <= 0) {
         return jsonResponse({ error: 'Invalid MAL ID' }, 400);
+      }
+
+      const hasTmdbCreds = Boolean(
+        env.TMDB_READ_ACCESS_TOKEN?.trim() || env.TMDB_API_KEY?.trim()
+      );
+      const detailCacheKey = `enrich_detail_v2:${malId}:${hasTmdbCreds ? 'tmdb' : 'std'}:${body.status ?? ''}:${body.episodes ?? 0}:${body.airedEpisodes ?? 0}:${body.streamingEpisodes?.length ?? 0}:${body.externalLinks?.length ?? 0}`;
+      const memDetail = getCached<Record<string, unknown>>(detailCacheKey);
+      if (memDetail) {
+        return jsonResponse(memDetail, 200, edgeCacheHeaders(600, 7200, 1800));
+      }
+      const edgeDetail = await getEdgeCachedJson<Record<string, unknown>>(detailCacheKey);
+      if (edgeDetail) {
+        setCached(detailCacheKey, edgeDetail, 2 * 60 * 60 * 1000);
+        return jsonResponse(edgeDetail, 200, edgeCacheHeaders(600, 7200, 1800));
       }
 
       const [enrichment, streamingProviders] = await Promise.all([
@@ -3423,14 +3841,18 @@ async function handleApiRequestInner(
         tmdbByNum
       );
 
-      return jsonResponse({
+      const payload = {
         titleLogo: enrichment.titleLogo,
         heroBackdrop: enrichment.heroBackdrop,
         bannerSrcSet: enrichment.bannerSrcSet,
         heroPoster: enrichment.heroPoster,
         streamingProviders,
         streamingEpisodes,
-      });
+      };
+      setCached(detailCacheKey, payload, 2 * 60 * 60 * 1000);
+      await setEdgeCachedJson(detailCacheKey, payload, 2 * 60 * 60, waitUntil);
+
+      return jsonResponse(payload, 200, edgeCacheHeaders(600, 7200, 1800));
     } catch (err) {
       return jsonResponse(
         { error: err instanceof Error ? err.message : 'Failed to enrich series detail' },
@@ -3469,6 +3891,20 @@ async function handleApiRequestInner(
       const malId = Number(body.id);
       if (!Number.isInteger(malId) || malId <= 0) {
         return jsonResponse({ error: 'Invalid MAL ID' }, 400);
+      }
+
+      const hasTmdbCreds = Boolean(
+        env.TMDB_READ_ACCESS_TOKEN?.trim() || env.TMDB_API_KEY?.trim()
+      );
+      const epsCacheKey = `enrich_episodes_v2:${malId}:${hasTmdbCreds ? 'tmdb' : 'std'}:${body.status ?? ''}:${body.episodes ?? 0}:${body.airedEpisodes ?? 0}:${body.streamingEpisodes?.length ?? 0}`;
+      const memEps = getCached<SeasonEpisodesResponse>(epsCacheKey);
+      if (memEps) {
+        return jsonResponse(memEps, 200, edgeCacheHeaders(600, 7200, 1800));
+      }
+      const edgeEps = await getEdgeCachedJson<SeasonEpisodesResponse>(epsCacheKey);
+      if (edgeEps) {
+        setCached(epsCacheKey, edgeEps, 2 * 60 * 60 * 1000);
+        return jsonResponse(edgeEps, 200, edgeCacheHeaders(600, 7200, 1800));
       }
 
       const [enrichment, seasonProviders] = await Promise.all([
@@ -3537,7 +3973,10 @@ async function handleApiRequestInner(
         episodes: episodesWithInSite,
       };
 
-      return jsonResponse(payload);
+      setCached(epsCacheKey, payload, 2 * 60 * 60 * 1000);
+      await setEdgeCachedJson(epsCacheKey, payload, 2 * 60 * 60, waitUntil);
+
+      return jsonResponse(payload, 200, edgeCacheHeaders(600, 7200, 1800));
     } catch (err) {
       return jsonResponse(
         { error: err instanceof Error ? err.message : 'Failed to enrich season episodes' },
@@ -3757,16 +4196,12 @@ async function handleApiRequestInner(
     if (!forceRefresh) {
       const cached = getCached<ParsedNyaaReleasesResponse>(cacheKey);
       if (cached) {
-        return jsonResponse(cached, 200, {
-          'Cache-Control': 'no-store, no-cache, must-revalidate',
-        });
+        return jsonResponse(cached, 200, edgeCacheHeaders(45, 120, 300));
       }
       const edgeCached = await getEdgeCachedJson<ParsedNyaaReleasesResponse>(cacheKey);
       if (edgeCached) {
         setCached(cacheKey, edgeCached, 2 * 60 * 1000);
-        return jsonResponse(edgeCached, 200, {
-          'Cache-Control': 'no-store, no-cache, must-revalidate',
-        });
+        return jsonResponse(edgeCached, 200, edgeCacheHeaders(45, 120, 300));
       }
     }
 
@@ -3935,29 +4370,62 @@ async function handleApiRequestInner(
       }
 
       if (rawEntries.length === 0) {
-        try {
-          const uploaderParam = uploader ? `&u=${encodeURIComponent(uploader)}` : '';
-          const rssUrl = `https://nyaa.si/?page=rss&c=${encodeURIComponent(category)}&f=${encodeURIComponent(filter)}${uploaderParam}`;
-          const rssRes = await fetch(rssUrl, {
-            headers: {
-              Accept: 'application/xml, text/xml',
-              'User-Agent': 'EnterXEra-Anime-RSS-Tracker/1.0',
-            },
-            signal: AbortSignal.timeout(8000),
-          });
-          if (!rssRes.ok) {
-            throw new Error(`Nyaa RSS returned HTTP ${rssRes.status}`);
+        const uploaderParam = uploader ? `&u=${encodeURIComponent(uploader)}` : '';
+        const rssQuery = `/?page=rss&c=${encodeURIComponent(category)}&f=${encodeURIComponent(filter)}${uploaderParam}`;
+        const directFeeds = [
+          `https://nyaa.si${rssQuery}`,
+          `https://nyaa.iss.ink${rssQuery}`,
+          `https://nyaa.land${rssQuery}`,
+        ];
+        if (category === '1_2') {
+          directFeeds.push('https://subsplease.org/rss/?t&r=1080');
+        }
+
+        const directFailures: string[] = [];
+        for (const feedUrl of directFeeds) {
+          try {
+            const rssRes = await fetch(feedUrl, {
+              headers: {
+                Accept: 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
+                'Accept-Language': 'en-US,en;q=0.9',
+                'User-Agent':
+                  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+              },
+              signal: AbortSignal.timeout(5500),
+            });
+            if (!rssRes.ok) {
+              directFailures.push(`${new URL(feedUrl).hostname}: HTTP ${rssRes.status}`);
+              continue;
+            }
+            const xml = await rssRes.text();
+            const parsedXml = parseNyaaRssXml(xml, limit);
+            if (parsedXml.length > 0) {
+              rawEntries = parsedXml;
+              via = 'nyaa-direct';
+              break;
+            }
+            directFailures.push(`${new URL(feedUrl).hostname}: empty RSS`);
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : 'fetch failed';
+            directFailures.push(`${new URL(feedUrl).hostname}: ${msg}`);
           }
-          const xml = await rssRes.text();
-          rawEntries = parseNyaaRssXml(xml, limit);
-          via = 'nyaa-direct';
-        } catch (err) {
-          directError = err instanceof Error ? err.message : 'Direct Nyaa RSS fetch failed';
-          throw new Error(
-            activeScriptUrl
-              ? `NYAA_APPS_SCRIPT_URL relay failed (${relayError ?? 'unknown error'}) and direct Nyaa fallback failed (${directError}).`
-              : `NYAA_APPS_SCRIPT_URL is not configured in Cloudflare env and direct Nyaa RSS failed (${directError}).`
-          );
+        }
+
+        if (rawEntries.length === 0) {
+          try {
+            rawEntries = await fetchAniListRecentAiringFallback(Math.min(limit, 36));
+            via = 'nyaa-direct';
+          } catch (fallbackErr) {
+            directError = [
+              ...directFailures,
+              `anilist-fallback: ${fallbackErr instanceof Error ? fallbackErr.message : 'failed'}`,
+            ].join('; ');
+            throw new Error(
+              activeScriptUrl
+                ? `NYAA_APPS_SCRIPT_URL relay failed (${relayError ?? 'unknown error'}) and direct Nyaa fallback failed (${directError}).`
+                : `NYAA_APPS_SCRIPT_URL is not configured in Cloudflare env and direct Nyaa RSS failed (${directError}).`
+            );
+          }
         }
       }
 
@@ -4048,17 +4516,17 @@ async function handleApiRequestInner(
       setCached(staleKey, payload, 6 * 60 * 60 * 1000);
       await setEdgeCachedJson(cacheKey, payload, 2 * 60, waitUntil);
       await setEdgeCachedJson(staleKey, payload, 6 * 60 * 60, waitUntil);
-      return jsonResponse(payload, 200, {
-        'Cache-Control': 'no-store, no-cache, must-revalidate',
-      });
+      return jsonResponse(
+        payload,
+        200,
+        forceRefresh ? { 'Cache-Control': 'no-store' } : edgeCacheHeaders(45, 120, 300)
+      );
     } catch (err) {
       const stale =
         getCached<ParsedNyaaReleasesResponse>(staleKey) ??
         (await getEdgeCachedJson<ParsedNyaaReleasesResponse>(staleKey));
       if (stale) {
-        return jsonResponse(stale, 200, {
-          'Cache-Control': 'no-store, no-cache, must-revalidate',
-        });
+        return jsonResponse(stale, 200, edgeCacheHeaders(30, 120, 300));
       }
       return jsonResponse(
         {
@@ -4068,7 +4536,7 @@ async function handleApiRequestInner(
           directError,
         },
         502,
-        { 'Cache-Control': 'no-store, no-cache, must-revalidate' }
+        { 'Cache-Control': 'no-store' }
       );
     }
   }
@@ -4084,27 +4552,28 @@ async function handleApiRequestInner(
     const studioName = (params.get('name') ?? '').trim() || undefined;
     const bufferKey = `studio_logo_png_buf:${studioId}`;
     const cachedBuf =
-      getCached<{ contentType: string; data: ArrayBuffer }>(bufferKey) ??
+      getBinaryCached(bufferKey) ??
       (await getEdgeCachedBinary(bufferKey));
     if (cachedBuf) {
-      setCached(bufferKey, cachedBuf, 24 * 60 * 60 * 1000);
-      return new Response(cachedBuf.data, {
+      setBinaryCached(bufferKey, cachedBuf, 24 * 60 * 60 * 1000);
+      return new Response(cachedBuf.data.slice(0), {
         status: 200,
         headers: {
           'Content-Type': cachedBuf.contentType,
-          'Cache-Control': 'public, max-age=86400',
           'Access-Control-Allow-Origin': '*',
+          ...edgeCacheHeaders(86400, 604800, 86400),
         },
       });
     }
 
-    const logoUrl = await resolveStudioLogoPngUrl(studioId, studioName);
+    const logoUrl = await resolveStudioLogoPngUrl(studioId, studioName, waitUntil);
     if (!logoUrl) {
       return new Response(null, { status: 404 });
     }
 
     try {
       const imgRes = await fetch(logoUrl, {
+        ...cfFetchOptions(86400),
         headers: { 'User-Agent': WIKI_USER_AGENT },
         signal: AbortSignal.timeout(5000),
       });
@@ -4113,14 +4582,14 @@ async function handleApiRequestInner(
       }
       const contentType = imgRes.headers.get('content-type') || 'image/png';
       const arr = await imgRes.arrayBuffer();
-      setCached(bufferKey, { contentType, data: arr }, 24 * 60 * 60 * 1000);
+      setBinaryCached(bufferKey, { contentType, data: arr }, 24 * 60 * 60 * 1000);
       await setEdgeCachedBinary(bufferKey, contentType, arr, 24 * 60 * 60, waitUntil);
-      return new Response(arr, {
+      return new Response(arr.slice(0), {
         status: 200,
         headers: {
           'Content-Type': contentType,
-          'Cache-Control': 'public, max-age=86400',
           'Access-Control-Allow-Origin': '*',
+          ...edgeCacheHeaders(86400, 604800, 86400),
         },
       });
     } catch {

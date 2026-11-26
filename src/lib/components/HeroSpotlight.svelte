@@ -16,15 +16,18 @@
   let { featuredWorks, loading, watchlistIds, onSelectAnime, onToggleWatchlist }: Props = $props();
 
   let activeIndex = $state(0);
-  let imageFailed = $state<Record<number, boolean>>({});
-  let imageLoaded = $state<Record<number, boolean>>({});
-  let logoFailed = $state<Record<number, boolean>>({});
-  let logoLoaded = $state<Record<number, boolean>>({});
-  let thumbFailed = $state<Record<number, boolean>>({});
-  let thumbLoaded = $state<Record<number, boolean>>({});
+  let imageFailed = $state<Record<string, boolean>>({});
+  let imageLoaded = $state<Record<string, boolean>>({});
+  let logoFailed = $state<Record<string, boolean>>({});
+  let logoLoaded = $state<Record<string, boolean>>({});
+  let thumbFailed = $state<Record<string, boolean>>({});
+  let thumbLoaded = $state<Record<string, boolean>>({});
 
   let heroWorks = $derived(featuredWorks.slice(0, 10));
   let currentWork = $derived(heroWorks[activeIndex] ?? heroWorks[0]);
+  let currentBannerSrc = $derived(
+    currentWork ? currentWork.bannerImage || currentWork.heroPoster || currentWork.coverImage : null
+  );
   let titleParts = $derived(
     currentWork
       ? splitTitleSeasonPart(currentWork.title, currentWork.format, currentWork.romajiTitle)
@@ -53,34 +56,35 @@
     if (typeof Image === 'undefined' || typeof window === 'undefined' || heroWorks.length <= 1) return;
     const navConn = (navigator as { connection?: { saveData?: boolean } }).connection;
     if (window.innerWidth < 768 || navConn?.saveData) return;
+    // Wait until the active hero backdrop finishes loading so next-slide preloads never steal initial bandwidth
+    if (!currentBannerSrc || !imageLoaded[currentBannerSrc]) return;
+
     const next = heroWorks[(activeIndex + 1) % heroWorks.length];
     if (!next) return;
+
     const preloads: HTMLImageElement[] = [];
-    const nextBanner = next.bannerImage || next.heroPoster || next.coverImage;
-    if (nextBanner) {
-      const img = new Image();
-      img.referrerPolicy = 'no-referrer';
-      if (next.bannerImage && next.bannerSrcSet) {
-        img.srcset = next.bannerSrcSet;
-        img.sizes = '100vw';
+    const delayTimer = setTimeout(() => {
+      const nextBanner = next.bannerImage || next.heroPoster || next.coverImage;
+      if (nextBanner && !imageLoaded[nextBanner]) {
+        const img = new Image();
+        img.referrerPolicy = 'no-referrer';
+        if (next.bannerImage && next.bannerSrcSet) {
+          img.srcset = next.bannerSrcSet;
+          img.sizes = '100vw';
+        }
+        img.src = nextBanner;
+        preloads.push(img);
       }
-      img.src = nextBanner;
-      preloads.push(img);
-    }
-    if (next.titleLogo) {
-      const logoImg = new Image();
-      logoImg.referrerPolicy = 'no-referrer';
-      logoImg.src = next.titleLogo;
-      preloads.push(logoImg);
-    }
-    const nextThumb = next.heroPoster || next.coverImage;
-    if (nextThumb) {
-      const thumbImg = new Image();
-      thumbImg.referrerPolicy = 'no-referrer';
-      thumbImg.src = nextThumb;
-      preloads.push(thumbImg);
-    }
+      if (next.titleLogo && !logoLoaded[next.titleLogo]) {
+        const logoImg = new Image();
+        logoImg.referrerPolicy = 'no-referrer';
+        logoImg.src = next.titleLogo;
+        preloads.push(logoImg);
+      }
+    }, 450);
+
     return () => {
+      clearTimeout(delayTimer);
       for (const img of preloads) {
         img.src = '';
         img.srcset = '';
@@ -115,15 +119,15 @@
           out:fade={{ duration: 280 }}
           class="absolute inset-0 overflow-hidden bg-[#040814]"
         >
-          {#if !imageFailed[currentWork.id] && bannerSrc}
-            {#if !imageLoaded[currentWork.id]}
+          {#if bannerSrc && !imageFailed[bannerSrc]}
+            {#if !imageLoaded[bannerSrc]}
               <div class="absolute inset-0 animate-pulse bg-[#081228]"></div>
             {/if}
             <img
               use:watchImg={{
                 src: bannerSrc,
-                onLoad: () => (imageLoaded[currentWork.id] = true),
-                onError: () => (imageFailed[currentWork.id] = true),
+                onLoad: () => (imageLoaded[bannerSrc] = true),
+                onError: () => (imageFailed[bannerSrc] = true),
               }}
               src={bannerSrc}
               srcset={currentWork.bannerImage && currentWork.bannerSrcSet ? currentWork.bannerSrcSet : undefined}
@@ -133,7 +137,7 @@
               alt={`${currentWork.title} banner`}
               decoding="async"
               referrerpolicy="no-referrer"
-              class="animate-ken-burns gpu-layer h-full w-full object-cover object-center transition-opacity duration-300 {imageLoaded[currentWork.id] ? 'opacity-100' : 'opacity-0'}"
+              class="animate-ken-burns gpu-layer h-full w-full object-cover object-center transition-opacity duration-300 {imageLoaded[bannerSrc] ? 'opacity-100' : 'opacity-0'}"
             />
           {:else}
             <div
@@ -173,23 +177,25 @@
                 {/if}
               </div>
 
-              {#if currentWork.titleLogo && !logoFailed[currentWork.id]}
+              {#if currentWork.titleLogo && !logoFailed[currentWork.titleLogo]}
+                {@const logoSrc = currentWork.titleLogo}
                 <div in:fly={{ y: 16, duration: 360, delay: 90 }} class="mt-4">
                   <h1 class="sr-only">{currentWork.title}</h1>
                   <div class="relative min-h-[64px]">
-                    {#if !logoLoaded[currentWork.id]}
+                    {#if !logoLoaded[logoSrc]}
                       <div class="h-16 w-64 max-w-full animate-pulse rounded-xl bg-sky-300/15 sm:h-24 sm:w-80"></div>
                     {/if}
                     <img
                       use:watchImg={{
-                        src: currentWork.titleLogo,
-                        onLoad: () => (logoLoaded[currentWork.id] = true),
-                        onError: () => (logoFailed[currentWork.id] = true),
+                        src: logoSrc,
+                        onLoad: () => (logoLoaded[logoSrc] = true),
+                        onError: () => (logoFailed[logoSrc] = true),
                       }}
-                      src={currentWork.titleLogo}
+                      src={logoSrc}
                       alt=""
+                      decoding="async"
                       referrerpolicy="no-referrer"
-                      class="exe-carved-logo gpu-layer max-h-28 w-auto max-w-[300px] object-contain object-left transition-opacity duration-200 sm:max-h-36 sm:max-w-[440px] {logoLoaded[currentWork.id] ? 'opacity-100' : 'absolute inset-0 opacity-0'}"
+                      class="exe-carved-logo gpu-layer max-h-28 w-auto max-w-[300px] object-contain object-left transition-opacity duration-200 sm:max-h-36 sm:max-w-[440px] {logoLoaded[logoSrc] ? 'opacity-100' : 'absolute inset-0 opacity-0'}"
                     />
                   </div>
                   {#if titleParts?.seasonPart}
@@ -316,22 +322,22 @@
                     : 'opacity-55 hover:opacity-90'}"
                 >
                   <div class="relative aspect-[3/4] w-full bg-[#0A1428]">
-                    {#if thumbSrc && !thumbFailed[slide.id]}
-                      {#if !thumbLoaded[slide.id]}
+                    {#if thumbSrc && !thumbFailed[thumbSrc]}
+                      {#if !thumbLoaded[thumbSrc]}
                         <div class="absolute inset-0 animate-pulse bg-sky-300/15"></div>
                       {/if}
                       <img
                         use:watchImg={{
                           src: thumbSrc,
-                          onLoad: () => (thumbLoaded[slide.id] = true),
-                          onError: () => (thumbFailed[slide.id] = true),
+                          onLoad: () => (thumbLoaded[thumbSrc] = true),
+                          onError: () => (thumbFailed[thumbSrc] = true),
                         }}
                         src={thumbSrc}
                         alt=""
-                        loading="eager"
+                        loading={idx < 4 ? 'eager' : 'lazy'}
                         decoding="async"
                         referrerpolicy="no-referrer"
-                        class="h-full w-full object-cover transition-opacity duration-200 {thumbLoaded[slide.id] ? 'opacity-100' : 'opacity-0'}"
+                        class="h-full w-full object-cover transition-opacity duration-200 {thumbLoaded[thumbSrc] ? 'opacity-100' : 'opacity-0'}"
                       />
                     {:else}
                       <div

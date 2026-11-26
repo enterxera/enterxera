@@ -394,13 +394,18 @@
                 onclick={() => onSelectEntry(nextUpcoming)}
                 class="h-28 w-20 shrink-0 overflow-hidden rounded-2xl border border-sky-300/20 bg-[#040814] shadow-lg transition-transform duration-200 hover:scale-105"
               >
-                {#if nextUpcoming.coverImage && !imageErrors[`spot-${nextUpcoming.id}`]}
+                {#if nextUpcoming.coverImage && !imageErrors[nextUpcoming.coverImage]}
+                  {@const spotImg = nextUpcoming.coverImage}
                   <img
-                    src={nextUpcoming.coverImage}
+                    use:watchImg={{
+                      src: spotImg,
+                      onLoad: () => (imageLoaded[spotImg] = true),
+                      onError: () => (imageErrors[spotImg] = true),
+                    }}
+                    src={spotImg}
                     alt={nextUpcoming.title}
                     referrerpolicy="no-referrer"
-                    onerror={() => (imageErrors[`spot-${nextUpcoming.id}`] = true)}
-                    class="h-full w-full object-cover"
+                    class="h-full w-full object-cover transition-opacity duration-200 {imageLoaded[spotImg] ? 'opacity-100' : 'opacity-0'}"
                   />
                 {:else}
                   <div class="flex h-full w-full items-center justify-center bg-slate-900">
@@ -684,22 +689,23 @@
                       onclick={() => onSelectEntry(entry)}
                       class="relative h-32 w-20 shrink-0 overflow-hidden rounded-xl border border-sky-300/15 bg-[#040814] sm:h-36 sm:w-24"
                     >
-                      {#if entry.coverImage && !imageErrors[entry.id]}
-                        {#if !imageLoaded[entry.id]}
+                      {#if entry.coverImage && !imageErrors[entry.coverImage]}
+                        {@const cardImg = entry.coverImage}
+                        {#if !imageLoaded[cardImg]}
                           <div class="absolute inset-0 animate-pulse bg-sky-300/10"></div>
                         {/if}
                         <img
                           use:watchImg={{
-                            src: entry.coverImage,
-                            onLoad: () => (imageLoaded[entry.id] = true),
-                            onError: () => (imageErrors[entry.id] = true),
+                            src: cardImg,
+                            onLoad: () => (imageLoaded[cardImg] = true),
+                            onError: () => (imageErrors[cardImg] = true),
                           }}
-                          src={entry.coverImage}
+                          src={cardImg}
                           alt=""
                           loading="lazy"
                           decoding="async"
                           referrerpolicy="no-referrer"
-                          class="h-full w-full object-cover transition-[transform,opacity] duration-300 group-hover:scale-105 {imageLoaded[entry.id] ? 'opacity-100' : 'opacity-0'}"
+                          class="h-full w-full object-cover transition-[transform,opacity] duration-300 group-hover:scale-105 {imageLoaded[cardImg] ? 'opacity-100' : 'opacity-0'}"
                         />
                       {:else}
                         <div class="flex h-full w-full items-center justify-center bg-slate-900">
@@ -847,15 +853,25 @@
                   onclick={() => onSelectEntry(entry)}
                   class="h-16 w-12 shrink-0 overflow-hidden rounded-lg bg-[#040814]"
                 >
-                  {#if entry.coverImage && !imageErrors[`tl-${entry.id}`]}
+                  {#if entry.coverImage && !imageErrors[entry.coverImage]}
+                    {@const tlImg = entry.coverImage}
                     <img
-                      src={entry.coverImage}
+                      use:watchImg={{
+                        src: tlImg,
+                        onLoad: () => (imageLoaded[tlImg] = true),
+                        onError: () => (imageErrors[tlImg] = true),
+                      }}
+                      src={tlImg}
                       alt={entry.title}
                       loading="lazy"
+                      decoding="async"
                       referrerpolicy="no-referrer"
-                      onerror={() => (imageErrors[`tl-${entry.id}`] = true)}
-                      class="h-full w-full object-cover"
+                      class="h-full w-full object-cover transition-opacity duration-200 {imageLoaded[tlImg] ? 'opacity-100' : 'opacity-0'}"
                     />
+                  {:else}
+                    <div class="flex h-full w-full items-center justify-center bg-slate-900">
+                      <Film class="h-4 w-4 text-sky-300/50" />
+                    </div>
                   {/if}
                 </button>
 

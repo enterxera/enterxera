@@ -1,17 +1,9 @@
-import { env as cfEnv, waitUntil as cfWaitUntil } from 'cloudflare:workers';
 import { handleApiRequest, type ApiEnv } from '../../../lib/server/apiRouter';
 import type { RequestHandler } from './$types';
 
 function pickEnv(platform: App.Platform | undefined, key: keyof ApiEnv): string | undefined {
   const fromPlatform = platform?.env?.[key];
   if (typeof fromPlatform === 'string' && fromPlatform.trim()) return fromPlatform.trim();
-
-  try {
-    const fromCf = cfEnv?.[key];
-    if (typeof fromCf === 'string' && fromCf.trim()) return fromCf.trim();
-  } catch {
-    // Ignore when cloudflare:workers env proxy is unavailable (e.g., prerender analysis)
-  }
 
   const procEnv = (globalThis as { process?: { env?: Record<string, string | undefined> } })
     .process?.env;
@@ -41,13 +33,7 @@ function resolveWaitUntil(
       ctx.waitUntil(promise);
     };
   }
-  return (promise: Promise<unknown>) => {
-    try {
-      cfWaitUntil(promise);
-    } catch {
-      // Ignore outside Cloudflare Worker request context
-    }
-  };
+  return undefined;
 }
 
 async function safeHandle(event: Parameters<RequestHandler>[0]): Promise<Response> {

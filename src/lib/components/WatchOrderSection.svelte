@@ -11,6 +11,7 @@
     ListOrdered,
     Star,
   } from 'lucide-svelte';
+  import { watchImg } from '../utils/imgAction';
   import type {
     WatchOrderCompanionItem,
     WatchOrderResponse,
@@ -49,6 +50,8 @@
   let orderMode = $state<'release' | 'chronological'>('release');
   let showAllSteps = $state(false);
   let activeExtraTab = $state<ExtraTabKey | null>(null);
+  let imageErrors = $state<Record<string, boolean>>({});
+  let imageLoaded = $state<Record<string, boolean>>({});
 
   $effect(() => {
     if (watchOrder) {
@@ -316,14 +319,20 @@
       {@const solo = activeSteps[0]}
       <div class="mt-6 flex flex-col justify-between gap-4 rounded-2xl border border-cyan-300/30 bg-[#091938]/92 p-4 md:bg-[#091938]/75 md:backdrop-blur-xl sm:flex-row sm:items-center sm:p-5">
         <div class="flex items-center gap-4 min-w-0">
-          {#if solo.coverImage}
+          {#if solo.coverImage && !imageErrors[solo.coverImage]}
+            {@const soloImg = solo.coverImage}
             <img
-              src={solo.coverImage}
+              use:watchImg={{
+                src: soloImg,
+                onLoad: () => (imageLoaded[soloImg] = true),
+                onError: () => (imageErrors[soloImg] = true),
+              }}
+              src={soloImg}
               alt={solo.title}
               loading="lazy"
               decoding="async"
               referrerpolicy="no-referrer"
-              class="h-20 w-14 shrink-0 rounded-xl object-cover ring-1 ring-cyan-300/30"
+              class="h-20 w-14 shrink-0 rounded-xl object-cover ring-1 ring-cyan-300/30 transition-opacity duration-200 {imageLoaded[soloImg] ? 'opacity-100' : 'opacity-0'}"
             />
           {:else}
             <div class="flex h-20 w-14 shrink-0 items-center justify-center rounded-xl bg-[#0D1E42]">
@@ -369,14 +378,23 @@
           >
             <!-- Poster Thumbnail -->
             <div class="relative h-22 w-15 shrink-0 overflow-hidden rounded-xl bg-[#040814]">
-              {#if step.coverImage}
+              {#if step.coverImage && !imageErrors[step.coverImage]}
+                {@const stepImg = step.coverImage}
+                {#if !imageLoaded[stepImg]}
+                  <div class="absolute inset-0 animate-pulse bg-sky-300/10"></div>
+                {/if}
                 <img
-                  src={step.coverImage}
+                  use:watchImg={{
+                    src: stepImg,
+                    onLoad: () => (imageLoaded[stepImg] = true),
+                    onError: () => (imageErrors[stepImg] = true),
+                  }}
+                  src={stepImg}
                   alt={step.title}
                   loading="lazy"
                   decoding="async"
                   referrerpolicy="no-referrer"
-                  class="h-full w-full object-cover transition-transform duration-200 {step.isCurrent
+                  class="h-full w-full object-cover transition-[transform,opacity] duration-200 {imageLoaded[stepImg] ? 'opacity-100' : 'opacity-0'} {step.isCurrent
                     ? ''
                     : 'group-hover:scale-105'}"
                 />
@@ -503,14 +521,20 @@
                     ? 'cursor-default border-cyan-400/55 bg-[#0C214A]/80'
                     : 'border-sky-300/15 bg-[#09152E]/85 hover:border-cyan-300/45 hover:bg-[#0D1E42]'}"
                 >
-                  {#if item.coverImage}
+                  {#if item.coverImage && !imageErrors[item.coverImage]}
+                    {@const itemImg = item.coverImage}
                     <img
-                      src={item.coverImage}
+                      use:watchImg={{
+                        src: itemImg,
+                        onLoad: () => (imageLoaded[itemImg] = true),
+                        onError: () => (imageErrors[itemImg] = true),
+                      }}
+                      src={itemImg}
                       alt={item.title}
                       loading="lazy"
                       decoding="async"
                       referrerpolicy="no-referrer"
-                      class="h-16 w-11 shrink-0 rounded-lg object-cover"
+                      class="h-16 w-11 shrink-0 rounded-lg object-cover transition-opacity duration-200 {imageLoaded[itemImg] ? 'opacity-100' : 'opacity-0'}"
                     />
                   {:else}
                     <div class="flex h-16 w-11 shrink-0 items-center justify-center rounded-lg bg-[#0D1E42]">

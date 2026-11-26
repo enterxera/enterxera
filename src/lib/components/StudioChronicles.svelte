@@ -30,8 +30,8 @@
   }: Props = $props();
 
   let selectedStudioId = $state<number>(0);
-  let logoErrors = $state<Record<number, boolean>>({});
-  let logoLoaded = $state<Record<number, boolean>>({});
+  let logoErrors = $state<Record<string, boolean>>({});
+  let logoLoaded = $state<Record<string, boolean>>({});
   let spotlightEl: HTMLDivElement | undefined = $state();
 
   $effect(() => {
@@ -152,19 +152,20 @@
                 <div class="flex flex-wrap items-center gap-4">
                   <!-- Prominent Official Studio PNG Logo Plaque -->
                   <div class="relative flex h-14 max-w-[152px] min-w-[92px] items-center justify-center overflow-hidden rounded-xl bg-white/95 px-3 py-2 shadow-[0_8px_24px_rgba(2,6,23,0.55)] ring-1 ring-sky-200/40 sm:h-16 sm:max-w-[190px] sm:min-w-[104px] sm:px-4">
-                    {#if activeStudio.logoUrl && !logoErrors[activeStudio.id]}
-                      {#if !logoLoaded[activeStudio.id]}
+                    {#if activeStudio.logoUrl && !logoErrors[activeStudio.logoUrl]}
+                      {@const activeLogoUrl = activeStudio.logoUrl}
+                      {#if !logoLoaded[activeLogoUrl]}
                         <div class="h-8 w-24 animate-pulse rounded bg-slate-200"></div>
                       {/if}
                       <img
                         use:watchImg={{
-                          src: activeStudio.logoUrl,
-                          onLoad: () => (logoLoaded[activeStudio.id] = true),
-                          onError: () => (logoErrors[activeStudio.id] = true),
+                          src: activeLogoUrl,
+                          onLoad: () => (logoLoaded[activeLogoUrl] = true),
+                          onError: () => (logoErrors[activeLogoUrl] = true),
                         }}
-                        src={activeStudio.logoUrl}
+                        src={activeLogoUrl}
                         alt=""
-                        class="max-h-10 max-w-[128px] object-contain transition-opacity duration-200 sm:max-h-12 sm:max-w-[160px] {logoLoaded[activeStudio.id] ? 'opacity-100' : 'absolute opacity-0'}"
+                        class="max-h-10 max-w-[128px] object-contain transition-opacity duration-200 sm:max-h-12 sm:max-w-[160px] {logoLoaded[activeLogoUrl] ? 'opacity-100' : 'absolute opacity-0'}"
                       />
                     {:else}
                       <span class="font-display text-lg font-extrabold tracking-tight text-slate-900">
@@ -290,21 +291,22 @@
             >
               <!-- Official Studio Logo PNG Plaque -->
               <div class="relative flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white/95 p-1.5 shadow-[0_4px_14px_rgba(2,6,23,0.45)] ring-1 ring-sky-200/30">
-                {#if studio.logoUrl && !logoErrors[studio.id]}
-                  {#if !logoLoaded[studio.id]}
+                {#if studio.logoUrl && !logoErrors[studio.logoUrl]}
+                  {@const gridLogoUrl = studio.logoUrl}
+                  {#if !logoLoaded[gridLogoUrl]}
                     <div class="h-6 w-11 animate-pulse rounded bg-slate-200"></div>
                   {/if}
                   <img
                     use:watchImg={{
-                      src: studio.logoUrl,
-                      onLoad: () => (logoLoaded[studio.id] = true),
-                      onError: () => (logoErrors[studio.id] = true),
+                      src: gridLogoUrl,
+                      onLoad: () => (logoLoaded[gridLogoUrl] = true),
+                      onError: () => (logoErrors[gridLogoUrl] = true),
                     }}
-                    src={studio.logoUrl}
+                    src={gridLogoUrl}
                     alt=""
                     loading="lazy"
                     decoding="async"
-                    class="max-h-full max-w-full object-contain transition-opacity duration-200 {logoLoaded[studio.id] ? 'opacity-100' : 'absolute opacity-0'}"
+                    class="max-h-full max-w-full object-contain transition-opacity duration-200 {logoLoaded[gridLogoUrl] ? 'opacity-100' : 'absolute opacity-0'}"
                   />
                 {:else}
                   <span class="font-display text-xs font-extrabold text-slate-900">

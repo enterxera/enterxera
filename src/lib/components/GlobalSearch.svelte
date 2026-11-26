@@ -426,12 +426,14 @@
                     : 'hover:bg-[#0E2044]'}"
                 >
                   <div class="h-14 w-10 shrink-0 overflow-hidden rounded-lg border border-sky-300/15 bg-[#09152E]">
-                    {#if item.posterImage && !imageErrors[item.id]}
+                    {#if item.posterImage && !imageErrors[item.posterImage]}
                       <img
                         src={item.posterImage}
                         alt={item.title}
                         referrerpolicy="no-referrer"
-                        onerror={() => (imageErrors[item.id] = true)}
+                        onerror={() => {
+                          if (item.posterImage) imageErrors[item.posterImage] = true;
+                        }}
                         class="h-full w-full object-cover"
                       />
                     {:else}
@@ -536,14 +538,16 @@
                   : 'hover:bg-[#0D1E40]'}"
               >
                 <div class="h-14 w-10 shrink-0 overflow-hidden rounded-lg border border-sky-300/15 bg-[#09152E]">
-                  {#if item.posterImage && !imageErrors[item.id]}
+                  {#if item.posterImage && !imageErrors[item.posterImage]}
                     <img
                       src={item.posterImage}
                       alt={item.title}
                       loading="eager"
                       decoding="async"
                       referrerpolicy="no-referrer"
-                      onerror={() => (imageErrors[item.id] = true)}
+                      onerror={() => {
+                        if (item.posterImage) imageErrors[item.posterImage] = true;
+                      }}
                       class="h-full w-full object-cover"
                     />
                   {:else}

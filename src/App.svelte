@@ -95,6 +95,9 @@
   let footerGenre = $state<string | null>(null);
   let globalSearchQuery = $state<string | null>(null);
   let watchlist = $state<WatchlistEntry[]>([]);
+  let homeInitialized = false;
+  let studiosInitialized = false;
+  let calendarInitialized = false;
 
   function readAnimeIdFromUrl(): number | null {
     if (typeof window === 'undefined') return initialAnimeId;
@@ -184,6 +187,7 @@
       selectedAnimeId = null;
     }
     syncUrl(view, null);
+    ensureViewDataLoaded(view);
     await tick();
 
     if (sectionId) {
@@ -287,7 +291,10 @@
     }
   }
 
-  async function loadAllLiveData() {
+  async function loadHomeLiveData() {
+    if (homeInitialized) return;
+    homeInitialized = true;
+
     const cachedHome = getCachedHomeFeedSnapshot();
     if (cachedHome && cachedHome.trending.length > 0) {
       trending = cachedHome.trending;
@@ -298,9 +305,6 @@
       loadingHome = true;
     }
     apiError = null;
-
-    loadStudiosPage(1, studioSearchQuery, false);
-    void loadCalendar(calendarAirType, false);
 
     try {
       const home = await fetchHomeFeedFromBrowser((enrichedTrending, updatedSimulcasts) => {
@@ -315,6 +319,7 @@
       topRated = home.topRated;
       loadingHome = false;
     } catch (err) {
+      homeInitialized = false;
       if (trending.length === 0) {
         apiError = err instanceof Error ? err.message : 'Unable to reach anime catalog';
       }
@@ -322,62 +327,89 @@
     }
   }
 
-  $effect(() => {
-    try {
-      const savedMal = localStorage.getItem(WATCHLIST_KEY);
-      if (savedMal) {
-        watchlist = JSON.parse(savedMal) as WatchlistEntry[];
-      } else {
-        const legacySaved =
-          localStorage.getItem('enterxera_watchlist_v1') ??
-          localStorage.getItem('enterxera_anilist_watchlist_v1');
-        if (legacySaved) {
-          const legacyEntries = JSON.parse(legacySaved) as WatchlistEntry[];
-          getClixAniToMalMap()
-            .then((aniToMal) => {
-              const seen = new Set<number>();
-              const migrated: WatchlistEntry[] = [];
-              for (const entry of legacyEntries) {
-                const resolvedId = aniToMal[String(entry.id)] ?? entry.id;
-                if (resolvedId > 0 && !seen.has(resolvedId)) {
-                  seen.add(resolvedId);
-                  migrated.push({ ...entry, id: resolvedId });
-                }
-              }
-              watchlist = migrated;
-              try {
-                localStorage.setItem(WATCHLIST_KEY, JSON.stringify(migrated));
-              } catch {
-                // Ignore storage quota errors
-              }
-            })
-            .catch(() => {
-              watchlist = [];
-            });
-        }
+  function ensureViewDataLoaded(view: AppView, animeId: number | null = null) {
+    if (animeId !== null) return;
+    if (view === 'home' || view === 'browse') {
+      void loadHomeLiveData();
+    } else if (view === 'calendar') {
+      if (!calendarInitialized) {
+        calendarInitialized = true;
+        void loadCalendar(untrack(() => calendarAirType), false);
       }
-    } catch {
-      watchlist = [];
+    } else if (view === 'studios') {
+      if (!studiosInitialized) {
+        studiosInitialized = true;
+        void loadStudiosPage(1, untrack(() => studioSearchQuery), false);
+      }
     }
+  }
 
-    const urlView = readViewFromUrl();
-    const urlAnimeId = readAnimeIdFromUrl();
-    activeView = urlView;
-    selectedAnimeId = urlAnimeId;
-    if (window.location.search) {
-      syncUrl(urlView, urlAnimeId, true);
-    }
+  function loadAllLiveData() {
+    homeInitialized = false;
+    void loadHomeLiveData();
+  }
+
+  $effect(() => {
+    untrack(() => {
+      try {
+        const savedMal = localStorage.getItem(WATCHLIST_KEY);
+        if (savedMal) {
+          watchlist = JSON.parse(savedMal) as WatchlistEntry[];
+        } else {
+          const legacySaved =
+            localStorage.getItem('enterxera_watchlist_v1') ??
+            localStorage.getItem('enterxera_anilist_watchlist_v1');
+          if (legacySaved) {
+            const legacyEntries = JSON.parse(legacySaved) as WatchlistEntry[];
+            getClixAniToMalMap()
+              .then((aniToMal) => {
+                const seen = new Set<number>();
+                const migrated: WatchlistEntry[] = [];
+                for (const entry of legacyEntries) {
+                  const resolvedId = aniToMal[String(entry.id)] ?? entry.id;
+                  if (resolvedId > 0 && !seen.has(resolvedId)) {
+                    seen.add(resolvedId);
+                    migrated.push({ ...entry, id: resolvedId });
+                  }
+                }
+                watchlist = migrated;
+                try {
+                  localStorage.setItem(WATCHLIST_KEY, JSON.stringify(migrated));
+                } catch {
+                  // Ignore storage quota errors
+                }
+              })
+              .catch(() => {
+                watchlist = [];
+              });
+          }
+        }
+      } catch {
+        watchlist = [];
+      }
+
+      const urlView = readViewFromUrl();
+      const urlAnimeId = readAnimeIdFromUrl();
+      activeView = urlView;
+      selectedAnimeId = urlAnimeId;
+      if (window.location.search) {
+        syncUrl(urlView, urlAnimeId, true);
+      }
+
+      ensureViewDataLoaded(urlView, urlAnimeId);
+    });
 
     const handlePopState = () => {
-      activeView = readViewFromUrl();
-      selectedAnimeId = readAnimeIdFromUrl();
+      const nextView = readViewFromUrl();
+      const nextAnimeId = readAnimeIdFromUrl();
+      activeView = nextView;
+      selectedAnimeId = nextAnimeId;
       if (selectedAnimeId === null) {
         activeAnimeDetailSeo = null;
       }
+      ensureViewDataLoaded(nextView, nextAnimeId);
     };
     window.addEventListener('popstate', handlePopState);
-
-    loadAllLiveData();
 
     return () => {
       window.removeEventListener('popstate', handlePopState);
