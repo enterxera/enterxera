@@ -28,7 +28,6 @@ function resolveRuntimeEnv(platform: App.Platform | undefined): ApiEnv {
     TMDB_READ_ACCESS_TOKEN: pickEnv(platform, 'TMDB_READ_ACCESS_TOKEN'),
     NYAA_APPS_SCRIPT_URL: pickEnv(platform, 'NYAA_APPS_SCRIPT_URL'),
     PUBLIC_SITE_URL: pickEnv(platform, 'PUBLIC_SITE_URL'),
-    SG_YOUTUBE_PROXY_URL: pickEnv(platform, 'SG_YOUTUBE_PROXY_URL'),
   };
 }
 
@@ -49,21 +48,12 @@ function resolveWaitUntil(
   };
 }
 
-function resolveCf(
-  request: Request,
-  platform: App.Platform | undefined
-): App.Platform['cf'] | undefined {
-  const reqCf = (request as Request & { cf?: App.Platform['cf'] }).cf;
-  return reqCf ?? platform?.cf;
-}
-
 export const GET: RequestHandler = async (event) => {
   const platform = (event as { platform?: App.Platform }).platform;
   return handleApiRequest(
     event.request,
     resolveRuntimeEnv(platform),
-    resolveWaitUntil(platform),
-    resolveCf(event.request, platform)
+    resolveWaitUntil(platform)
   );
 };
 
@@ -72,8 +62,7 @@ export const POST: RequestHandler = async (event) => {
   return handleApiRequest(
     event.request,
     resolveRuntimeEnv(platform),
-    resolveWaitUntil(platform),
-    resolveCf(event.request, platform)
+    resolveWaitUntil(platform)
   );
 };
 
@@ -82,7 +71,6 @@ export const OPTIONS: RequestHandler = async (event) => {
   return handleApiRequest(
     event.request,
     resolveRuntimeEnv(platform),
-    resolveWaitUntil(platform),
-    resolveCf(event.request, platform)
+    resolveWaitUntil(platform)
   );
 };

@@ -189,6 +189,8 @@ export interface WatchOrderStep {
 
 export interface WatchOrderCompanionItem {
   id: number;
+  anilistId: number | null;
+  malId: number | null;
   title: string;
   romajiTitle: string;
   format: string;
@@ -198,13 +200,26 @@ export interface WatchOrderCompanionItem {
   seasonYear: number | null;
   averageScore: number | null;
   coverImage: string | null;
-  relationType: 'SIDE STORY' | 'SPIN OFF' | 'ALTERNATIVE' | 'SUMMARY' | 'PARENT';
+  relationType:
+    | 'MOVIE'
+    | 'OVA'
+    | 'ONA'
+    | 'SPECIAL'
+    | 'TV SPECIAL'
+    | 'SIDE STORY'
+    | 'SPIN OFF'
+    | 'ALTERNATIVE'
+    | 'SUMMARY'
+    | 'PARENT'
+    | 'OTHER';
   relatedToTitle: string;
   isCurrent: boolean;
+  inMainOrder?: boolean;
 }
 
 export interface WatchOrderResponse {
   animeId: number;
+  anchorMalId?: number | null;
   franchiseTitle: string;
   isStandalone: boolean;
   ordersDiffer: boolean;
@@ -212,9 +227,14 @@ export interface WatchOrderResponse {
   attachedViaParentTitle: string | null;
   releaseOrder: WatchOrderStep[];
   chronologicalOrder: WatchOrderStep[];
-  companions: WatchOrderCompanionItem[];
+  movies: WatchOrderCompanionItem[];
+  ovas: WatchOrderCompanionItem[];
+  onas: WatchOrderCompanionItem[];
+  specials: WatchOrderCompanionItem[];
+  sideStories: WatchOrderCompanionItem[];
   alternatives: WatchOrderCompanionItem[];
   summaries: WatchOrderCompanionItem[];
+  companions: WatchOrderCompanionItem[];
 }
 
 export interface AiringScheduleItem {
@@ -417,25 +437,3 @@ export interface ParsedNyaaReleasesResponse {
   }>;
 }
 
-export type SingaporeModePreference = 'auto' | 'on' | 'off';
-
-export interface RegionStatusResponse {
-  country: string | null;
-  colo: string | null;
-  city: string | null;
-  inMuseAsiaRegion: boolean;
-  inSingapore: boolean;
-  sgRelayConfigured: boolean;
-  recommendedMode: 'direct' | 'singapore';
-  detectedBy: 'cloudflare-cf' | 'cloudflare-header' | 'unknown';
-}
-
-export interface SingaporeStreamResponse {
-  videoId: string;
-  configured: boolean;
-  via: 'cloudflare-sg' | 'piped' | 'invidious' | 'custom-relay' | 'unconfigured';
-  streamUrl: string | null;
-  embedUrl: string | null;
-  fallbackYoutubeUrl: string;
-  error?: string;
-}

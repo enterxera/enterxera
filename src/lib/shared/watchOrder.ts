@@ -12,6 +12,7 @@ interface RawDate {
 
 export interface RawWatchOrderMediaNode {
   id: number;
+  idMal?: number | null;
   type: string;
   isAdult: boolean;
   title: {
@@ -45,6 +46,7 @@ export type AniListQueryFn = <T>(
 
 const MEDIA_SUMMARY_FIELDS = `
   id
+  idMal
   type
   isAdult
   title {
@@ -493,6 +495,8 @@ export async function resolveWatchOrder(
         relLabel: WatchOrderCompanionItem['relationType']
       ): WatchOrderCompanionItem => ({
         id: target.id,
+        anilistId: target.id,
+        malId: target.idMal ?? null,
         title: formatTitle(target),
         romajiTitle: target.title.romaji || formatTitle(target),
         format: target.format ?? 'ANIME',
@@ -530,6 +534,8 @@ export async function resolveWatchOrder(
     if (!spineIdSet.has(id) && !alternativesMap.has(id)) {
       alternativesMap.set(id, {
         id: node.id,
+        anilistId: node.id,
+        malId: node.idMal ?? null,
         title: formatTitle(node),
         romajiTitle: node.title.romaji || formatTitle(node),
         format: node.format ?? 'ANIME',
@@ -562,6 +568,7 @@ export async function resolveWatchOrder(
 
   return {
     animeId: anchorId,
+    anchorMalId: anchorNode.idMal ?? null,
     franchiseTitle,
     isStandalone: releaseOrder.length <= 1 && !attachedViaParentTitle,
     ordersDiffer,
@@ -569,8 +576,13 @@ export async function resolveWatchOrder(
     attachedViaParentTitle,
     releaseOrder,
     chronologicalOrder,
-    companions,
+    movies: companions.filter((i) => i.format === 'MOVIE'),
+    ovas: companions.filter((i) => i.format === 'OVA'),
+    onas: companions.filter((i) => i.format === 'ONA'),
+    specials: companions.filter((i) => i.format === 'SPECIAL' || i.format === 'TV_SPECIAL'),
+    sideStories: companions,
     alternatives,
     summaries,
+    companions,
   };
 }

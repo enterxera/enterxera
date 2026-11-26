@@ -11,9 +11,7 @@ import type {
   NewReleaseItem,
   NewReleasesResponse,
   ParsedNyaaReleasesResponse,
-  RegionStatusResponse,
   SeasonEpisodesResponse,
-  SingaporeStreamResponse,
   StreamingEpisodeItem,
   StreamingProviderItem,
   StudiosPageResponse,
@@ -38,6 +36,7 @@ import {
   type ResolvedReleaseSeries,
 } from './shared/anilistHelpers';
 import { buildEditorialSynopsis } from './shared/editorialSynopsis';
+import { enrichWatchOrderWithClix } from './clixIndex';
 import { resolveWatchOrder } from './shared/watchOrder';
 
 interface CacheEntry<T> {
@@ -743,7 +742,7 @@ export async function resolveAniListIdFromBrowser(opts: {
 }
 
 export async function fetchWatchOrderFromBrowser(mediaId: number): Promise<WatchOrderResponse> {
-  const cacheKey = `browser_watch_order_v1:${mediaId}`;
+  const cacheKey = `browser_watch_order_clix_v1:${mediaId}`;
   const cached = getClientCached<WatchOrderResponse>(cacheKey);
   if (cached) return cached;
 
@@ -751,11 +750,30 @@ export async function fetchWatchOrderFromBrowser(mediaId: number): Promise<Watch
   if (existing) return existing as Promise<WatchOrderResponse>;
 
   const promise = resolveWatchOrder(mediaId, (q, vars) => queryAniListBrowser(q, vars))
+    .then((base) => enrichWatchOrderWithClix(base))
     .then((res) => setClientCached(cacheKey, res, 6 * 60 * 60 * 1000))
     .finally(() => inflightRequests.delete(cacheKey));
 
   inflightRequests.set(cacheKey, promise);
   return promise;
+}
+
+export async function resolveAniListIdByMalId(malId: number): Promise<number | null> {
+  const cacheKey = `mal_to_ani_v1:${malId}`;
+  const cached = getClientCached<number | null>(cacheKey);
+  if (cached !== null) return cached;
+
+  try {
+    const data = await queryAniListBrowser<{ Media: { id: number; isAdult: boolean } | null }>(
+      `query ($idMal: Int) { Media(idMal: $idMal, type: ANIME) { id isAdult } }`,
+      { idMal: malId }
+    );
+    const id = data.Media && !data.Media.isAdult ? data.Media.id : null;
+    if (id) setClientCached(cacheKey, id, 6 * 60 * 60 * 1000);
+    return id;
+  } catch {
+    return null;
+  }
 }
 
 export async function fetchAnimeDetailFromBrowser(
@@ -1472,44 +1490,3 @@ export async function fetchReleasesViaBrowserAniList(
   return finalResponse;
 }
 
-export async function fetchRegionStatus(): Promise<RegionStatusResponse> {
-  const cacheKey = 'cf_region_status_v1';
-  const cached = getClientCached<RegionStatusResponse>(cacheKey);
-  if (cached) return cached;
-
-  const existing = inflightRequests.get(cacheKey);
-  if (existing) return existing as Promise<RegionStatusResponse>;
-
-  const promise = fetch('/api/region', { cache: 'no-store' })
-    .then(async (res) => {
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as RegionStatusResponse;
-      return setClientCached(cacheKey, data, 10 * 60 * 1000);
-    })
-    .finally(() => inflightRequests.delete(cacheKey));
-
-  inflightRequests.set(cacheKey, promise);
-  return promise;
-}
-
-export async function fetchSingaporeStream(
-  videoId: string,
-  playlistId?: string | null
-): Promise<SingaporeStreamResponse> {
-  const cleanId = videoId.trim();
-  const cleanList = playlistId?.trim() || '';
-  const cacheKey = `sg_stream_v2:${cleanId}:${cleanList}`;
-  const cached = getClientCached<SingaporeStreamResponse>(cacheKey);
-  if (cached) return cached;
-
-  const qs = new URLSearchParams();
-  if (cleanId) qs.set('v', cleanId);
-  if (cleanList) qs.set('list', cleanList);
-
-  const res = await fetch(`/api/sg-stream?${qs.toString()}`);
-  if (!res.ok) {
-    throw new Error(`Singapore stream lookup returned HTTP ${res.status}`);
-  }
-  const data = (await res.json()) as SingaporeStreamResponse;
-  return setClientCached(cacheKey, data, 15 * 60 * 1000);
-}
