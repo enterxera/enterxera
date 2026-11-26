@@ -929,6 +929,143 @@ async function fetchMalJson<T>(
   }
 }
 
+interface PublicMalStatsPayload {
+  malScore: number | null;
+  malRank: number | null;
+  malPopularityRank: number | null;
+  malMembers: number | null;
+  malScoringUsers: number | null;
+}
+
+function parseFormattedInt(raw: string | undefined): number | null {
+  if (!raw) return null;
+  const parsed = Number(raw.replace(/,/g, '').trim());
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+async function fetchPublicMalStats(
+  malId: number,
+  waitUntil?: WaitUntilFn
+): Promise<PublicMalStatsPayload | null> {
+  const cacheKey = `mal_public_stats_v1:${malId}`;
+  const cached = getCached<PublicMalStatsPayload>(cacheKey);
+  if (cached) return cached;
+
+  const edgeCached = await getEdgeCachedJson<PublicMalStatsPayload>(cacheKey);
+  if (edgeCached) {
+    return setCached(cacheKey, edgeCached, 30 * 60 * 1000);
+  }
+
+  let stats: PublicMalStatsPayload | null = null;
+
+  // 1. Official MyAnimeList series page microdata
+  try {
+    const res = await fetch(`https://myanimelist.net/anime/${malId}`, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; EnterXEraBot/1.0; +https://enterxera.com)',
+        Accept: 'text/html,application/xhtml+xml',
+      },
+      signal: AbortSignal.timeout(4500),
+    });
+    if (res.ok) {
+      const html = await res.text();
+      const scoreMatch =
+        html.match(/itemprop="ratingValue"[^>]*>\s*([\d.]+)\s*</i) ||
+        html.match(/class="score-label[^"]*"[^>]*>\s*([\d.]+)\s*</i);
+      const rawScore = scoreMatch ? Number(scoreMatch[1]) : NaN;
+      const malScore =
+        Number.isFinite(rawScore) && rawScore > 0 && rawScore <= 10
+          ? Number(rawScore.toFixed(2))
+          : null;
+
+      const ratersMatch =
+        html.match(/itemprop="ratingCount"[^>]*>\s*([\d,]+)\s*</i) ||
+        html.match(/scored by[^0-9<]*<[^>]*>([\d,]+)<\/span>\s*[\d,]*\s*users/i);
+      const rankMatch = html.match(
+        /class="numbers ranked"[\s\S]{0,220}?<strong>\s*#([\d,]+)\s*<\/strong>/i
+      );
+      const popMatch = html.match(
+        /class="numbers popularity"[\s\S]{0,180}?<strong>\s*#([\d,]+)\s*<\/strong>/i
+      );
+      const membersMatch = html.match(
+        /class="numbers members"[\s\S]{0,180}?<strong>\s*([\d,]+)\s*<\/strong>/i
+      );
+
+      const parsed: PublicMalStatsPayload = {
+        malScore,
+        malRank: parseFormattedInt(rankMatch?.[1]),
+        malPopularityRank: parseFormattedInt(popMatch?.[1]),
+        malMembers: parseFormattedInt(membersMatch?.[1]),
+        malScoringUsers: parseFormattedInt(ratersMatch?.[1]),
+      };
+
+      if (
+        parsed.malScore !== null ||
+        parsed.malMembers !== null ||
+        parsed.malRank !== null ||
+        parsed.malScoringUsers !== null
+      ) {
+        stats = parsed;
+      }
+    }
+  } catch {
+    // Fall through to Jikan v4 fallback
+  }
+
+  // 2. Public Jikan v4 MAL mirror fallback
+  if (!stats) {
+    try {
+      const jikanRes = await fetch(`https://api.jikan.moe/v4/anime/${malId}`, {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(3500),
+      });
+      if (jikanRes.ok) {
+        const json = (await jikanRes.json()) as {
+          data?: {
+            score?: number | null;
+            scored_by?: number | null;
+            rank?: number | null;
+            popularity?: number | null;
+            members?: number | null;
+          };
+        };
+        const d = json.data;
+        if (d) {
+          const malScore =
+            typeof d.score === 'number' && Number.isFinite(d.score) && d.score > 0
+              ? Number(d.score.toFixed(2))
+              : null;
+          const parsed: PublicMalStatsPayload = {
+            malScore,
+            malRank: typeof d.rank === 'number' && d.rank > 0 ? d.rank : null,
+            malPopularityRank:
+              typeof d.popularity === 'number' && d.popularity > 0 ? d.popularity : null,
+            malMembers: typeof d.members === 'number' && d.members > 0 ? d.members : null,
+            malScoringUsers:
+              typeof d.scored_by === 'number' && d.scored_by > 0 ? d.scored_by : null,
+          };
+          if (
+            parsed.malScore !== null ||
+            parsed.malMembers !== null ||
+            parsed.malRank !== null ||
+            parsed.malScoringUsers !== null
+          ) {
+            stats = parsed;
+          }
+        }
+      }
+    } catch {
+      // Non-fatal fallback
+    }
+  }
+
+  if (stats) {
+    setCached(cacheKey, stats, 30 * 60 * 1000);
+    await setEdgeCachedJson(cacheKey, stats, 30 * 60, waitUntil);
+  }
+  return stats;
+}
+
 function getCurrentMalSeasonInfo(now = new Date()): {
   year: number;
   season: 'winter' | 'spring' | 'summer' | 'fall';
@@ -3533,7 +3670,7 @@ async function handleApiRequestInner(
     );
   }
 
-  // GET /api/mal/anime/:id (Official MyAnimeList API v2 dossier endpoint)
+  // GET /api/mal/anime/:id (Official MyAnimeList API v2 dossier endpoint + public MAL stats fallback)
   const malAnimeMatch = pathname.match(/^\/api\/mal\/anime\/(\d+)$/);
   if (malAnimeMatch && request.method === 'GET') {
     const malId = Number(malAnimeMatch[1]);
@@ -3541,7 +3678,12 @@ async function handleApiRequestInner(
       return jsonResponse({ error: 'Invalid MAL ID' }, 400);
     }
     if (!env.MAL_CLIENT_ID?.trim()) {
-      return jsonResponse({ configured: false, node: null });
+      const malStats = await fetchPublicMalStats(malId, waitUntil);
+      return jsonResponse(
+        { configured: false, node: null, malStats },
+        200,
+        malStats ? edgeCacheHeaders(600, 1800, 600) : undefined
+      );
     }
     const raw = await fetchMalJson<RawMalAnimeNode>(
       `/anime/${malId}?fields=${encodeURIComponent(MAL_ANIME_FIELDS)}`,
@@ -3550,11 +3692,20 @@ async function handleApiRequestInner(
       waitUntil
     );
     if (!raw) {
-      return jsonResponse({ configured: true, node: null }, 404);
+      const malStats = await fetchPublicMalStats(malId, waitUntil);
+      return jsonResponse({ configured: true, node: null, malStats }, malStats ? 200 : 404);
     }
+    const summary = normalizeMalSummary(raw);
     return jsonResponse({
       configured: true,
-      summary: normalizeMalSummary(raw),
+      summary,
+      malStats: {
+        malScore: summary.malScore ?? null,
+        malRank: summary.malRank ?? null,
+        malPopularityRank: summary.malPopularityRank ?? null,
+        malMembers: summary.malMembers ?? null,
+        malScoringUsers: summary.malScoringUsers ?? null,
+      },
       node: raw,
     });
   }

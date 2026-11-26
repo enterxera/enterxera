@@ -284,10 +284,11 @@ export function normalizeMalSummary(m: RawMalAnimeNode): AnimeSummary {
   const startYearMatch = m.start_date?.match(/^(\d{4})/);
   const seasonYear = m.start_season?.year ?? (startYearMatch ? Number(startYearMatch[1]) : null);
   const season = m.start_season?.season ? m.start_season.season.toUpperCase() : null;
-  const averageScore =
+  const malScore =
     typeof m.mean === 'number' && Number.isFinite(m.mean) && m.mean > 0
-      ? Math.round(m.mean * 10)
+      ? Number(m.mean.toFixed(2))
       : null;
+  const averageScore = malScore !== null ? Math.round(malScore * 10) : null;
   const duration =
     typeof m.average_episode_duration === 'number' && m.average_episode_duration > 0
       ? Math.max(1, Math.round(m.average_episode_duration / 60))
@@ -309,6 +310,16 @@ export function normalizeMalSummary(m: RawMalAnimeNode): AnimeSummary {
     duration,
     averageScore,
     meanScore: averageScore,
+    malScore,
+    malRank: typeof m.rank === 'number' && m.rank > 0 ? m.rank : null,
+    malPopularityRank:
+      typeof m.popularity === 'number' && m.popularity > 0 ? m.popularity : null,
+    malMembers:
+      typeof m.num_list_users === 'number' && m.num_list_users >= 0 ? m.num_list_users : null,
+    malScoringUsers:
+      typeof m.num_scoring_users === 'number' && m.num_scoring_users >= 0
+        ? m.num_scoring_users
+        : null,
     popularity: m.num_list_users ?? 0,
     favourites: m.num_scoring_users ?? 0,
     trending: 0,

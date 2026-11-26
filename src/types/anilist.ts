@@ -103,6 +103,11 @@ export interface AnimeSummary {
   duration: number | null;
   averageScore: number | null;
   meanScore: number | null;
+  malScore?: number | null;
+  malRank?: number | null;
+  malPopularityRank?: number | null;
+  malMembers?: number | null;
+  malScoringUsers?: number | null;
   popularity: number;
   favourites: number;
   trending: number;

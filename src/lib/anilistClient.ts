@@ -1307,8 +1307,8 @@ export async function fetchAnimeDetailFromBrowser(
   malId: number,
   onEnriched?: (enriched: AnimeDetail) => void
 ): Promise<AnimeDetail> {
-  const cacheKey = `browser_detail_mal_v3:${malId}`;
-  const swrKey = `detail_mal_v3:${malId}`;
+  const cacheKey = `browser_detail_mal_v4:${malId}`;
+  const swrKey = `detail_mal_v4:${malId}`;
   const cached = getClientCached<AnimeDetail>(cacheKey);
   if (cached) return cached;
 
@@ -1469,10 +1469,19 @@ export async function fetchAnimeDetailFromBrowser(
       };
     }
 
+    interface MalStatsFields {
+      malScore?: number | null;
+      malRank?: number | null;
+      malPopularityRank?: number | null;
+      malMembers?: number | null;
+      malScoringUsers?: number | null;
+    }
+
     interface MalAnimeEndpointRes {
       configured?: boolean;
       summary?: AnimeSummary | null;
       node?: RawMalAnimeNode | null;
+      malStats?: MalStatsFields | null;
     }
 
     const [malResult, aniResult, aniToMalMap] = await Promise.all([
@@ -1487,6 +1496,7 @@ export async function fetchAnimeDetailFromBrowser(
 
     const malNode = malResult?.configured ? malResult.node ?? null : null;
     const malSummary = malResult?.configured ? malResult.summary ?? null : null;
+    const malStats = malResult?.malStats ?? null;
     const m = aniResult.Media;
 
     if (!malSummary && !m) {
@@ -1495,12 +1505,21 @@ export async function fetchAnimeDetailFromBrowser(
     }
 
     const aniBase = m ? normalizeSummary(m, malId) : null;
+    const resolvedMalScore =
+      malSummary?.malScore ?? malStats?.malScore ?? null;
     const base: AnimeSummary = malSummary
       ? {
           ...malSummary,
           id: malId,
           idMal: malId,
           anilistId: m?.id ?? null,
+          malScore: resolvedMalScore,
+          malRank: malSummary.malRank ?? malStats?.malRank ?? null,
+          malPopularityRank:
+            malSummary.malPopularityRank ?? malStats?.malPopularityRank ?? null,
+          malMembers: malSummary.malMembers ?? malStats?.malMembers ?? null,
+          malScoringUsers:
+            malSummary.malScoringUsers ?? malStats?.malScoringUsers ?? null,
           coverColor: aniBase?.coverColor ?? null,
           bannerImage: aniBase?.bannerImage ?? null,
           nextAiringEpisode: aniBase?.nextAiringEpisode ?? null,
@@ -1516,6 +1535,16 @@ export async function fetchAnimeDetailFromBrowser(
           id: malId,
           idMal: malId,
           anilistId: m!.id,
+          malScore: resolvedMalScore,
+          malRank: malStats?.malRank ?? null,
+          malPopularityRank: malStats?.malPopularityRank ?? null,
+          malMembers: malStats?.malMembers ?? null,
+          malScoringUsers: malStats?.malScoringUsers ?? null,
+          averageScore:
+            resolvedMalScore !== null
+              ? Math.round(resolvedMalScore * 10)
+              : aniBase!.averageScore,
+          popularity: malStats?.malMembers ?? aniBase!.popularity,
           siteUrl: `https://myanimelist.net/anime/${malId}`,
         };
 
