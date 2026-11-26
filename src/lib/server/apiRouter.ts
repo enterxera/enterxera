@@ -2180,6 +2180,40 @@ export async function handleApiRequest(
           return jsonResponse(payload);
         }
       } catch {
+        // Fall through to custom JSON relay
+      }
+
+      try {
+        const relayUrl = new URL(optionalProxyBase);
+        relayUrl.searchParams.set('v', videoId);
+        const relayRes = await fetch(relayUrl.toString(), {
+          headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(8000),
+        });
+        if (relayRes.ok && relayRes.headers.get('content-type')?.includes('application/json')) {
+          const relayJson = (await relayRes.json()) as {
+            streamUrl?: string | null;
+            embedUrl?: string | null;
+          };
+          if (relayJson.streamUrl || relayJson.embedUrl) {
+            let resolvedStream = relayJson.streamUrl ?? null;
+            if (resolvedStream && resolvedStream.startsWith('/')) {
+              resolvedStream = `${optionalProxyBase}${resolvedStream}`;
+            }
+            const payload: SingaporeStreamResponse = {
+              videoId,
+              configured: true,
+              via: 'custom-relay',
+              streamUrl: resolvedStream ? toCloudflareMediaUrl(resolvedStream, extraAllowedHost) : null,
+              embedUrl: relayJson.embedUrl ?? null,
+              fallbackYoutubeUrl,
+            };
+            setCached(cacheKey, payload, 20 * 60 * 1000);
+            await setEdgeCachedJson(cacheKey, payload, 20 * 60, waitUntil);
+            return jsonResponse(payload);
+          }
+        }
+      } catch {
         // Fall through to built-in Cloudflare resolver
       }
     }
