@@ -7,6 +7,12 @@ declare global {
       ctx?: {
         waitUntil: (promise: Promise<unknown>) => void;
       };
+      cf?: {
+        country?: string;
+        colo?: string;
+        city?: string;
+        continent?: string;
+      };
     }
   }
 }

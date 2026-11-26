@@ -6,7 +6,9 @@ import type {
   GlobalSearchSuggestion,
   ParsedNyaaReleaseEntry,
   ParsedNyaaReleasesResponse,
+  RegionStatusResponse,
   SeasonEpisodesResponse,
+  SingaporeStreamResponse,
   StreamingEpisodeItem,
 } from '../../types/anilist';
 import {
@@ -25,6 +27,14 @@ export interface ApiEnv {
   TMDB_READ_ACCESS_TOKEN?: string;
   NYAA_APPS_SCRIPT_URL?: string;
   PUBLIC_SITE_URL?: string;
+  SG_YOUTUBE_PROXY_URL?: string;
+}
+
+export interface CfRequestMeta {
+  country?: string;
+  colo?: string;
+  city?: string;
+  continent?: string;
 }
 
 const CACHE_TTL_MS = 3 * 60 * 1000;
@@ -925,13 +935,20 @@ function parseNyaaRssXml(xml: string, maxItems = 75): RawNyaaFeedEntry[] {
 function validateAppsScriptUrl(raw: string): string | null {
   try {
     const u = new URL(raw.trim());
+    if (u.protocol !== 'https:') return null;
+    const host = u.hostname.toLowerCase();
     if (
-      u.protocol === 'https:' &&
-      (u.hostname === 'script.google.com' || u.hostname === 'script.googleusercontent.com')
+      host === 'localhost' ||
+      host.startsWith('127.') ||
+      host.startsWith('10.') ||
+      host.startsWith('192.168.') ||
+      host === '0.0.0.0' ||
+      host.endsWith('.internal') ||
+      host.endsWith('.local')
     ) {
-      return u.toString();
+      return null;
     }
-    return null;
+    return u.toString();
   } catch {
     return null;
   }
@@ -1774,10 +1791,191 @@ export function buildSitemapXml(requestOrigin: string, env: ApiEnv = {}): string
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>`;
 }
 
+const MUSE_ASIA_COUNTRIES = new Set([
+  'SG',
+  'MY',
+  'ID',
+  'TH',
+  'PH',
+  'VN',
+  'IN',
+  'LK',
+  'BD',
+  'NP',
+  'MM',
+  'KH',
+  'LA',
+  'BN',
+  'PK',
+  'BT',
+  'MV',
+  'HK',
+  'TW',
+  'MO',
+]);
+
+const BUILTIN_SG_PIPED_NODES = [
+  'https://api.piped.private.coffee',
+  'https://pipedapi.kavin.rocks',
+];
+
+const YOUTUBE_ANDROID_VR_UA =
+  'com.google.android.apps.youtube.vr.oculus/1.56.21 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip';
+
+function validateSingaporeProxyUrl(raw: string | undefined): string | null {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return null;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host.startsWith('127.') ||
+      host.startsWith('10.') ||
+      host.startsWith('192.168.') ||
+      host === '0.0.0.0' ||
+      host.endsWith('.internal') ||
+      host.endsWith('.local')
+    ) {
+      return null;
+    }
+    return trimmed.replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
+}
+
+function validateSgMediaUrl(raw: string | null, extraAllowedHost?: string | null): string | null {
+  if (!raw) return null;
+  try {
+    const u = new URL(raw.trim());
+    if (u.protocol !== 'https:' || u.username || u.password) return null;
+    const host = u.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host.startsWith('127.') ||
+      host.startsWith('10.') ||
+      host.startsWith('192.168.') ||
+      host === '0.0.0.0' ||
+      host.endsWith('.internal') ||
+      host.endsWith('.local') ||
+      /^\d{1,3}(\.\d{1,3}){3}$/.test(host)
+    ) {
+      return null;
+    }
+    const allowedSuffixes = [
+      '.googlevideo.com',
+      '.piped.private.coffee',
+      '.piped.video',
+      '.odycdn.com',
+    ];
+    const isAllowed =
+      allowedSuffixes.some((suffix) => host === suffix.slice(1) || host.endsWith(suffix)) ||
+      (extraAllowedHost ? host === extraAllowedHost.toLowerCase() : false);
+    return isAllowed ? u.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+function toCloudflareMediaUrl(rawUrl: string, extraAllowedHost?: string | null): string {
+  const valid = validateSgMediaUrl(rawUrl, extraAllowedHost);
+  if (valid && !/\.m3u8(\?|$)/i.test(valid)) {
+    return `/api/sg-media?u=${encodeURIComponent(valid)}`;
+  }
+  return rawUrl;
+}
+
+async function resolveBuiltInYouTubeSgStream(videoId: string): Promise<string | null> {
+  try {
+    const res = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': YOUTUBE_ANDROID_VR_UA,
+      },
+      body: JSON.stringify({
+        context: {
+          client: {
+            clientName: 'ANDROID_VR',
+            clientVersion: '1.56.21',
+            deviceMake: 'Oculus',
+            deviceModel: 'Quest 3',
+            androidSdkVersion: 32,
+            hl: 'en',
+            gl: 'SG',
+          },
+        },
+        videoId,
+      }),
+      signal: AbortSignal.timeout(4500),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      playabilityStatus?: { status?: string };
+      streamingData?: {
+        formats?: Array<{
+          url?: string;
+          mimeType?: string;
+          height?: number;
+          bitrate?: number;
+        }>;
+      };
+    };
+    if (data.playabilityStatus?.status !== 'OK') return null;
+    const formats = Array.isArray(data.streamingData?.formats) ? data.streamingData.formats : [];
+    const muxedMp4s = formats
+      .filter((f): f is { url: string; mimeType?: string; height?: number; bitrate?: number } =>
+        Boolean(f.url && (!f.mimeType || f.mimeType.includes('mp4')))
+      )
+      .sort((a, b) => (b.height ?? 0) - (a.height ?? 0) || (b.bitrate ?? 0) - (a.bitrate ?? 0));
+    if (muxedMp4s.length === 0) return null;
+    return toCloudflareMediaUrl(muxedMp4s[0].url);
+  } catch {
+    return null;
+  }
+}
+
+async function resolveFromPipedBase(
+  baseUrl: string,
+  videoId: string,
+  extraAllowedHost?: string | null
+): Promise<string | null> {
+  try {
+    const pipedRes = await fetch(`${baseUrl}/streams/${encodeURIComponent(videoId)}`, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(4500),
+    });
+    if (!pipedRes.ok) return null;
+    const pipedJson = (await pipedRes.json()) as {
+      hls?: string | boolean | null;
+      videoStreams?: Array<{
+        url?: string;
+        mimeType?: string;
+        videoOnly?: boolean;
+        quality?: string;
+        bitrate?: number;
+      }>;
+    };
+    const streams = Array.isArray(pipedJson.videoStreams) ? pipedJson.videoStreams : [];
+    const muxedMp4 = streams
+      .filter((s) => s.url && !s.videoOnly && s.mimeType?.includes('mp4'))
+      .sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0))[0]?.url;
+    const rawStreamUrl =
+      muxedMp4 || (typeof pipedJson.hls === 'string' && pipedJson.hls ? pipedJson.hls : null);
+    if (!rawStreamUrl) return null;
+    return toCloudflareMediaUrl(rawStreamUrl, extraAllowedHost);
+  } catch {
+    return null;
+  }
+}
+
 export async function handleApiRequest(
   request: Request,
   env: ApiEnv = {},
-  waitUntil?: WaitUntilFn
+  waitUntil?: WaitUntilFn,
+  cf?: CfRequestMeta
 ): Promise<Response> {
   if (request.method === 'OPTIONS') {
     return new Response(null, {
@@ -1785,7 +1983,7 @@ export async function handleApiRequest(
       headers: {
         'Access-Control-Allow-Origin': '*',
         'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type',
+        'Access-Control-Allow-Headers': 'Content-Type, Range',
       },
     });
   }
@@ -1801,12 +1999,222 @@ export async function handleApiRequest(
         service: 'EnterXEra Anime Metadata & Enrichment API',
         upstream: ANILIST_ENDPOINT,
         anilistMode: 'browser-ip',
+        singaporeRelay: 'cloudflare-built-in',
         status: 'operational',
+        envConfigured: {
+          nyaaAppsScript: Boolean(validateAppsScriptUrl(env.NYAA_APPS_SCRIPT_URL ?? '')),
+          animeScheduleToken: Boolean(env.ANIMESCHEDULE_API_TOKEN?.trim()),
+          tmdb: Boolean(env.TMDB_READ_ACCESS_TOKEN?.trim() || env.TMDB_API_KEY?.trim()),
+        },
         timestamp: new Date().toISOString(),
       },
       200,
       { 'Cache-Control': 'no-store' }
     );
+  }
+
+  // /api/region (Cloudflare Edge Geo-Detection for Muse Asia / APAC streaming availability)
+  if (pathname === '/api/region') {
+    const rawCfCountry = (cf?.country ?? '').trim().toUpperCase();
+    const rawHeaderCountry = (request.headers.get('cf-ipcountry') ?? '').trim().toUpperCase();
+    const validCode = (code: string) =>
+      /^[A-Z]{2}$/.test(code) && code !== 'XX' && code !== 'T1' ? code : '';
+
+    const cfCode = validCode(rawCfCountry);
+    const headerCode = validCode(rawHeaderCountry);
+    const country = cfCode || headerCode || null;
+    const detectedBy: RegionStatusResponse['detectedBy'] = cfCode
+      ? 'cloudflare-cf'
+      : headerCode
+        ? 'cloudflare-header'
+        : 'unknown';
+
+    const colo = cf?.colo?.trim() || null;
+    const city = cf?.city?.trim() || null;
+    const inMuseAsiaRegion = country ? MUSE_ASIA_COUNTRIES.has(country) : true;
+    const inSingapore = country === 'SG' || colo === 'SIN';
+    const recommendedMode: RegionStatusResponse['recommendedMode'] =
+      country && !inMuseAsiaRegion ? 'singapore' : 'direct';
+
+    const payload: RegionStatusResponse = {
+      country,
+      colo,
+      city,
+      inMuseAsiaRegion,
+      inSingapore,
+      sgRelayConfigured: true,
+      recommendedMode,
+      detectedBy,
+    };
+
+    return jsonResponse(payload, 200, { 'Cache-Control': 'no-store' });
+  }
+
+  // /api/sg-media?u=ENCODED_VIDEO_URL (Built-in Cloudflare Worker media proxy with HTTP Range support)
+  if (pathname === '/api/sg-media') {
+    const proxyBase = validateSingaporeProxyUrl(env.SG_YOUTUBE_PROXY_URL);
+    const extraHost = proxyBase ? new URL(proxyBase).hostname : null;
+    const targetUrl = validateSgMediaUrl(params.get('u'), extraHost);
+    if (!targetUrl) {
+      return jsonResponse({ error: 'Invalid or disallowed media stream URL' }, 400, {
+        'Cache-Control': 'no-store',
+      });
+    }
+
+    const upstreamHeaders = new Headers({
+      'User-Agent': YOUTUBE_ANDROID_VR_UA,
+    });
+    const rangeHeader = request.headers.get('range');
+    if (rangeHeader) {
+      upstreamHeaders.set('Range', rangeHeader);
+    }
+
+    try {
+      const upstream = await fetch(targetUrl, {
+        method: request.method === 'HEAD' ? 'HEAD' : 'GET',
+        headers: upstreamHeaders,
+        redirect: 'follow',
+        signal: AbortSignal.timeout(15000),
+      });
+
+      const outHeaders = new Headers();
+      for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges']) {
+        const val = upstream.headers.get(h);
+        if (val) outHeaders.set(h, val);
+      }
+      if (!outHeaders.has('accept-ranges')) {
+        outHeaders.set('accept-ranges', 'bytes');
+      }
+      outHeaders.set('Cache-Control', 'no-store');
+      outHeaders.set('Access-Control-Allow-Origin', '*');
+
+      return new Response(request.method === 'HEAD' ? null : upstream.body, {
+        status: upstream.status,
+        headers: outHeaders,
+      });
+    } catch {
+      return jsonResponse({ error: 'Failed to proxy media stream via Cloudflare' }, 502, {
+        'Cache-Control': 'no-store',
+      });
+    }
+  }
+
+  // /api/sg-stream?v=VIDEO_ID (Built-in Cloudflare Singapore Mode stream resolver — zero external config required)
+  if (pathname === '/api/sg-stream') {
+    const videoId = (params.get('v') ?? '').trim();
+    if (!/^[A-Za-z0-9_-]{6,20}$/.test(videoId)) {
+      return jsonResponse({ error: 'Invalid YouTube video ID' }, 400, {
+        'Cache-Control': 'no-store',
+      });
+    }
+
+    const fallbackYoutubeUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
+    const optionalProxyBase = validateSingaporeProxyUrl(env.SG_YOUTUBE_PROXY_URL);
+    const extraAllowedHost = optionalProxyBase ? new URL(optionalProxyBase).hostname : null;
+
+    const cacheKey = `sg_stream_res_v2:${optionalProxyBase ?? 'cf-builtin'}:${videoId}`;
+    const cached = getCached<SingaporeStreamResponse>(cacheKey);
+    if (cached) return jsonResponse(cached);
+    const edgeCached = await getEdgeCachedJson<SingaporeStreamResponse>(cacheKey);
+    if (edgeCached) {
+      setCached(cacheKey, edgeCached, 20 * 60 * 1000);
+      return jsonResponse(edgeCached);
+    }
+
+    // 1. Optional custom override if SG_YOUTUBE_PROXY_URL happens to be set
+    if (optionalProxyBase) {
+      const customPiped = await resolveFromPipedBase(optionalProxyBase, videoId, extraAllowedHost);
+      if (customPiped) {
+        const payload: SingaporeStreamResponse = {
+          videoId,
+          configured: true,
+          via: 'piped',
+          streamUrl: customPiped,
+          embedUrl: null,
+          fallbackYoutubeUrl,
+        };
+        setCached(cacheKey, payload, 20 * 60 * 1000);
+        await setEdgeCachedJson(cacheKey, payload, 20 * 60, waitUntil);
+        return jsonResponse(payload);
+      }
+
+      try {
+        const invRes = await fetch(
+          `${optionalProxyBase}/api/v1/videos/${encodeURIComponent(videoId)}`,
+          {
+            headers: { Accept: 'application/json' },
+            signal: AbortSignal.timeout(4500),
+          }
+        );
+        if (invRes.ok) {
+          const invJson = (await invRes.json()) as {
+            formatStreams?: Array<{ url?: string; type?: string }>;
+          };
+          const streams = Array.isArray(invJson.formatStreams) ? invJson.formatStreams : [];
+          const mp4 = [...streams]
+            .reverse()
+            .find((s) => s.url && (!s.type || s.type.includes('mp4')))?.url;
+          const payload: SingaporeStreamResponse = {
+            videoId,
+            configured: true,
+            via: 'invidious',
+            streamUrl: mp4 ? toCloudflareMediaUrl(mp4, extraAllowedHost) : null,
+            embedUrl: `${optionalProxyBase}/embed/${encodeURIComponent(videoId)}?autoplay=1&local=true`,
+            fallbackYoutubeUrl,
+          };
+          setCached(cacheKey, payload, 20 * 60 * 1000);
+          await setEdgeCachedJson(cacheKey, payload, 20 * 60, waitUntil);
+          return jsonResponse(payload);
+        }
+      } catch {
+        // Fall through to built-in Cloudflare resolver
+      }
+    }
+
+    // 2. Built-in Cloudflare Edge YouTube InnerTube (gl=SG) + /api/sg-media proxy
+    const directCfStream = await resolveBuiltInYouTubeSgStream(videoId);
+    if (directCfStream) {
+      const payload: SingaporeStreamResponse = {
+        videoId,
+        configured: true,
+        via: 'cloudflare-sg',
+        streamUrl: directCfStream,
+        embedUrl: null,
+        fallbackYoutubeUrl,
+      };
+      setCached(cacheKey, payload, 20 * 60 * 1000);
+      await setEdgeCachedJson(cacheKey, payload, 20 * 60, waitUntil);
+      return jsonResponse(payload);
+    }
+
+    // 3. Built-in public Piped pool fallback from Cloudflare Workers (zero user config)
+    for (const node of BUILTIN_SG_PIPED_NODES) {
+      const pipedStream = await resolveFromPipedBase(node, videoId);
+      if (pipedStream) {
+        const payload: SingaporeStreamResponse = {
+          videoId,
+          configured: true,
+          via: 'piped',
+          streamUrl: pipedStream,
+          embedUrl: null,
+          fallbackYoutubeUrl,
+        };
+        setCached(cacheKey, payload, 20 * 60 * 1000);
+        await setEdgeCachedJson(cacheKey, payload, 20 * 60, waitUntil);
+        return jsonResponse(payload);
+      }
+    }
+
+    // 4. Return SG embed mode without failing
+    const sgEmbedFallback: SingaporeStreamResponse = {
+      videoId,
+      configured: true,
+      via: 'cloudflare-sg',
+      streamUrl: null,
+      embedUrl: null,
+      fallbackYoutubeUrl,
+    };
+    return jsonResponse(sgEmbedFallback, 200, { 'Cache-Control': 'no-store' });
   }
 
   // POST /api/enrich/artwork (TMDB / AniZip clearlogo & backdrop enrichment for Home Trending)
@@ -2256,6 +2664,7 @@ export async function handleApiRequest(
     const activeScriptUrl = envScriptRaw ? validateAppsScriptUrl(envScriptRaw) : null;
 
     const cacheKey = `nyaa_parsed_v2:${activeScriptUrl ? 'env' : 'direct'}:${uploader ?? 'all'}:${category}:${filter}:${limit}`;
+    const staleKey = `nyaa_stale_v2:${uploader ?? 'all'}:${category}:${filter}:${limit}`;
     if (!forceRefresh) {
       const cached = getCached<ParsedNyaaReleasesResponse>(cacheKey);
       if (cached) {
@@ -2272,22 +2681,76 @@ export async function handleApiRequest(
       }
     }
 
+    let relayError: string | null = null;
+    let directError: string | null = null;
+
+    const parseRelayBody = (bodyText: string): RawNyaaFeedEntry[] => {
+      const trimmedBody = bodyText.trim();
+      if (trimmedBody.startsWith('{') || trimmedBody.startsWith('[')) {
+        const parsedJson = JSON.parse(trimmedBody) as
+          | { error?: string; items?: Partial<RawNyaaFeedEntry>[] }
+          | Partial<RawNyaaFeedEntry>[];
+        if (!Array.isArray(parsedJson) && parsedJson.error) {
+          throw new Error(parsedJson.error);
+        }
+        const list = Array.isArray(parsedJson) ? parsedJson : parsedJson.items ?? [];
+        return list
+          .filter((item): item is Partial<RawNyaaFeedEntry> & { title: string } =>
+            Boolean(item && typeof item.title === 'string' && item.title.trim())
+          )
+          .slice(0, limit)
+          .map((item) => ({
+            title: item.title.trim(),
+            link: String(item.link || ''),
+            guid: String(item.guid || item.link || ''),
+            pubDate: String(item.pubDate || ''),
+            seeders: Number(item.seeders) || 0,
+            leechers: Number(item.leechers) || 0,
+            downloads: Number(item.downloads) || 0,
+            infoHash: String(item.infoHash || ''),
+            category: String(item.category || 'Anime - English-translated'),
+            size: String(item.size || '—'),
+            trusted: Boolean(item.trusted),
+            remake: Boolean(item.remake),
+          }));
+      }
+      if (
+        trimmedBody.toLowerCase().startsWith('<!doctype') ||
+        trimmedBody.toLowerCase().startsWith('<html')
+      ) {
+        const titleMatch = trimmedBody.match(/<title[^>]*>([^<]+)<\/title>/i);
+        const htmlTitle = titleMatch ? titleMatch[1].trim() : 'HTML page';
+        throw new Error(
+          `Apps Script relay returned HTML ("${htmlTitle}") instead of RSS/JSON. Check that Web App deployment is active and access is set to "Anyone".`
+        );
+      }
+      const xmlItems = parseNyaaRssXml(bodyText, limit);
+      if (xmlItems.length === 0 && !/<rss\b|<channel\b/i.test(trimmedBody)) {
+        throw new Error('Apps Script relay returned an empty or unrecognized response.');
+      }
+      return xmlItems;
+    };
+
     try {
       let rawEntries: RawNyaaFeedEntry[] = [];
       let via: 'apps-script' | 'nyaa-direct' = 'nyaa-direct';
 
       if (activeScriptUrl) {
-        try {
+        const attemptRelay = async (includeFormatJson: boolean): Promise<RawNyaaFeedEntry[]> => {
           const targetUrl = new URL(activeScriptUrl);
           targetUrl.searchParams.set('c', category);
           targetUrl.searchParams.set('f', filter);
           if (uploader) targetUrl.searchParams.set('u', uploader);
-          targetUrl.searchParams.set('format', 'json');
+          if (includeFormatJson) {
+            targetUrl.searchParams.set('format', 'json');
+          } else {
+            targetUrl.searchParams.delete('format');
+          }
 
           const scriptRes = await fetch(targetUrl.toString(), {
             redirect: 'follow',
-            headers: { Accept: 'application/json, application/xml, text/xml' },
-            signal: AbortSignal.timeout(10000),
+            headers: { Accept: 'application/json, application/xml, text/xml, */*' },
+            signal: AbortSignal.timeout(12000),
           });
 
           if (!scriptRes.ok) {
@@ -2295,68 +2758,54 @@ export async function handleApiRequest(
           }
 
           const bodyText = await scriptRes.text();
-          const trimmedBody = bodyText.trim();
-          if (trimmedBody.startsWith('{') || trimmedBody.startsWith('[')) {
-            const parsedJson = JSON.parse(trimmedBody) as
-              | { items?: Partial<RawNyaaFeedEntry>[] }
-              | Partial<RawNyaaFeedEntry>[];
-            const list = Array.isArray(parsedJson) ? parsedJson : parsedJson.items ?? [];
-            rawEntries = list
-              .filter((item): item is Partial<RawNyaaFeedEntry> & { title: string } =>
-                Boolean(item && typeof item.title === 'string' && item.title.trim())
-              )
-              .slice(0, limit)
-              .map((item) => ({
-                title: item.title.trim(),
-                link: String(item.link || ''),
-                guid: String(item.guid || item.link || ''),
-                pubDate: String(item.pubDate || ''),
-                seeders: Number(item.seeders) || 0,
-                leechers: Number(item.leechers) || 0,
-                downloads: Number(item.downloads) || 0,
-                infoHash: String(item.infoHash || ''),
-                category: String(item.category || 'Anime - English-translated'),
-                size: String(item.size || '—'),
-                trusted: Boolean(item.trusted),
-                remake: Boolean(item.remake),
-              }));
+          return parseRelayBody(bodyText);
+        };
+
+        try {
+          rawEntries = await attemptRelay(true);
+          via = 'apps-script';
+        } catch (jsonModeErr) {
+          try {
+            rawEntries = await attemptRelay(false);
             via = 'apps-script';
-          } else if (
-            trimmedBody.toLowerCase().startsWith('<!doctype') ||
-            trimmedBody.toLowerCase().startsWith('<html')
-          ) {
-            throw new Error(
-              'Apps Script URL returned an HTML page instead of RSS/JSON.'
-            );
-          } else {
-            rawEntries = parseNyaaRssXml(bodyText, limit);
-            via = 'apps-script';
+          } catch (xmlModeErr) {
+            relayError =
+              xmlModeErr instanceof Error
+                ? xmlModeErr.message
+                : jsonModeErr instanceof Error
+                  ? jsonModeErr.message
+                  : 'Apps Script relay failed';
+            console.warn('[EnterXEra] NYAA_APPS_SCRIPT_URL relay failed:', relayError);
+            rawEntries = [];
           }
-        } catch (relayErr) {
-          console.warn(
-            '[EnterXEra] NYAA_APPS_SCRIPT_URL relay failed, falling back to direct Nyaa RSS:',
-            relayErr instanceof Error ? relayErr.message : relayErr
-          );
-          rawEntries = [];
         }
       }
 
       if (rawEntries.length === 0) {
-        const uploaderParam = uploader ? `&u=${encodeURIComponent(uploader)}` : '';
-        const rssUrl = `https://nyaa.si/?page=rss&c=${encodeURIComponent(category)}&f=${encodeURIComponent(filter)}${uploaderParam}`;
-        const rssRes = await fetch(rssUrl, {
-          headers: {
-            Accept: 'application/xml, text/xml',
-            'User-Agent': 'EnterXEra-Anime-RSS-Tracker/1.0',
-          },
-          signal: AbortSignal.timeout(8000),
-        });
-        if (!rssRes.ok) {
-          throw new Error(`Nyaa RSS returned HTTP ${rssRes.status}`);
+        try {
+          const uploaderParam = uploader ? `&u=${encodeURIComponent(uploader)}` : '';
+          const rssUrl = `https://nyaa.si/?page=rss&c=${encodeURIComponent(category)}&f=${encodeURIComponent(filter)}${uploaderParam}`;
+          const rssRes = await fetch(rssUrl, {
+            headers: {
+              Accept: 'application/xml, text/xml',
+              'User-Agent': 'EnterXEra-Anime-RSS-Tracker/1.0',
+            },
+            signal: AbortSignal.timeout(8000),
+          });
+          if (!rssRes.ok) {
+            throw new Error(`Nyaa RSS returned HTTP ${rssRes.status}`);
+          }
+          const xml = await rssRes.text();
+          rawEntries = parseNyaaRssXml(xml, limit);
+          via = 'nyaa-direct';
+        } catch (err) {
+          directError = err instanceof Error ? err.message : 'Direct Nyaa RSS fetch failed';
+          throw new Error(
+            activeScriptUrl
+              ? `NYAA_APPS_SCRIPT_URL relay failed (${relayError ?? 'unknown error'}) and direct Nyaa fallback failed (${directError}).`
+              : `NYAA_APPS_SCRIPT_URL is not configured in Cloudflare env and direct Nyaa RSS failed (${directError}).`
+          );
         }
-        const xml = await rssRes.text();
-        rawEntries = parseNyaaRssXml(xml, limit);
-        via = 'nyaa-direct';
       }
 
       const dedupedRaw = new Map<
@@ -2443,13 +2892,28 @@ export async function handleApiRequest(
       };
 
       setCached(cacheKey, payload, 2 * 60 * 1000);
+      setCached(staleKey, payload, 6 * 60 * 60 * 1000);
       await setEdgeCachedJson(cacheKey, payload, 2 * 60, waitUntil);
+      await setEdgeCachedJson(staleKey, payload, 6 * 60 * 60, waitUntil);
       return jsonResponse(payload, 200, {
         'Cache-Control': 'no-store, no-cache, must-revalidate',
       });
     } catch (err) {
+      const stale =
+        getCached<ParsedNyaaReleasesResponse>(staleKey) ??
+        (await getEdgeCachedJson<ParsedNyaaReleasesResponse>(staleKey));
+      if (stale) {
+        return jsonResponse(stale, 200, {
+          'Cache-Control': 'no-store, no-cache, must-revalidate',
+        });
+      }
       return jsonResponse(
-        { error: err instanceof Error ? err.message : 'Failed to fetch Nyaa RSS releases' },
+        {
+          error: err instanceof Error ? err.message : 'Failed to fetch Nyaa RSS releases',
+          scriptConfigured: Boolean(activeScriptUrl),
+          relayError,
+          directError,
+        },
         502,
         { 'Cache-Control': 'no-store, no-cache, must-revalidate' }
       );

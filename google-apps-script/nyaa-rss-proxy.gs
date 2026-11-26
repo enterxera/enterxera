@@ -8,7 +8,7 @@
  *    - Execute as: Me
  *    - Who has access: Anyone
  * 4. Copy the https://script.google.com/macros/s/.../exec URL
- *    and set NYAA_APPS_SCRIPT_URL or paste it in the New Releases section.
+ *    and set it as NYAA_APPS_SCRIPT_URL in Cloudflare Dashboard Variables & Secrets.
  */
 function doGet(e) {
   var category = e && e.parameter && e.parameter.c ? e.parameter.c : '1_2';
@@ -31,39 +31,53 @@ function doGet(e) {
     },
   });
 
+  var statusCode = response.getResponseCode();
   var xmlText = response.getContentText();
 
-  if (e && e.parameter && e.parameter.format === 'json') {
-    var doc = XmlService.parse(xmlText);
-    var root = doc.getRootElement();
-    var channel = root.getChild('channel');
-    var nyaaNs = XmlService.getNamespace('nyaa', 'https://nyaa.si/xmlns/nyaa');
-
-    var items = channel.getChildren('item').map(function (item) {
-      return {
-        title: item.getChildText('title') || '',
-        link: item.getChildText('link') || '',
-        guid: item.getChildText('guid') || '',
-        pubDate: item.getChildText('pubDate') || '',
-        seeders: Number(item.getChildText('seeders', nyaaNs) || 0),
-        leechers: Number(item.getChildText('leechers', nyaaNs) || 0),
-        downloads: Number(item.getChildText('downloads', nyaaNs) || 0),
-        infoHash: item.getChildText('infoHash', nyaaNs) || '',
-        categoryId: item.getChildText('categoryId', nyaaNs) || '',
-        category: item.getChildText('category', nyaaNs) || '',
-        size: item.getChildText('size', nyaaNs) || '',
-        trusted: item.getChildText('trusted', nyaaNs) === 'Yes',
-        remake: item.getChildText('remake', nyaaNs) === 'Yes',
-      };
-    });
-
+  if (statusCode < 200 || statusCode >= 300) {
     return ContentService.createTextOutput(
       JSON.stringify({
-        source: 'nyaa-apps-script',
-        updatedAt: new Date().toISOString(),
-        items: items,
+        error: 'Upstream Nyaa RSS returned HTTP ' + statusCode,
+        statusCode: statusCode,
       })
     ).setMimeType(ContentService.MimeType.JSON);
+  }
+
+  if (e && e.parameter && e.parameter.format === 'json') {
+    try {
+      var doc = XmlService.parse(xmlText);
+      var root = doc.getRootElement();
+      var channel = root.getChild('channel');
+      var nyaaNs = XmlService.getNamespace('nyaa', 'https://nyaa.si/xmlns/nyaa');
+
+      var items = channel.getChildren('item').map(function (item) {
+        return {
+          title: item.getChildText('title') || '',
+          link: item.getChildText('link') || '',
+          guid: item.getChildText('guid') || '',
+          pubDate: item.getChildText('pubDate') || '',
+          seeders: Number(item.getChildText('seeders', nyaaNs) || 0),
+          leechers: Number(item.getChildText('leechers', nyaaNs) || 0),
+          downloads: Number(item.getChildText('downloads', nyaaNs) || 0),
+          infoHash: item.getChildText('infoHash', nyaaNs) || '',
+          categoryId: item.getChildText('categoryId', nyaaNs) || '',
+          category: item.getChildText('category', nyaaNs) || '',
+          size: item.getChildText('size', nyaaNs) || '',
+          trusted: item.getChildText('trusted', nyaaNs) === 'Yes',
+          remake: item.getChildText('remake', nyaaNs) === 'Yes',
+        };
+      });
+
+      return ContentService.createTextOutput(
+        JSON.stringify({
+          source: 'nyaa-apps-script',
+          updatedAt: new Date().toISOString(),
+          items: items,
+        })
+      ).setMimeType(ContentService.MimeType.JSON);
+    } catch (parseErr) {
+      return ContentService.createTextOutput(xmlText).setMimeType(ContentService.MimeType.XML);
+    }
   }
 
   return ContentService.createTextOutput(xmlText).setMimeType(ContentService.MimeType.XML);

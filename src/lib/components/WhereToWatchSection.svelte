@@ -1,15 +1,33 @@
 <script lang="ts">
-  import { ExternalLink, Play, ShieldCheck, Tv, X } from 'lucide-svelte';
-  import type { StreamingProviderItem } from '../../types/anilist';
+  import { ExternalLink, Globe, Play, ShieldCheck, Tv, X } from 'lucide-svelte';
+  import YouTubeRegionPlayer from './YouTubeRegionPlayer.svelte';
+  import type {
+    RegionStatusResponse,
+    SingaporeModePreference,
+    StreamingProviderItem,
+  } from '../../types/anilist';
 
   interface Props {
     providers: StreamingProviderItem[];
     seriesTitle: string;
     activeEmbedId: string | null;
+    regionInfo: RegionStatusResponse | null;
+    singaporeMode: boolean;
+    singaporeModePref: SingaporeModePreference;
     onSelectEmbed: (providerId: string | null) => void;
+    onChangeSingaporeMode: (pref: SingaporeModePreference) => void;
   }
 
-  let { providers, seriesTitle, activeEmbedId, onSelectEmbed }: Props = $props();
+  let {
+    providers,
+    seriesTitle,
+    activeEmbedId,
+    regionInfo,
+    singaporeMode,
+    singaporeModePref,
+    onSelectEmbed,
+    onChangeSingaporeMode,
+  }: Props = $props();
 
   let freeProviders = $derived(providers.filter((p) => p.accessTier === 'free' && !p.isTrailerOnly));
   let freemiumProviders = $derived(providers.filter((p) => p.accessTier === 'freemium' || p.isTrailerOnly));
@@ -42,10 +60,27 @@
         </p>
       </div>
 
-      <span class="hidden items-center gap-1.5 font-mono text-[11px] text-slate-400 sm:inline-flex">
-        <Tv class="h-3.5 w-3.5 text-[#38BDF8]" />
-        <span>Verified Official Links Only</span>
-      </span>
+      <div class="flex flex-wrap items-center gap-2.5">
+        <button
+          type="button"
+          onclick={() => onChangeSingaporeMode(singaporeMode ? 'off' : 'on')}
+          class="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 font-mono text-[11px] font-bold transition-colors {singaporeMode
+            ? 'border border-emerald-400/45 bg-emerald-500/20 text-emerald-200'
+            : 'border border-sky-300/20 bg-[#09152E] text-slate-300 hover:border-cyan-300/40 hover:text-white'}"
+          title="Switch YouTube/Muse Asia player between Direct and Cloudflare Singapore Mode"
+        >
+          <Globe class="h-3.5 w-3.5 {singaporeMode ? 'text-emerald-300' : 'text-[#38BDF8]'}" />
+          <span>SG Mode: {singaporeMode ? 'ON' : 'OFF'}</span>
+          {#if regionInfo?.country}
+            <span class="text-slate-400">({regionInfo.country})</span>
+          {/if}
+        </button>
+
+        <span class="hidden items-center gap-1.5 font-mono text-[11px] text-slate-400 sm:inline-flex">
+          <Tv class="h-3.5 w-3.5 text-[#38BDF8]" />
+          <span>Verified Official Links Only</span>
+        </span>
+      </div>
     </div>
 
     <!-- Inline Official YouTube Licensed Playlist Player -->
@@ -84,21 +119,22 @@
           </div>
         </div>
 
-        <div class="relative aspect-[16/9] max-h-[600px] w-full bg-black">
-          <iframe
-            src={activeEmbedProvider.embedUrl}
-            title={`${activeEmbedProvider.displayName} — ${seriesTitle}`}
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-            allowfullscreen
-            referrerpolicy="strict-origin-when-cross-origin"
-            class="h-full w-full border-0"
-          ></iframe>
-        </div>
-
-        <div class="flex flex-wrap items-center justify-between gap-2 bg-[#050C1F] px-5 py-2.5 text-[11px] text-slate-400">
-          <span>Use the YouTube playlist menu inside the player to switch episodes.</span>
-          <span>If regional embed restrictions apply, click "Open on YouTube" above.</span>
-        </div>
+        <YouTubeRegionPlayer
+          embedUrl={activeEmbedProvider.embedUrl}
+          youtubeWatchUrl={activeEmbedProvider.url}
+          title={`${activeEmbedProvider.displayName} — ${seriesTitle}`}
+          providerName={activeEmbedProvider.youtubeChannelName || activeEmbedProvider.displayName}
+          {singaporeMode}
+          {singaporeModePref}
+          {regionInfo}
+          {onChangeSingaporeMode}
+          onSwitchAlternateProvider={(() => {
+            const alt = freeProviders.find(
+              (p) => p.id !== activeEmbedProvider.id && Boolean(p.embedUrl)
+            );
+            return alt ? () => onSelectEmbed(alt.id) : null;
+          })()}
+        />
       </div>
     {/if}
 

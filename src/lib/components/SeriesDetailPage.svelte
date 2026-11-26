@@ -19,6 +19,7 @@
   import { fade, fly } from 'svelte/transition';
   import {
     fetchAnimeDetailFromBrowser,
+    fetchRegionStatus,
     fetchSeasonEpisodesFromBrowser,
     fetchWatchOrderFromBrowser,
   } from '../anilistClient';
@@ -26,10 +27,13 @@
   import CountdownClock from './CountdownClock.svelte';
   import WatchOrderSection from './WatchOrderSection.svelte';
   import WhereToWatchSection from './WhereToWatchSection.svelte';
+  import YouTubeRegionPlayer from './YouTubeRegionPlayer.svelte';
   import type {
     AnimeDetail,
     AnimeSummary,
+    RegionStatusResponse,
     SeasonEpisodesResponse,
+    SingaporeModePreference,
     WatchOrderResponse,
     WatchStatus,
   } from '../../types/anilist';
@@ -84,8 +88,51 @@
   let watchOrderRequestSeq = 0;
   let activeEmbedId = $state<string | null>(null);
   let activeEpisodeIndex = $state<number | null>(null);
+  let regionInfo = $state<RegionStatusResponse | null>(null);
+  let sgModePref = $state<SingaporeModePreference>('auto');
 
   const NOTES_STORAGE_KEY = 'enterxera_series_notes_v1';
+  const SG_MODE_STORAGE_KEY = 'enterxera_sg_mode_v1';
+
+  $effect(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem(SG_MODE_STORAGE_KEY);
+        if (saved === 'auto' || saved === 'on' || saved === 'off') {
+          sgModePref = saved;
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    }
+
+    fetchRegionStatus()
+      .then((info) => {
+        regionInfo = info;
+      })
+      .catch(() => {
+        // Keep null fallback if region check fails
+      });
+  });
+
+  function setSingaporeModePreference(next: SingaporeModePreference) {
+    sgModePref = next;
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(SG_MODE_STORAGE_KEY, next);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }
+
+  let singaporeMode = $derived(
+    sgModePref === 'on'
+      ? true
+      : sgModePref === 'off'
+        ? false
+        : Boolean(regionInfo && !regionInfo.inMuseAsiaRegion)
+  );
 
   function loadNoteForId(id: number): string {
     if (typeof window === 'undefined') return '';
@@ -1090,10 +1137,14 @@
       providers={detail.streamingProviders ?? []}
       seriesTitle={detail.title}
       {activeEmbedId}
+      {regionInfo}
+      {singaporeMode}
+      singaporeModePref={sgModePref}
       onSelectEmbed={(id) => {
         if (id) activeEpisodeIndex = null;
         activeEmbedId = id;
       }}
+      onChangeSingaporeMode={setSingaporeModePreference}
     />
 
     <!-- 3. CRUNCHYROLL-STYLE EPISODES & SEASON SWITCHER SECTION -->
@@ -1270,18 +1321,18 @@
             </div>
           </div>
 
-          <div class="relative aspect-[16/9] max-h-[600px] w-full bg-black">
-            {#key activeEpisodePlayer.inSiteEmbedUrl + '-' + activeEpisodePlayer.index}
-              <iframe
-                src={activeEpisodePlayer.inSiteEmbedUrl}
-                title={`${displayedSeasonTitle} — ${activeEpisodePlayer.title}`}
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                allowfullscreen
-                referrerpolicy="strict-origin-when-cross-origin"
-                class="h-full w-full border-0"
-              ></iframe>
-            {/key}
-          </div>
+          {#if activeEpisodePlayer.inSiteEmbedUrl}
+            <YouTubeRegionPlayer
+              embedUrl={activeEpisodePlayer.inSiteEmbedUrl}
+              youtubeWatchUrl={activeEpisodePlayer.url}
+              title={`${displayedSeasonTitle} — ${activeEpisodePlayer.title}`}
+              providerName={activeEpisodePlayer.inSiteProvider || activeEpisodePlayer.site}
+              {singaporeMode}
+              singaporeModePref={sgModePref}
+              {regionInfo}
+              onChangeSingaporeMode={setSingaporeModePreference}
+            />
+          {/if}
         </div>
       {/if}
 

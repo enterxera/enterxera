@@ -11,7 +11,9 @@ import type {
   NewReleaseItem,
   NewReleasesResponse,
   ParsedNyaaReleasesResponse,
+  RegionStatusResponse,
   SeasonEpisodesResponse,
+  SingaporeStreamResponse,
   StreamingEpisodeItem,
   StreamingProviderItem,
   StudiosPageResponse,
@@ -1286,9 +1288,17 @@ export async function fetchReleasesViaBrowserAniList(
       if (isCookieCheck) err.name = 'CookieCheckError';
       throw err;
     }
-    const parsed = JSON.parse(trimmed) as ParsedNyaaReleasesResponse & { error?: string };
+    const parsed = JSON.parse(trimmed) as ParsedNyaaReleasesResponse & {
+      error?: string;
+      relayError?: string | null;
+      scriptConfigured?: boolean;
+    };
     if (!res.ok) {
-      throw new Error(parsed.error || `Feed error (${res.status})`);
+      let msg = parsed.error || `Feed error (${res.status})`;
+      if (parsed.relayError && !msg.includes(parsed.relayError)) {
+        msg = `${msg} (${parsed.relayError})`;
+      }
+      throw new Error(msg);
     }
     return parsed;
   };
@@ -1439,4 +1449,38 @@ export async function fetchReleasesViaBrowserAniList(
   }
 
   return initialResponse;
+}
+
+export async function fetchRegionStatus(): Promise<RegionStatusResponse> {
+  const cacheKey = 'cf_region_status_v1';
+  const cached = getClientCached<RegionStatusResponse>(cacheKey);
+  if (cached) return cached;
+
+  const existing = inflightRequests.get(cacheKey);
+  if (existing) return existing as Promise<RegionStatusResponse>;
+
+  const promise = fetch('/api/region', { cache: 'no-store' })
+    .then(async (res) => {
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as RegionStatusResponse;
+      return setClientCached(cacheKey, data, 10 * 60 * 1000);
+    })
+    .finally(() => inflightRequests.delete(cacheKey));
+
+  inflightRequests.set(cacheKey, promise);
+  return promise;
+}
+
+export async function fetchSingaporeStream(videoId: string): Promise<SingaporeStreamResponse> {
+  const cleanId = videoId.trim();
+  const cacheKey = `sg_stream_v1:${cleanId}`;
+  const cached = getClientCached<SingaporeStreamResponse>(cacheKey);
+  if (cached) return cached;
+
+  const res = await fetch(`/api/sg-stream?v=${encodeURIComponent(cleanId)}`);
+  if (!res.ok) {
+    throw new Error(`Singapore stream lookup returned HTTP ${res.status}`);
+  }
+  const data = (await res.json()) as SingaporeStreamResponse;
+  return setClientCached(cacheKey, data, 15 * 60 * 1000);
 }

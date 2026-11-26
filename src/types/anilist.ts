@@ -417,3 +417,25 @@ export interface ParsedNyaaReleasesResponse {
   }>;
 }
 
+export type SingaporeModePreference = 'auto' | 'on' | 'off';
+
+export interface RegionStatusResponse {
+  country: string | null;
+  colo: string | null;
+  city: string | null;
+  inMuseAsiaRegion: boolean;
+  inSingapore: boolean;
+  sgRelayConfigured: boolean;
+  recommendedMode: 'direct' | 'singapore';
+  detectedBy: 'cloudflare-cf' | 'cloudflare-header' | 'unknown';
+}
+
+export interface SingaporeStreamResponse {
+  videoId: string;
+  configured: boolean;
+  via: 'cloudflare-sg' | 'piped' | 'invidious' | 'custom-relay' | 'unconfigured';
+  streamUrl: string | null;
+  embedUrl: string | null;
+  fallbackYoutubeUrl: string;
+  error?: string;
+}
