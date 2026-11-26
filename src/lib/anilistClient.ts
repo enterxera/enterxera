@@ -1983,7 +1983,8 @@ async function resolveBatchReleasesFromBrowser(
 
 export async function fetchReleasesViaBrowser(
   queryParams: URLSearchParams,
-  onEpisodeStillsReady?: (response: NewReleasesResponse) => void
+  onEpisodeStillsReady?: (response: NewReleasesResponse) => void,
+  initialEnrichLimit = 6
 ): Promise<NewReleasesResponse> {
   const swrKey = `releases:${queryParams.toString()}`;
   const swrCached = readSwrCache<NewReleasesResponse>(swrKey, 6 * 60 * 60 * 1000);
@@ -2127,6 +2128,20 @@ export async function fetchReleasesViaBrowser(
   });
 
   const items = [...finalDeduped.values()].sort((a, b) => b.publishedAt - a.publishedAt);
+
+  for (const it of items) {
+    if (!it.anime?.id) continue;
+    const matchedEntry = parsedFeed.entries.find(
+      (e) =>
+        (it.anime && seriesMap.get(e.seriesKey)?.anime.id === it.anime.id && e.episodeLabel === it.episodeLabel) ||
+        e.id === it.id
+    );
+    const series = matchedEntry ? seriesMap.get(matchedEntry.seriesKey) ?? null : null;
+    if (series?.streamingEpisodes?.length) {
+      releaseStreamingEpisodesCache.set(it.anime.id, series.streamingEpisodes);
+    }
+  }
+
   const initialResponse: NewReleasesResponse = {
     via: parsedFeed.via,
     scriptConfigured: parsedFeed.scriptConfigured,
@@ -2139,64 +2154,26 @@ export async function fetchReleasesViaBrowser(
   // Emit release cards immediately so slow connections don't block the grid while TMDB stills resolve
   onEpisodeStillsReady?.(initialResponse);
 
-  // Enrich episode stills strictly from TMDB via server AniZip(mal_id) -> TMDB episode mapper
-  const enrichPayload = items.map((it) => {
-    const matchedEntry = parsedFeed!.entries.find(
-      (e) =>
-        (it.anime && seriesMap.get(e.seriesKey)?.anime.id === it.anime.id && e.episodeLabel === it.episodeLabel) ||
-        e.id === it.id
-    );
-    const series = matchedEntry ? seriesMap.get(matchedEntry.seriesKey) ?? null : null;
-    return it.anime
-      ? {
-          animeId: it.anime.id,
-          title: it.anime.title,
-          romajiTitle: it.anime.romajiTitle,
-          format: it.anime.format,
-          seasonYear: it.anime.seasonYear ?? null,
-          publishedAt: it.publishedAt,
-          bannerImage: it.anime.bannerImage,
-          coverImage: it.anime.coverImage,
-          resolvedSeasonNum: series?.resolvedSeasonNum ?? it.seasonNumber ?? 1,
-          episodeNumber: it.episodeNumber,
-          streamingEpisodes: series?.streamingEpisodes ?? [],
-        }
-      : null;
-  });
+  // Enrich only the initially visible batch (default 6) first to stay fast and within Worker subrequest limits
+  const initialCandidates = items
+    .slice(0, Math.max(1, initialEnrichLimit))
+    .filter((it) => Boolean(it.anime?.id) && !(it.isEpisodeStill && it.episodeThumbnail));
 
   let finalItems = items;
 
-  if (enrichPayload.some(Boolean)) {
-    try {
-      const res = await fetch('/api/enrich/release-episodes', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(getAdaptiveTimeoutMs(20000)),
-        body: JSON.stringify({ requests: enrichPayload }),
-      });
-      if (res.ok) {
-        const json = (await res.json()) as {
-          enrichments?: Array<{
-            episodeTitle: string | null;
-            episodeThumbnail: string | null;
-            isEpisodeStill: boolean;
-          }>;
+  if (initialCandidates.length > 0) {
+    const patchMap = await enrichReleaseItemsViaBrowser(initialCandidates);
+    if (patchMap.size > 0) {
+      finalItems = items.map((it) => {
+        const ep = patchMap.get(it.id);
+        if (!ep) return it;
+        return {
+          ...it,
+          episodeTitle: ep.episodeTitle ?? it.episodeTitle,
+          episodeThumbnail: ep.episodeThumbnail ?? it.episodeThumbnail,
+          isEpisodeStill: Boolean(ep.isEpisodeStill && ep.episodeThumbnail) || it.isEpisodeStill,
         };
-        if (json.enrichments) {
-          finalItems = items.map((it, idx) => {
-            const ep = json.enrichments?.[idx];
-            if (!ep) return it;
-            return {
-              ...it,
-              episodeTitle: ep.episodeTitle ?? it.episodeTitle,
-              episodeThumbnail: ep.episodeThumbnail ?? null,
-              isEpisodeStill: Boolean(ep.isEpisodeStill && ep.episodeThumbnail),
-            };
-          });
-        }
-      }
-    } catch {
-      // Non-fatal fallback: preserves strictly null (or verified SWR) TMDB episode stills
+      });
     }
   }
 
@@ -2207,5 +2184,87 @@ export async function fetchReleasesViaBrowser(
   writeSwrCache(swrKey, finalResponse);
   onEpisodeStillsReady?.(finalResponse);
   return finalResponse;
+}
+
+const releaseStreamingEpisodesCache = new Map<
+  number,
+  Array<{ title: string; thumbnail: string | null }>
+>();
+
+export async function enrichReleaseItemsViaBrowser(
+  itemsToEnrich: NewReleaseItem[]
+): Promise<
+  Map<
+    string,
+    {
+      episodeTitle: string | null;
+      episodeThumbnail: string | null;
+      isEpisodeStill: boolean;
+    }
+  >
+> {
+  const resultMap = new Map<
+    string,
+    {
+      episodeTitle: string | null;
+      episodeThumbnail: string | null;
+      isEpisodeStill: boolean;
+    }
+  >();
+
+  const targets = itemsToEnrich.filter((it) => Boolean(it.anime?.id)).slice(0, 6);
+  if (targets.length === 0) return resultMap;
+
+  const enrichPayload = targets.map((it) => ({
+    animeId: it.anime!.id,
+    title: it.anime!.title,
+    romajiTitle: it.anime!.romajiTitle,
+    format: it.anime!.format,
+    seasonYear: it.anime!.seasonYear ?? null,
+    publishedAt: it.publishedAt,
+    bannerImage: it.anime!.bannerImage,
+    coverImage: it.anime!.coverImage,
+    resolvedSeasonNum: it.seasonNumber ?? 1,
+    episodeNumber: it.episodeNumber,
+    streamingEpisodes: releaseStreamingEpisodesCache.get(it.anime!.id) ?? [],
+  }));
+
+  try {
+    const res = await fetch('/api/enrich/release-episodes', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(getAdaptiveTimeoutMs(18000)),
+      body: JSON.stringify({ requests: enrichPayload }),
+    });
+    if (res.ok) {
+      const json = (await res.json()) as {
+        enrichments?: Array<{
+          episodeTitle: string | null;
+          episodeThumbnail: string | null;
+          isEpisodeStill: boolean;
+        }>;
+      };
+      if (json.enrichments) {
+        targets.forEach((it, idx) => {
+          const ep = json.enrichments?.[idx];
+          if (ep) {
+            resultMap.set(it.id, ep);
+          }
+        });
+      }
+    }
+  } catch {
+    // Non-fatal fallback: preserves null or cached TMDB stills
+  }
+
+  return resultMap;
+}
+
+export function persistReleasesSnapshot(
+  queryParams: URLSearchParams,
+  response: NewReleasesResponse
+): void {
+  const swrKey = `releases:${queryParams.toString()}`;
+  writeSwrCache(swrKey, response);
 }
 

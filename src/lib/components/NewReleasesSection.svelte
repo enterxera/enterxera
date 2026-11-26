@@ -3,14 +3,18 @@
     Clock,
     ExternalLink,
     Film,
+    Loader2,
     Radio,
     RefreshCw,
     Search,
-    Sparkles,
     X,
   } from 'lucide-svelte';
   import { reveal } from '../actions/reveal';
-  import { fetchReleasesViaBrowser } from '../anilistClient';
+  import {
+    enrichReleaseItemsViaBrowser,
+    fetchReleasesViaBrowser,
+    persistReleasesSnapshot,
+  } from '../anilistClient';
   import { watchImg } from '../utils/imgAction';
   import {
     formatExactLocalReleaseTime,
@@ -26,10 +30,18 @@
   let { onSelectAnimeId }: Props = $props();
 
   const LEGACY_SCRIPT_URL_STORAGE_KEY = 'enterxera_nyaa_script_url_v1';
+  const RELEASE_PAGE_SIZE = 6;
+  const BASE_RELEASE_PARAMS = new URLSearchParams({
+    c: '1_2',
+    f: '0',
+    u: 'Erai-raws',
+    limit: '75',
+  });
 
   let releases = $state<NewReleaseItem[]>([]);
   let loading = $state(true);
   let refreshing = $state(false);
+  let enrichingMore = $state(false);
   let errorMsg = $state<string | null>(null);
   let viaSource = $state<'apps-script' | 'nyaa-direct'>('nyaa-direct');
   let scriptConfigured = $state(false);
@@ -37,7 +49,7 @@
 
   let activeFilter = $state<'all' | '24h' | 'matched'>('all');
   let searchFilter = $state('');
-  let visibleCount = $state(12);
+  let visibleCount = $state(RELEASE_PAGE_SIZE);
   let imageErrors = $state<Record<string, boolean>>({});
   let imageLoaded = $state<Record<string, boolean>>({});
 
@@ -45,6 +57,51 @@
   const tzInfo = getBrowserTimeZoneInfo();
 
   let releaseReqSeq = 0;
+  const attemptedEnrichIds = new Set<string>();
+
+  async function enrichPendingVisible(targetItems: NewReleaseItem[]) {
+    const pending = targetItems.filter(
+      (item) =>
+        Boolean(item.anime?.id) &&
+        !(item.isEpisodeStill && item.episodeThumbnail) &&
+        !attemptedEnrichIds.has(item.id)
+    );
+    if (pending.length === 0) return;
+
+    const batch = pending.slice(0, RELEASE_PAGE_SIZE);
+    for (const it of batch) attemptedEnrichIds.add(it.id);
+
+    enrichingMore = true;
+    try {
+      const patchMap = await enrichReleaseItemsViaBrowser(batch);
+      if (patchMap.size > 0) {
+        const nextItems = releases.map((it) => {
+          const ep = patchMap.get(it.id);
+          if (!ep) return it;
+          return {
+            ...it,
+            episodeTitle: ep.episodeTitle ?? it.episodeTitle,
+            episodeThumbnail: ep.episodeThumbnail ?? it.episodeThumbnail,
+            isEpisodeStill:
+              Boolean(ep.isEpisodeStill && ep.episodeThumbnail) || it.isEpisodeStill,
+          };
+        });
+        releases = nextItems;
+        if (updatedAt) {
+          persistReleasesSnapshot(BASE_RELEASE_PARAMS, {
+            via: viaSource,
+            scriptConfigured,
+            uploader: 'Erai-raws',
+            totalFetched: nextItems.length,
+            updatedAt,
+            items: nextItems,
+          });
+        }
+      }
+    } finally {
+      enrichingMore = false;
+    }
+  }
 
   async function fetchReleases(force = false) {
     const reqSeq = ++releaseReqSeq;
@@ -54,33 +111,41 @@
       refreshing = true;
     }
     errorMsg = null;
+    if (force) {
+      attemptedEnrichIds.clear();
+    }
 
     try {
-      const params = new URLSearchParams({
-        c: '1_2',
-        f: '0',
-        u: 'Erai-raws',
-        limit: '75',
-      });
+      const params = new URLSearchParams(BASE_RELEASE_PARAMS);
       if (force) params.set('refresh', '1');
 
-      const body = await fetchReleasesViaBrowser(params, (enriched) => {
-        if (reqSeq === releaseReqSeq) {
-          releases = enriched.items;
-          if (enriched.items.length > 0) {
-            loading = false;
-            viaSource = enriched.via;
-            scriptConfigured = enriched.scriptConfigured;
-            updatedAt = enriched.updatedAt;
+      const body = await fetchReleasesViaBrowser(
+        params,
+        (enriched) => {
+          if (reqSeq === releaseReqSeq) {
+            releases = enriched.items;
+            if (enriched.items.length > 0) {
+              loading = false;
+              viaSource = enriched.via;
+              scriptConfigured = enriched.scriptConfigured;
+              updatedAt = enriched.updatedAt;
+            }
           }
-        }
-      });
+        },
+        RELEASE_PAGE_SIZE
+      );
 
       if (reqSeq !== releaseReqSeq) return;
       releases = body.items;
       viaSource = body.via;
       scriptConfigured = body.scriptConfigured;
       updatedAt = body.updatedAt;
+      for (const it of body.items.slice(0, RELEASE_PAGE_SIZE)) {
+        attemptedEnrichIds.add(it.id);
+      }
+      if (visibleCount > RELEASE_PAGE_SIZE || activeFilter !== 'all' || searchFilter.trim()) {
+        void enrichPendingVisible(filteredReleases.slice(0, visibleCount));
+      }
     } catch (err) {
       if (reqSeq === releaseReqSeq) {
         errorMsg = err instanceof Error ? err.message : 'Unable to load new episode releases';
@@ -116,8 +181,6 @@
     };
   });
 
-
-
   let filteredReleases = $derived.by(() => {
     const q = searchFilter.trim().toLowerCase();
     const dayCutoff = Date.now() - 24 * 60 * 60 * 1000;
@@ -137,6 +200,12 @@
   });
 
   let visibleReleases = $derived(filteredReleases.slice(0, visibleCount));
+
+  function handleLoadMore() {
+    const nextCount = Math.min(filteredReleases.length, visibleCount + RELEASE_PAGE_SIZE);
+    visibleCount = nextCount;
+    void enrichPendingVisible(filteredReleases.slice(0, nextCount));
+  }
 </script>
 
 <section id="releases" use:reveal class="relative py-8 sm:py-12 lg:py-16">
@@ -196,7 +265,8 @@
             type="button"
             onclick={() => {
               activeFilter = tab.key as typeof activeFilter;
-              visibleCount = 12;
+              visibleCount = RELEASE_PAGE_SIZE;
+              void enrichPendingVisible(filteredReleases.slice(0, RELEASE_PAGE_SIZE));
             }}
             class="shrink-0 whitespace-nowrap rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-colors {activeFilter ===
             tab.key
@@ -227,6 +297,10 @@
           <input
             type="text"
             bind:value={searchFilter}
+            oninput={() => {
+              visibleCount = RELEASE_PAGE_SIZE;
+              void enrichPendingVisible(filteredReleases.slice(0, RELEASE_PAGE_SIZE));
+            }}
             placeholder="Search series, episode or MAL ID..."
             aria-label="Filter released episodes"
             class="w-full rounded-xl border border-sky-300/20 bg-[#09152E]/80 py-2 pr-8 pl-9 text-base text-white placeholder-slate-400 focus:border-[#38BDF8]/60 sm:text-xs"
@@ -234,7 +308,10 @@
           {#if searchFilter}
             <button
               type="button"
-              onclick={() => (searchFilter = '')}
+              onclick={() => {
+                searchFilter = '';
+                visibleCount = RELEASE_PAGE_SIZE;
+              }}
               aria-label="Clear filter"
               class="absolute top-1/2 right-2.5 -translate-y-1/2 text-slate-400 hover:text-white"
             >
@@ -292,6 +369,7 @@
           onclick={() => {
             activeFilter = 'all';
             searchFilter = '';
+            visibleCount = RELEASE_PAGE_SIZE;
           }}
           class="mt-3 text-xs font-bold text-[#38BDF8] uppercase hover:underline"
         >
@@ -479,31 +557,29 @@
         {/each}
       </div>
 
-      {#if filteredReleases.length > 12}
+      {#if filteredReleases.length > RELEASE_PAGE_SIZE}
         <div class="mt-6 flex flex-wrap items-center justify-center gap-3">
           {#if visibleCount < filteredReleases.length}
+            {@const nextBatchCount = Math.min(RELEASE_PAGE_SIZE, filteredReleases.length - visibleCount)}
+            {@const remainingCount = filteredReleases.length - visibleCount}
             <button
               type="button"
-              onclick={() => (visibleCount = Math.min(filteredReleases.length, visibleCount + 18))}
-              class="inline-flex items-center gap-2 rounded-xl border border-sky-300/20 bg-[#0A1428]/80 px-5 py-2.5 text-xs font-bold tracking-wide text-[#38BDF8] uppercase transition-colors hover:border-[#38BDF8]/50 hover:text-white"
+              onclick={handleLoadMore}
+              disabled={enrichingMore}
+              class="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] px-6 py-2.5 text-xs font-bold tracking-wide text-white uppercase shadow-[0_8px_24px_rgba(14,165,233,0.28)] transition-all hover:brightness-110 disabled:opacity-75"
             >
-              <span>Load More ({Math.min(18, filteredReleases.length - visibleCount)}+)</span>
-            </button>
-            <button
-              type="button"
-              onclick={() => (visibleCount = filteredReleases.length)}
-              class="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] px-6 py-2.5 text-xs font-bold tracking-wide text-white uppercase shadow-[0_8px_24px_rgba(14,165,233,0.28)] transition-all hover:brightness-110"
-            >
-              <Sparkles class="h-3.5 w-3.5" />
-              <span>Show All {filteredReleases.length} Episodes</span>
+              {#if enrichingMore}
+                <Loader2 class="h-3.5 w-3.5 animate-spin" />
+              {/if}
+              <span>Load More (+{nextBatchCount}) · {remainingCount} Remaining</span>
             </button>
           {:else}
             <button
               type="button"
-              onclick={() => (visibleCount = 12)}
+              onclick={() => (visibleCount = RELEASE_PAGE_SIZE)}
               class="inline-flex items-center gap-2 rounded-xl border border-sky-300/20 bg-[#0A1428]/80 px-6 py-2.5 text-xs font-bold tracking-wide text-[#38BDF8] uppercase transition-colors hover:border-[#38BDF8]/50 hover:text-white"
             >
-              <span>Collapse to Top 12</span>
+              <span>Collapse to Top {RELEASE_PAGE_SIZE}</span>
             </button>
           {/if}
         </div>

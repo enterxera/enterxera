@@ -2225,7 +2225,8 @@ async function resolveEpisodeStillAndTitle(
   },
   episodeNumber: number | null,
   allowNetworkEnrichment: boolean,
-  waitUntil?: WaitUntilFn
+  waitUntil?: WaitUntilFn,
+  subrequestBudget?: { remaining: number }
 ): Promise<{
   episodeTitle: string | null;
   episodeThumbnail: string | null;
@@ -2249,14 +2250,25 @@ async function resolveEpisodeStillAndTitle(
     return setCached(relCacheKey, edgeStill, 6 * 60 * 60 * 1000);
   }
 
+  const consumeBudget = (cost = 1): boolean => {
+    if (!allowNetworkEnrichment) return false;
+    if (!subrequestBudget) return true;
+    if (subrequestBudget.remaining <= 0) return false;
+    subrequestBudget.remaining = Math.max(0, subrequestBudget.remaining - cost);
+    return true;
+  };
+
   const azCacheKey = `anizip_mal_ep_map_v3:${series.animeId}`;
-  const azMap = allowNetworkEnrichment
-    ? await fetchAniZipEpisodeMap(series.animeId, waitUntil)
-    : getCached<AniZipEpisodeMapRecord>(azCacheKey) ?? {
-        tmdbId: null,
-        imdbId: null,
-        episodes: {},
-      };
+  const cachedAz = getCached<AniZipEpisodeMapRecord>(azCacheKey);
+  const azMap = cachedAz
+    ? cachedAz
+    : consumeBudget(1)
+      ? await fetchAniZipEpisodeMap(series.animeId, waitUntil)
+      : {
+          tmdbId: null,
+          imdbId: null,
+          episodes: {},
+        };
 
   let episodeTitle: string | null = null;
   let episodeThumbnail: string | null = null;
@@ -2295,33 +2307,42 @@ async function resolveEpisodeStillAndTitle(
       const isSequel =
         series.resolvedSeasonNum > 1 ||
         isSeasonSequelOrPart(series.title, series.romajiTitle);
-      const tmdbId = await resolveTmdbId(
-        env,
-        azMap.tmdbId,
-        series.format === 'MOVIE' ? 'movie' : 'tv',
-        series.title,
-        azMap.imdbId,
-        series.romajiTitle,
-        false,
-        series.seasonYear ?? null,
-        isSequel
-      );
+      const hasDirectTmdbId = Boolean(azMap.tmdbId && Number(azMap.tmdbId) > 0);
+      const tmdbId =
+        hasDirectTmdbId || consumeBudget(2)
+          ? await resolveTmdbId(
+              env,
+              azMap.tmdbId,
+              series.format === 'MOVIE' ? 'movie' : 'tv',
+              series.title,
+              azMap.imdbId,
+              series.romajiTitle,
+              false,
+              series.seasonYear ?? null,
+              isSequel
+            )
+          : 0;
 
       if (tmdbId > 0) {
         if (series.format === 'MOVIE') {
-          const movieData = await fetchTmdbJson<TmdbMovieDetails>(
-            `/movie/${tmdbId}?language=en-US`,
-            env
-          );
-          if (movieData?.backdrop_path) {
-            episodeThumbnail = buildTmdbStillUrl(movieData.backdrop_path);
-            isEpisodeStill = Boolean(episodeThumbnail);
-          }
-          if (!episodeTitle && movieData?.title) {
-            episodeTitle = movieData.title.trim();
+          if (consumeBudget(1)) {
+            const movieData = await fetchTmdbJson<TmdbMovieDetails>(
+              `/movie/${tmdbId}?language=en-US`,
+              env
+            );
+            if (movieData?.backdrop_path) {
+              episodeThumbnail = buildTmdbStillUrl(movieData.backdrop_path);
+              isEpisodeStill = Boolean(episodeThumbnail);
+            }
+            if (!episodeTitle && movieData?.title) {
+              episodeTitle = movieData.title.trim();
+            }
           }
         } else {
-          const tvInfo = await fetchTmdbTvDetails(tmdbId, env, waitUntil);
+          const tvInfoCacheKey = `tmdb_tv_info_v1:${tmdbId}`;
+          const tvInfo =
+            getCached<TmdbTvDetails | null>(tvInfoCacheKey) ??
+            (consumeBudget(1) ? await fetchTmdbTvDetails(tmdbId, env, waitUntil) : null);
           const nonZeroSeasons = (tvInfo?.seasons ?? []).filter(
             (s) => s.season_number > 0 && (s.episode_count ?? 0) > 0
           );
@@ -2361,10 +2382,8 @@ async function resolveEpisodeStillAndTitle(
           };
 
           addValidSeason(targetSeason);
-          if (targetSeason > 1) addValidSeason(targetSeason - 1);
           if (series.resolvedSeasonNum > 0) {
             addValidSeason(series.resolvedSeasonNum);
-            if (series.resolvedSeasonNum > 1) addValidSeason(series.resolvedSeasonNum - 1);
           }
           const refAirDate = azEp?.airDate ?? fallbackAirDate;
           if (refAirDate) {
@@ -2382,15 +2401,27 @@ async function resolveEpisodeStillAndTitle(
               if (bestPrior > 0) addValidSeason(bestPrior);
             }
           }
+          if (targetSeason > 1) addValidSeason(targetSeason - 1);
           if (singleSeasonOnly || azEp?.absoluteEpisodeNumber || seasonCacheList.size === 0) {
             addValidSeason(1);
           }
 
+          const seasonsToFetch = [...seasonCacheList].slice(0, 3);
           const fetchedSeasons = await Promise.all(
-            [...seasonCacheList].slice(0, 6).map(async (sNum) => ({
-              sNum,
-              eps: await fetchTmdbSeasonEpisodes(tmdbId, sNum, env, waitUntil),
-            }))
+            seasonsToFetch.map(async (sNum) => {
+              const sCacheKey = `tmdb_season_eps_v2:${tmdbId}:s${sNum}`;
+              const cachedSeasonEps = getCached<TmdbEpisodeItem[]>(sCacheKey);
+              if (cachedSeasonEps) {
+                return { sNum, eps: cachedSeasonEps };
+              }
+              if (!consumeBudget(1)) {
+                return { sNum, eps: [] as TmdbEpisodeItem[] };
+              }
+              return {
+                sNum,
+                eps: await fetchTmdbSeasonEpisodes(tmdbId, sNum, env, waitUntil),
+              };
+            })
           );
           const tmdbSeasonsMap = new Map<number, TmdbEpisodeItem[]>(
             fetchedSeasons.map((x) => [x.sNum, x.eps])
@@ -2972,6 +3003,22 @@ export async function handleApiRequest(
   env: ApiEnv = {},
   waitUntil?: WaitUntilFn
 ): Promise<Response> {
+  try {
+    return await handleApiRequestInner(request, env, waitUntil);
+  } catch (err) {
+    return jsonResponse(
+      { error: err instanceof Error ? err.message : 'Internal API error' },
+      502,
+      { 'Cache-Control': 'no-store' }
+    );
+  }
+}
+
+async function handleApiRequestInner(
+  request: Request,
+  env: ApiEnv = {},
+  waitUntil?: WaitUntilFn
+): Promise<Response> {
   if (request.method === 'OPTIONS') {
     return new Response(null, {
       status: 204,
@@ -3521,24 +3568,37 @@ export async function handleApiRequest(
 
       const requests = Array.isArray(body.requests) ? body.requests.slice(0, 75) : [];
       const enrichedSeriesBudget = new Set<number>();
+      // Keep outbound fetches well within Cloudflare Workers Free Tier's 50-subrequest ceiling
+      const subrequestBudget = { remaining: 28 };
 
       const enrichments = await Promise.all(
         requests.map(async (item) => {
-          if (!item) {
+          if (!item || !Number.isFinite(item.animeId) || item.animeId <= 0) {
             return { episodeTitle: null, episodeThumbnail: null, isEpisodeStill: false };
           }
-          const alreadyCached = Boolean(
-            getCached(`anizip_mal_ep_map_v3:${item.animeId}`) ||
-              getCached(`rel_ep_still_v2:${item.animeId}:${item.episodeNumber ?? 0}`)
-          );
-          let allowFetch = alreadyCached;
-          if (!allowFetch && enrichedSeriesBudget.size < 30) {
-            enrichedSeriesBudget.add(item.animeId);
-            allowFetch = true;
-          } else if (enrichedSeriesBudget.has(item.animeId)) {
-            allowFetch = true;
+          try {
+            const alreadyCached = Boolean(
+              getCached(`anizip_mal_ep_map_v3:${item.animeId}`) ||
+                getCached(`rel_ep_still_v2:${item.animeId}:${item.episodeNumber ?? 0}`)
+            );
+            let allowFetch = alreadyCached;
+            if (!allowFetch && enrichedSeriesBudget.size < 6) {
+              enrichedSeriesBudget.add(item.animeId);
+              allowFetch = true;
+            } else if (enrichedSeriesBudget.has(item.animeId)) {
+              allowFetch = true;
+            }
+            return await resolveEpisodeStillAndTitle(
+              env,
+              item,
+              item.episodeNumber,
+              allowFetch,
+              waitUntil,
+              subrequestBudget
+            );
+          } catch {
+            return { episodeTitle: null, episodeThumbnail: null, isEpisodeStill: false };
           }
-          return resolveEpisodeStillAndTitle(env, item, item.episodeNumber, allowFetch, waitUntil);
         })
       );
 
