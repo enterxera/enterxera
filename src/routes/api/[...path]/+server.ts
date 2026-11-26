@@ -14,11 +14,20 @@ function pickEnv(platform: App.Platform | undefined, key: keyof ApiEnv): string 
 }
 
 function resolveRuntimeEnv(platform: App.Platform | undefined): ApiEnv {
+  const platEnv = platform?.env as Record<string, unknown> | undefined;
+  const procEnv = (globalThis as { process?: { env?: Record<string, string | undefined> } })
+    .process?.env;
+  const googleClientId =
+    pickEnv(platform, 'PUBLIC_GOOGLE_CLIENT_ID') ||
+    (typeof platEnv?.GOOGLE_CLIENT_ID === 'string' && platEnv.GOOGLE_CLIENT_ID.trim()) ||
+    procEnv?.GOOGLE_CLIENT_ID?.trim() ||
+    undefined;
+
   return {
     ANIMESCHEDULE_API_TOKEN: pickEnv(platform, 'ANIMESCHEDULE_API_TOKEN'),
     MAL_CLIENT_ID: pickEnv(platform, 'MAL_CLIENT_ID'),
     PUBLIC_ADMIN_EMAIL: pickEnv(platform, 'PUBLIC_ADMIN_EMAIL'),
-    PUBLIC_GOOGLE_CLIENT_ID: pickEnv(platform, 'PUBLIC_GOOGLE_CLIENT_ID'),
+    PUBLIC_GOOGLE_CLIENT_ID: googleClientId,
     TMDB_API_KEY: pickEnv(platform, 'TMDB_API_KEY'),
     TMDB_READ_ACCESS_TOKEN: pickEnv(platform, 'TMDB_READ_ACCESS_TOKEN'),
     PUBLIC_SITE_URL: pickEnv(platform, 'PUBLIC_SITE_URL'),

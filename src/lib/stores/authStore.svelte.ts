@@ -39,7 +39,7 @@ class AuthStore {
     this.signingIn = true;
     this.authError = null;
     try {
-      triggerGoogleSignInPrompt();
+      await triggerGoogleSignInPrompt();
     } catch (err) {
       this.authError = err instanceof Error ? err.message : 'Unable to complete Google sign-in';
     } finally {

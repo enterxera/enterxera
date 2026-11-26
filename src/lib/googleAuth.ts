@@ -44,12 +44,60 @@ export interface GoogleAuthUser {
   photoURL: string;
 }
 
-function getGoogleClientId(): string {
+const STORAGE_USER_KEY = 'enterxera_google_auth_user_v1';
+
+let runtimeClientId = '';
+let configuredClientId = '';
+let tokenClient: GoogleTokenClient | null = null;
+let stateListener: ((user: GoogleAuthUser | null) => void) | null = null;
+let lastAccessToken: string | null = null;
+let inflightConfigFetch: Promise<string> | null = null;
+
+function getSyncGoogleClientId(): string {
+  if (runtimeClientId) return runtimeClientId;
+
   const fromViteEnv =
     typeof import.meta !== 'undefined'
       ? (import.meta.env as Record<string, string | undefined>)?.PUBLIC_GOOGLE_CLIENT_ID?.trim()
       : '';
   return fromViteEnv || '';
+}
+
+export function setRuntimeGoogleClientId(clientId: string | null | undefined): void {
+  const clean = (clientId ?? '').trim();
+  if (!clean) return;
+  runtimeClientId = clean;
+  if (typeof window !== 'undefined' && (window.google?.accounts?.id || window.google?.accounts?.oauth2)) {
+    setupGoogleClients(clean);
+  }
+}
+
+async function resolveGoogleClientId(): Promise<string> {
+  const syncId = getSyncGoogleClientId();
+  if (syncId) return syncId;
+  if (typeof window === 'undefined') return '';
+
+  if (!inflightConfigFetch) {
+    inflightConfigFetch = fetch('/api/auth/config', {
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+    })
+      .then(async (res) => {
+        if (!res.ok) return '';
+        const data = (await res.json()) as { googleClientId?: string };
+        const clean = (data.googleClientId ?? '').trim();
+        if (clean) {
+          runtimeClientId = clean;
+        }
+        return clean;
+      })
+      .catch(() => '')
+      .finally(() => {
+        inflightConfigFetch = null;
+      });
+  }
+
+  return inflightConfigFetch;
 }
 
 function parseJwt(token: string): Record<string, unknown> {
@@ -67,11 +115,6 @@ function parseJwt(token: string): Record<string, unknown> {
     return {};
   }
 }
-
-const STORAGE_USER_KEY = 'enterxera_google_auth_user_v1';
-let tokenClient: GoogleTokenClient | null = null;
-let stateListener: ((user: GoogleAuthUser | null) => void) | null = null;
-let lastAccessToken: string | null = null;
 
 export function getCachedGoogleUser(): GoogleAuthUser | null {
   if (typeof window === 'undefined') return null;
@@ -123,7 +166,12 @@ async function fetchGoogleUserInfo(accessToken: string): Promise<GoogleAuthUser>
 }
 
 function setupGoogleClients(clientId: string) {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || !clientId) return;
+
+  if (configuredClientId !== clientId) {
+    tokenClient = null;
+    configuredClientId = clientId;
+  }
 
   if (window.google?.accounts?.id) {
     window.google.accounts.id.initialize({
@@ -175,32 +223,37 @@ export function initGoogleAuthService(
     onStateChange(cached);
   }
 
-  const clientId = getGoogleClientId();
-  if (!clientId) {
-    onStateChange(cached ?? null);
-    return () => {};
-  }
-
   let attempts = 0;
-  const loadGoogleScript = () => {
-    if (window.google?.accounts?.id || window.google?.accounts?.oauth2) {
-      setupGoogleClients(clientId);
+  const initWhenReady = async () => {
+    const clientId = await resolveGoogleClientId();
+    if (!clientId) {
       onStateChange(getCachedGoogleUser());
-    } else if (attempts < 25) {
-      attempts += 1;
-      setTimeout(loadGoogleScript, 250);
+      return;
     }
+
+    const waitForGsi = () => {
+      if (window.google?.accounts?.id || window.google?.accounts?.oauth2) {
+        setupGoogleClients(clientId);
+        onStateChange(getCachedGoogleUser());
+      } else if (attempts < 25) {
+        attempts += 1;
+        setTimeout(waitForGsi, 250);
+      } else {
+        onStateChange(getCachedGoogleUser());
+      }
+    };
+    waitForGsi();
   };
 
-  loadGoogleScript();
+  void initWhenReady();
 
   return () => {
     stateListener = null;
   };
 }
 
-export function triggerGoogleSignInPrompt(): void {
-  const clientId = getGoogleClientId();
+export async function triggerGoogleSignInPrompt(): Promise<void> {
+  const clientId = await resolveGoogleClientId();
   if (!clientId) {
     throw new Error(
       'Google Cloud Console Client ID (PUBLIC_GOOGLE_CLIENT_ID) is not configured yet.'

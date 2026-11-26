@@ -4997,6 +4997,17 @@ async function handleApiRequestInner(
     );
   }
 
+  // GET /api/auth/config (Runtime public Google OAuth Client ID for browser GIS)
+  if (pathname === '/api/auth/config' && request.method === 'GET') {
+    return jsonResponse(
+      {
+        googleClientId: env.PUBLIC_GOOGLE_CLIENT_ID?.trim() || '',
+      },
+      200,
+      { 'Cache-Control': 'no-store' }
+    );
+  }
+
   // GET /api/catalog & POST /api/catalog (Independent Anime Metadata Archive in D1)
   if (pathname === '/api/catalog' && request.method === 'GET') {
     const q = (params.get('q') ?? '').trim();
