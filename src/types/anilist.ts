@@ -67,6 +67,7 @@ export interface StreamingEpisodeItem {
   overview?: string | null;
   runtime?: number | null;
   airingAt?: number | null;
+  isUpcoming?: boolean;
   inSiteEmbedUrl?: string | null;
   inSiteProvider?: string | null;
 }
@@ -377,6 +378,9 @@ export interface NewReleaseItem {
   episodeTitle: string | null;
   episodeThumbnail: string | null;
   isEpisodeStill: boolean;
+  thumbnailSource?: 'tmdb' | 'anizip' | 'anilist' | 'mal' | 'series-art' | null;
+  isUpcoming?: boolean;
+  airingAt?: number | null;
   resolution: string | null;
   videoCodec: string | null;
   audioType: 'English Dub' | 'Dual Audio' | 'Multi-Sub' | 'Sub' | null;
@@ -396,6 +400,7 @@ export interface NewReleaseItem {
     averageScore: number | null;
     seasonYear: number | null;
     studios: string[];
+    nextAiringEpisode?: AiringCountdown | null;
   } | null;
 }
 
@@ -406,6 +411,7 @@ export interface NewReleasesResponse {
   totalFetched?: number;
   updatedAt: string;
   items: NewReleaseItem[];
+  upcomingItems?: NewReleaseItem[];
 }
 
 export interface ParsedNyaaReleaseEntry {

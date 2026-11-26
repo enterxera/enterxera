@@ -1,4 +1,3 @@
-import cloudflareAdapter from '@sveltejs/adapter-cloudflare';
 import nodeAdapter from '@sveltejs/adapter-node';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
@@ -38,8 +37,7 @@ function __safeSetWindowFetch(fn) {
 }
 
 export default defineConfig(() => {
-  const adapter =
-    process.env.SVELTE_ADAPTER === 'node' ? nodeAdapter() : cloudflareAdapter();
+  const adapter = nodeAdapter();
 
   return {
     plugins: [

@@ -348,6 +348,8 @@ interface AniZipEnrichment {
     site: string;
     overview: string | null;
     runtime: number | null;
+    airingAt?: number | null;
+    isUpcoming?: boolean;
   }>;
 }
 
@@ -886,6 +888,7 @@ interface AniZipMappingResponse {
       summary?: string;
       runtime?: number;
       length?: number;
+      image?: string;
     }
   >;
 }
@@ -1793,6 +1796,10 @@ async function fetchAniZipEnrichment(
                     : null;
                 const epTitle = cleanTmdbTitle || azTitle || `Episode ${malEpNum}`;
 
+                const epAirMs = parseDateMs(tmdbEp?.air_date ?? azEp.airDate ?? null);
+                const epAiringAt = epAirMs !== null ? Math.floor(epAirMs / 1000) : null;
+                const epIsUpcoming = epAirMs !== null && epAirMs > Date.now();
+
                 episodes.push({
                   title: `Episode ${malEpNum} - ${epTitle}`,
                   thumbnail: buildTmdbStillUrl(tmdbEp?.still_path),
@@ -1800,6 +1807,8 @@ async function fetchAniZipEnrichment(
                   site: tmdbEp?.still_path ? 'TMDB Episode Guide' : 'Episode Guide',
                   overview: tmdbEp?.overview?.trim() || azEp.overview || azEp.summary || null,
                   runtime: tmdbEp?.runtime || azEp.runtime || azEp.length || null,
+                  airingAt: epAiringAt,
+                  isUpcoming: epIsUpcoming,
                 });
               }
 
@@ -1827,6 +1836,7 @@ async function fetchAniZipEnrichment(
                     tmdbEp.name && !/^Episode\s+\d+$/i.test(tmdbEp.name.trim())
                       ? tmdbEp.name.trim()
                       : `Episode ${nextNum}`;
+                  const epAirMs = parseDateMs(tmdbEp.air_date);
                   episodes.push({
                     title: `Episode ${nextNum} - ${epTitle}`,
                     thumbnail: buildTmdbStillUrl(tmdbEp.still_path),
@@ -1834,6 +1844,8 @@ async function fetchAniZipEnrichment(
                     site: tmdbEp.still_path ? 'TMDB Episode Guide' : 'Episode Guide',
                     overview: tmdbEp.overview?.trim() || null,
                     runtime: tmdbEp.runtime ?? null,
+                    airingAt: epAirMs !== null ? Math.floor(epAirMs / 1000) : null,
+                    isUpcoming: epAirMs !== null && epAirMs > Date.now(),
                   });
                 }
               }
@@ -1884,6 +1896,7 @@ async function fetchAniZipEnrichment(
                   tmdbEp.name && !/^Episode\s+\d+$/i.test(tmdbEp.name.trim())
                     ? tmdbEp.name.trim()
                     : `Episode ${displayEpNum}`;
+                const epAirMs = parseDateMs(tmdbEp.air_date);
                 episodes.push({
                   title: `Episode ${displayEpNum} - ${epTitle}`,
                   thumbnail: buildTmdbStillUrl(tmdbEp.still_path),
@@ -1891,6 +1904,8 @@ async function fetchAniZipEnrichment(
                   site: tmdbEp.still_path ? 'TMDB Episode Guide' : 'Episode Guide',
                   overview: tmdbEp.overview?.trim() || null,
                   runtime: tmdbEp.runtime ?? null,
+                  airingAt: epAirMs !== null ? Math.floor(epAirMs / 1000) : null,
+                  isUpcoming: epAirMs !== null && epAirMs > Date.now(),
                 });
               });
             }
@@ -1904,6 +1919,7 @@ async function fetchAniZipEnrichment(
           const epNum = Number(key);
           const epTitle =
             ep.title?.en || ep.title?.['x-jat'] || ep.title?.ja || `Episode ${epNum}`;
+          const epAirMs = parseDateMs(ep.airDate ?? null);
           episodes.push({
             title: `Episode ${epNum} - ${epTitle}`,
             thumbnail: null,
@@ -1911,6 +1927,8 @@ async function fetchAniZipEnrichment(
             site: 'Episode Guide',
             overview: ep.overview || ep.summary || null,
             runtime: ep.runtime || ep.length || null,
+            airingAt: epAirMs !== null ? Math.floor(epAirMs / 1000) : null,
+            isUpcoming: epAirMs !== null && epAirMs > Date.now(),
           });
         }
       }
@@ -1952,7 +1970,8 @@ function resolveAccurateEpisodes(
   expectedEpisodes: number | null,
   malId?: number,
   statusHint?: string | null,
-  airedEpisodesHint?: number | null
+  airedEpisodesHint?: number | null,
+  nextAiringEpisode?: { airingAt: number; episode: number; timeUntilAiring?: number } | null
 ): { episodes: StreamingEpisodeItem[]; sourceLabel: string } {
   const normalizedAl = anilistRaw
     .map((ep) => ({
@@ -1963,6 +1982,42 @@ function resolveAccurateEpisodes(
       titleKey: normalizeEpisodeTitleKey(ep.title),
     }))
     .sort((a, b) => a.epNum - b.epNum);
+
+  const appendUpcomingIfNeeded = (list: StreamingEpisodeItem[]): StreamingEpisodeItem[] => {
+    if (!nextAiringEpisode || !nextAiringEpisode.episode || nextAiringEpisode.episode <= 0) {
+      return list;
+    }
+    const existingIdx = list.findIndex((item, idx) => {
+      const n = parseEpisodeNumberFromTitle(item.title);
+      const effectiveNum = n !== Number.MAX_SAFE_INTEGER ? n : idx + 1;
+      return effectiveNum === nextAiringEpisode.episode;
+    });
+    if (existingIdx >= 0) {
+      return list.map((item, idx) =>
+        idx === existingIdx
+          ? {
+              ...item,
+              airingAt: item.airingAt ?? nextAiringEpisode.airingAt,
+              isUpcoming: true,
+            }
+          : item
+      );
+    }
+    const malUrl = malId ? `https://myanimelist.net/anime/${malId}` : '#';
+    return [
+      ...list,
+      {
+        title: `Episode ${nextAiringEpisode.episode} - Scheduled Broadcast`,
+        thumbnail: null,
+        url: malUrl,
+        site: 'Upcoming Broadcast',
+        overview: null,
+        runtime: defaultDuration,
+        airingAt: nextAiringEpisode.airingAt,
+        isUpcoming: true,
+      },
+    ];
+  };
 
   if (tmdbEpisodes.length > 0) {
     const alByTitle = new Map<string, (typeof normalizedAl)[number]>();
@@ -1975,10 +2030,18 @@ function resolveAccurateEpisodes(
     const merged: StreamingEpisodeItem[] = tmdbEpisodes.map((epItem, idx) => {
       const key = normalizeEpisodeTitleKey(epItem.title);
       const epNum = parseEpisodeNumberFromTitle(epItem.title);
+      const resolvedEpNum = epNum !== Number.MAX_SAFE_INTEGER ? epNum : idx + 1;
       const matched =
         (key ? alByTitle.get(key) : undefined) ??
         (epNum !== Number.MAX_SAFE_INTEGER ? alByNum.get(epNum) : alByNum.get(idx + 1));
       const resolvedUrl = matched?.url ? normalizeStreamingUrl(matched.url) : epItem.url;
+      const isUpcoming =
+        Boolean(epItem.isUpcoming) ||
+        Boolean(
+          nextAiringEpisode &&
+            resolvedEpNum >= nextAiringEpisode.episode &&
+            statusHint === 'RELEASING'
+        );
       return {
         title: epItem.title,
         // Strictly 100% TMDB still thumbnail — never inherit AniList/Crunchyroll/AniZip thumbnails
@@ -1987,12 +2050,19 @@ function resolveAccurateEpisodes(
         site: matched?.site || epItem.site,
         overview: epItem.overview,
         runtime: epItem.runtime || defaultDuration,
+        airingAt:
+          epItem.airingAt ??
+          (nextAiringEpisode && resolvedEpNum === nextAiringEpisode.episode
+            ? nextAiringEpisode.airingAt
+            : null),
+        isUpcoming,
       };
     });
 
-    const hasTmdbStills = merged.some((m) => Boolean(m.thumbnail));
+    const withUpcoming = appendUpcomingIfNeeded(merged);
+    const hasTmdbStills = withUpcoming.some((m) => Boolean(m.thumbnail));
     return {
-      episodes: merged,
+      episodes: withUpcoming,
       sourceLabel: hasTmdbStills
         ? 'Verified TMDB Episode Stills & Streaming Links'
         : 'Verified Season Episode Guide',
@@ -2000,13 +2070,13 @@ function resolveAccurateEpisodes(
   }
 
   if (normalizedAl.length > 0 && statusHint !== 'NOT_YET_RELEASED') {
+    const baseList = normalizedAl.map(({ epNum: _epNum, titleKey: _titleKey, url, ...rest }) => ({
+      ...rest,
+      url: normalizeStreamingUrl(url),
+      thumbnail: null,
+    }));
     return {
-      // Keep streaming titles/URLs only; do not display non-TMDB episode thumbnails
-      episodes: normalizedAl.map(({ epNum: _epNum, titleKey: _titleKey, url, ...rest }) => ({
-        ...rest,
-        url: normalizeStreamingUrl(url),
-        thumbnail: null,
-      })),
+      episodes: appendUpcomingIfNeeded(baseList),
       sourceLabel: `Episode Metadata (${normalizedAl[0].site})`,
     };
   }
@@ -2019,7 +2089,7 @@ function resolveAccurateEpisodes(
         ? Math.min(500, airedEpisodesHint)
         : 0;
 
-  if (malId && fallbackCount > 0 && statusHint !== 'NOT_YET_RELEASED') {
+  if (malId && (fallbackCount > 0 || nextAiringEpisode) && statusHint !== 'NOT_YET_RELEASED') {
     const malUrl = `https://myanimelist.net/anime/${malId}`;
     const indexedStubs: StreamingEpisodeItem[] = Array.from(
       { length: fallbackCount },
@@ -2033,7 +2103,7 @@ function resolveAccurateEpisodes(
       })
     );
     return {
-      episodes: indexedStubs,
+      episodes: appendUpcomingIfNeeded(indexedStubs),
       sourceLabel: 'Official MAL Episode Index',
     };
   }
@@ -2274,6 +2344,7 @@ interface AniZipEpisodeMapRecord {
       episodeNumber: number | null;
       absoluteEpisodeNumber: number | null;
       airDate: string | null;
+      image: string | null;
     }
   >;
 }
@@ -2282,7 +2353,7 @@ async function fetchAniZipEpisodeMap(
   malId: number,
   waitUntil?: WaitUntilFn
 ): Promise<AniZipEpisodeMapRecord> {
-  const cacheKey = `anizip_mal_ep_map_v3:${malId}`;
+  const cacheKey = `anizip_mal_ep_map_v4:${malId}`;
   const cached = getCached<AniZipEpisodeMapRecord>(cacheKey);
   if (cached) return cached;
 
@@ -2313,6 +2384,7 @@ async function fetchAniZipEpisodeMap(
               ep.seasonNumber !== undefined ||
               ep.absoluteEpisodeNumber ||
               ep.airDate ||
+              ep.image ||
               ep.title?.en ||
               ep.title?.['x-jat'] ||
               ep.title?.ja
@@ -2329,6 +2401,7 @@ async function fetchAniZipEpisodeMap(
             episodeNumber: ep.episodeNumber ?? null,
             absoluteEpisodeNumber: ep.absoluteEpisodeNumber ?? null,
             airDate: ep.airDate ?? null,
+            image: typeof ep.image === 'string' && ep.image.trim() ? ep.image.trim() : null,
           };
         }
       }
@@ -2353,6 +2426,8 @@ async function fetchAniZipEpisodeMap(
   return promise;
 }
 
+type ReleaseThumbnailSource = 'tmdb' | 'anizip' | 'anilist' | 'mal' | 'series-art' | null;
+
 async function resolveEpisodeStillAndTitle(
   env: ApiEnv,
   series: {
@@ -2365,7 +2440,7 @@ async function resolveEpisodeStillAndTitle(
     bannerImage: string | null;
     coverImage: string | null;
     resolvedSeasonNum: number;
-    streamingEpisodes: Array<{ title: string; thumbnail: string | null }>;
+    streamingEpisodes: Array<{ title: string; thumbnail: string | null; url?: string; site?: string }>;
   },
   episodeNumber: number | null,
   allowNetworkEnrichment: boolean,
@@ -2375,12 +2450,14 @@ async function resolveEpisodeStillAndTitle(
   episodeTitle: string | null;
   episodeThumbnail: string | null;
   isEpisodeStill: boolean;
+  thumbnailSource: ReleaseThumbnailSource;
 }> {
-  const relCacheKey = `rel_ep_still_v2:${series.animeId}:${episodeNumber ?? 0}`;
+  const relCacheKey = `rel_ep_still_v3:${series.animeId}:${episodeNumber ?? 0}`;
   const cachedStill = getCached<{
     episodeTitle: string | null;
     episodeThumbnail: string | null;
     isEpisodeStill: boolean;
+    thumbnailSource: ReleaseThumbnailSource;
   }>(relCacheKey);
   if (cachedStill && (cachedStill.isEpisodeStill || !allowNetworkEnrichment)) {
     return cachedStill;
@@ -2389,6 +2466,7 @@ async function resolveEpisodeStillAndTitle(
     episodeTitle: string | null;
     episodeThumbnail: string | null;
     isEpisodeStill: boolean;
+    thumbnailSource: ReleaseThumbnailSource;
   }>(relCacheKey);
   if (edgeStill && edgeStill.isEpisodeStill) {
     return setCached(relCacheKey, edgeStill, 6 * 60 * 60 * 1000);
@@ -2402,7 +2480,7 @@ async function resolveEpisodeStillAndTitle(
     return true;
   };
 
-  const azCacheKey = `anizip_mal_ep_map_v3:${series.animeId}`;
+  const azCacheKey = `anizip_mal_ep_map_v4:${series.animeId}`;
   const cachedAz = getCached<AniZipEpisodeMapRecord>(azCacheKey);
   const azMap = cachedAz
     ? cachedAz
@@ -2417,24 +2495,26 @@ async function resolveEpisodeStillAndTitle(
   let episodeTitle: string | null = null;
   let episodeThumbnail: string | null = null;
   let isEpisodeStill = false;
+  let thumbnailSource: ReleaseThumbnailSource = null;
+
+  let matchedAl: { title: string; thumbnail: string | null; url?: string; site?: string } | undefined;
+  let azEp: AniZipEpisodeMapRecord['episodes'][number] | undefined;
 
   if (episodeNumber !== null && Number.isFinite(episodeNumber)) {
-    const azEp = azMap.episodes[episodeNumber];
+    azEp = azMap.episodes[episodeNumber];
     if (azEp?.title) {
       episodeTitle = azEp.title;
     }
 
-    if (!episodeTitle) {
-      const matchedAl = series.streamingEpisodes.find(
-        (se) => parseEpisodeNumberFromTitle(se.title) === episodeNumber
-      );
-      if (matchedAl) {
-        const stripped = matchedAl.title
-          .replace(/^Episode\s+\d+(?:\.\d+)?\s*[-–:]\s*/i, '')
-          .trim();
-        if (stripped && !/^Episode\s+\d+$/i.test(stripped)) {
-          episodeTitle = stripped;
-        }
+    matchedAl = series.streamingEpisodes.find(
+      (se) => parseEpisodeNumberFromTitle(se.title) === episodeNumber
+    );
+    if (!episodeTitle && matchedAl) {
+      const stripped = matchedAl.title
+        .replace(/^Episode\s+\d+(?:\.\d+)?\s*[-–:]\s*/i, '')
+        .trim();
+      if (stripped && !/^Episode\s+\d+$/i.test(stripped)) {
+        episodeTitle = stripped;
       }
     }
 
@@ -2477,6 +2557,7 @@ async function resolveEpisodeStillAndTitle(
             if (movieData?.backdrop_path) {
               episodeThumbnail = buildTmdbStillUrl(movieData.backdrop_path);
               isEpisodeStill = Boolean(episodeThumbnail);
+              if (episodeThumbnail) thumbnailSource = 'tmdb';
             }
             if (!episodeTitle && movieData?.title) {
               episodeTitle = movieData.title.trim();
@@ -2588,6 +2669,7 @@ async function resolveEpisodeStillAndTitle(
             if (tmdbEp.still_path) {
               episodeThumbnail = buildTmdbStillUrl(tmdbEp.still_path);
               isEpisodeStill = Boolean(episodeThumbnail);
+              if (episodeThumbnail) thumbnailSource = 'tmdb';
             }
             if (!episodeTitle && tmdbEp.name && !/^Episode\s+\d+$/i.test(tmdbEp.name)) {
               episodeTitle = tmdbEp.name.trim();
@@ -2598,7 +2680,27 @@ async function resolveEpisodeStillAndTitle(
     }
   }
 
-  const out = { episodeTitle, episodeThumbnail, isEpisodeStill };
+  // Fallback chain when TMDB episode still isn't available: AniZip image -> AniList streaming thumb -> Series artwork
+  if (!episodeThumbnail && azEp?.image) {
+    episodeThumbnail = proxySlowArtUrl(azEp.image) ?? azEp.image;
+    isEpisodeStill = Boolean(episodeThumbnail);
+    if (episodeThumbnail) thumbnailSource = 'anizip';
+  }
+  if (!episodeThumbnail && matchedAl?.thumbnail) {
+    episodeThumbnail = matchedAl.thumbnail;
+    isEpisodeStill = true;
+    thumbnailSource = 'anilist';
+  }
+  if (!episodeThumbnail) {
+    const seriesArt = series.bannerImage || series.coverImage || null;
+    if (seriesArt) {
+      episodeThumbnail = seriesArt;
+      isEpisodeStill = false;
+      thumbnailSource = 'series-art';
+    }
+  }
+
+  const out = { episodeTitle, episodeThumbnail, isEpisodeStill, thumbnailSource };
   if (isEpisodeStill) {
     setCached(relCacheKey, out, 6 * 60 * 60 * 1000);
     await setEdgeCachedJson(relCacheKey, out, 6 * 60 * 60, waitUntil);
@@ -3761,6 +3863,7 @@ async function handleApiRequestInner(
         startMonth?: number | null;
         startDate?: string | null;
         airedEpisodes?: number | null;
+        nextAiringEpisode?: { airingAt: number; episode: number; timeUntilAiring?: number } | null;
         streamingEpisodes?: Array<{
           title: string;
           thumbnail: string | null;
@@ -3778,7 +3881,7 @@ async function handleApiRequestInner(
       const hasTmdbCreds = Boolean(
         env.TMDB_READ_ACCESS_TOKEN?.trim() || env.TMDB_API_KEY?.trim()
       );
-      const detailCacheKey = `enrich_detail_v2:${malId}:${hasTmdbCreds ? 'tmdb' : 'std'}:${body.status ?? ''}:${body.episodes ?? 0}:${body.airedEpisodes ?? 0}:${body.streamingEpisodes?.length ?? 0}:${body.externalLinks?.length ?? 0}`;
+      const detailCacheKey = `enrich_detail_v3:${malId}:${hasTmdbCreds ? 'tmdb' : 'std'}:${body.status ?? ''}:${body.episodes ?? 0}:${body.airedEpisodes ?? 0}:${body.nextAiringEpisode?.episode ?? 0}:${body.streamingEpisodes?.length ?? 0}:${body.externalLinks?.length ?? 0}`;
       const memDetail = getCached<Record<string, unknown>>(detailCacheKey);
       if (memDetail) {
         return jsonResponse(memDetail, 200, edgeCacheHeaders(600, 7200, 1800));
@@ -3815,7 +3918,8 @@ async function handleApiRequestInner(
         body.episodes ?? null,
         malId,
         body.status ?? null,
-        body.airedEpisodes ?? null
+        body.airedEpisodes ?? null,
+        body.nextAiringEpisode ?? null
       );
 
       const tmdbByNum = new Map<
@@ -3878,6 +3982,7 @@ async function handleApiRequestInner(
         startMonth?: number | null;
         startDate?: string | null;
         airedEpisodes?: number | null;
+        nextAiringEpisode?: { airingAt: number; episode: number; timeUntilAiring?: number } | null;
         siteUrl?: string;
         streamingEpisodes?: Array<{
           title: string;
@@ -3896,7 +4001,7 @@ async function handleApiRequestInner(
       const hasTmdbCreds = Boolean(
         env.TMDB_READ_ACCESS_TOKEN?.trim() || env.TMDB_API_KEY?.trim()
       );
-      const epsCacheKey = `enrich_episodes_v2:${malId}:${hasTmdbCreds ? 'tmdb' : 'std'}:${body.status ?? ''}:${body.episodes ?? 0}:${body.airedEpisodes ?? 0}:${body.streamingEpisodes?.length ?? 0}`;
+      const epsCacheKey = `enrich_episodes_v3:${malId}:${hasTmdbCreds ? 'tmdb' : 'std'}:${body.status ?? ''}:${body.episodes ?? 0}:${body.airedEpisodes ?? 0}:${body.nextAiringEpisode?.episode ?? 0}:${body.streamingEpisodes?.length ?? 0}`;
       const memEps = getCached<SeasonEpisodesResponse>(epsCacheKey);
       if (memEps) {
         return jsonResponse(memEps, 200, edgeCacheHeaders(600, 7200, 1800));
@@ -3933,7 +4038,8 @@ async function handleApiRequestInner(
         body.episodes ?? null,
         malId,
         body.status ?? null,
-        body.airedEpisodes ?? null
+        body.airedEpisodes ?? null,
+        body.nextAiringEpisode ?? null
       );
 
       const tmdbByNum = new Map<
@@ -3986,7 +4092,7 @@ async function handleApiRequestInner(
     }
   }
 
-  // POST /api/enrich/release-episodes (100% TMDB episode stills & titles keyed by MAL ID)
+  // POST /api/enrich/release-episodes (TMDB episode stills + AniZip/AniList/series-art fallbacks keyed by MAL ID)
   if (pathname === '/api/enrich/release-episodes' && request.method === 'POST') {
     try {
       const body = (await request.json()) as {
@@ -4001,7 +4107,7 @@ async function handleApiRequestInner(
           coverImage: string | null;
           resolvedSeasonNum: number;
           episodeNumber: number | null;
-          streamingEpisodes: Array<{ title: string; thumbnail: string | null }>;
+          streamingEpisodes: Array<{ title: string; thumbnail: string | null; url?: string; site?: string }>;
         } | null>;
       };
 
@@ -4013,12 +4119,17 @@ async function handleApiRequestInner(
       const enrichments = await Promise.all(
         requests.map(async (item) => {
           if (!item || !Number.isFinite(item.animeId) || item.animeId <= 0) {
-            return { episodeTitle: null, episodeThumbnail: null, isEpisodeStill: false };
+            return {
+              episodeTitle: null,
+              episodeThumbnail: null,
+              isEpisodeStill: false,
+              thumbnailSource: null,
+            };
           }
           try {
             const alreadyCached = Boolean(
-              getCached(`anizip_mal_ep_map_v3:${item.animeId}`) ||
-                getCached(`rel_ep_still_v2:${item.animeId}:${item.episodeNumber ?? 0}`)
+              getCached(`anizip_mal_ep_map_v4:${item.animeId}`) ||
+                getCached(`rel_ep_still_v3:${item.animeId}:${item.episodeNumber ?? 0}`)
             );
             let allowFetch = alreadyCached;
             if (!allowFetch && enrichedSeriesBudget.size < 6) {
@@ -4036,7 +4147,12 @@ async function handleApiRequestInner(
               subrequestBudget
             );
           } catch {
-            return { episodeTitle: null, episodeThumbnail: null, isEpisodeStill: false };
+            return {
+              episodeTitle: null,
+              episodeThumbnail: null,
+              isEpisodeStill: false,
+              thumbnailSource: null,
+            };
           }
         })
       );

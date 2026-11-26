@@ -1707,6 +1707,12 @@
 
                   <div class="absolute inset-0 bg-gradient-to-t from-[#040814]/85 via-transparent to-transparent"></div>
 
+                  {#if ep.isUpcoming}
+                    <div class="absolute top-2.5 left-2.5 rounded-md bg-[#040814]/90 px-2 py-0.5 font-mono text-[10px] font-bold text-[#22D3EE] ring-1 ring-cyan-400/40 uppercase shadow">
+                      Upcoming
+                    </div>
+                  {/if}
+
                   <div class="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-150 group-hover:opacity-100">
                     <span class="flex h-12 w-12 items-center justify-center rounded-full bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white shadow-[0_8px_20px_rgba(14,165,233,0.45)]">
                       <Play class="ml-0.5 h-5 w-5 fill-white" />
@@ -1736,9 +1742,17 @@
                     {/if}
                   </div>
                   <div class="mt-3 flex items-center justify-between text-[11px] text-slate-400">
-                    <span>{isGuideOnly ? 'Official Guide' : 'Official Stream'}</span>
+                    <span>
+                      {ep.isUpcoming
+                        ? ep.airingAt
+                          ? new Date(ep.airingAt * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+                          : 'Scheduled'
+                        : isGuideOnly
+                          ? 'Official Guide'
+                          : 'Official Stream'}
+                    </span>
                     <span class="inline-flex items-center gap-1 font-semibold text-[#22D3EE]">
-                      {isGuideOnly ? 'Details' : 'Watch'}
+                      {isGuideOnly || ep.isUpcoming ? 'Details' : 'Watch'}
                       <ExternalLink class="h-3 w-3" />
                     </span>
                   </div>

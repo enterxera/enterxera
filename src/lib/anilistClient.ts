@@ -23,6 +23,7 @@ import {
   ALLOWED_FORMATS,
   ALLOWED_SORTS,
   ANILIST_ENDPOINT,
+  buildAnchorSearchQueries,
   buildFallbackSearchString,
   extractSeriesStructure,
   mapMalFormat,
@@ -1662,6 +1663,7 @@ export async function fetchAnimeDetailFromBrowser(
           startMonth,
           startDate,
           airedEpisodes,
+          nextAiringEpisode: base.nextAiringEpisode ?? null,
           streamingEpisodes: baseStreamingLinks,
           externalLinks: m?.externalLinks ?? [],
         }),
@@ -1736,7 +1738,9 @@ export async function fetchSeasonEpisodesFromBrowser(
           day
         }
         nextAiringEpisode {
+          airingAt
           episode
+          timeUntilAiring
         }
         streamingEpisodes {
           title
@@ -1767,7 +1771,7 @@ export async function fetchSeasonEpisodesFromBrowser(
     season?: string | null;
     seasonYear?: number | null;
     startDate?: { year: number | null; month: number | null; day: number | null } | null;
-    nextAiringEpisode?: { episode: number } | null;
+    nextAiringEpisode?: { airingAt: number; episode: number; timeUntilAiring: number } | null;
     streamingEpisodes?: Array<{
       title: string;
       url: string;
@@ -1838,6 +1842,7 @@ export async function fetchSeasonEpisodesFromBrowser(
       startMonth,
       startDate,
       airedEpisodes,
+      nextAiringEpisode: m?.nextAiringEpisode ?? null,
       siteUrl: `https://myanimelist.net/anime/${seasonMalId}`,
       streamingEpisodes: (m?.streamingEpisodes ?? []).map((ep) => ({
         ...ep,
@@ -1874,7 +1879,8 @@ async function runBrowserAliasedSearchBatch(
     coverImage { extraLarge large color }
     bannerImage
     studios(isMain: true) { nodes { name } }
-    streamingEpisodes { title }
+    streamingEpisodes { title thumbnail url site }
+    nextAiringEpisode { airingAt episode timeUntilAiring }
     relations {
       edges {
         relationType
@@ -1882,7 +1888,17 @@ async function runBrowserAliasedSearchBatch(
           id
           idMal
           format
-          title { english romaji }
+          status
+          seasonYear
+          averageScore
+          popularity
+          synonyms
+          title { english romaji native }
+          coverImage { extraLarge large color }
+          bannerImage
+          studios(isMain: true) { nodes { name } }
+          streamingEpisodes { title thumbnail url site }
+          nextAiringEpisode { airingAt episode timeUntilAiring }
         }
       }
     }
@@ -1919,7 +1935,9 @@ async function runBrowserAliasedSearchBatch(
           ...node,
           streamingEpisodes: (node.streamingEpisodes ?? []).map((se) => ({
             title: se.title,
-            thumbnail: null,
+            thumbnail: se.thumbnail ?? null,
+            url: se.url,
+            site: se.site,
           })),
         }));
       }
@@ -1937,6 +1955,16 @@ async function runBrowserAliasedSearchBatch(
   return out;
 }
 
+function dedupeReleaseMetaNodes(nodes: ReleaseMetaNode[]): ReleaseMetaNode[] {
+  const byId = new Map<number, ReleaseMetaNode>();
+  for (const n of nodes) {
+    if (n && !byId.has(n.id)) {
+      byId.set(n.id, n);
+    }
+  }
+  return [...byId.values()];
+}
+
 async function resolveBatchReleasesFromBrowser(
   requests: ParsedNyaaReleasesResponse['seriesRequests']
 ): Promise<Map<string, ResolvedReleaseSeries | null>> {
@@ -1944,7 +1972,7 @@ async function resolveBatchReleasesFromBrowser(
   const uncached: Array<(typeof requests)[number] & { alias: string; cacheKey: string }> = [];
 
   requests.forEach((reqItem, idx) => {
-    const cacheKey = `browser_release_meta_mal_v2:${reqItem.animeTitle.toLowerCase()}::s${reqItem.seasonNumber ?? 1}::p${reqItem.partNumber ?? 1}`;
+    const cacheKey = `browser_release_meta_mal_v3:${reqItem.animeTitle.toLowerCase()}::s${reqItem.seasonNumber ?? 1}::p${reqItem.partNumber ?? 1}`;
     const hit = getClientCached<ResolvedReleaseSeries | null>(cacheKey);
     if (hit !== null || clientCache.has(cacheKey)) {
       resolvedMap.set(reqItem.key, hit);
@@ -1955,12 +1983,15 @@ async function resolveBatchReleasesFromBrowser(
 
   if (uncached.length === 0) return resolvedMap;
 
-  const pass1Results = await runBrowserAliasedSearchBatch(
-    uncached.map((item) => ({
-      alias: item.alias,
-      search: sanitizeAniListSearchString(item.animeTitle),
-    }))
-  );
+  const [aniToMalMap, pass1Results] = await Promise.all([
+    getClixAniToMalMap(),
+    runBrowserAliasedSearchBatch(
+      uncached.map((item) => ({
+        alias: item.alias,
+        search: sanitizeAniListSearchString(item.animeTitle),
+      }))
+    ),
+  ]);
 
   const pass2Queries: Array<{ alias: string; search: string }> = [];
   for (const item of uncached) {
@@ -1972,33 +2003,57 @@ async function resolveBatchReleasesFromBrowser(
   const pass2Results =
     pass2Queries.length > 0 ? await runBrowserAliasedSearchBatch(pass2Queries) : {};
 
-  const pass3Queries: Array<{ alias: string; search: string }> = [];
+  // Try anchor queries when Pass 1 & 2 yielded no candidates or failed titleScore threshold
+  const pass3Queries: Array<{ alias: string; search: string; parentAlias: string }> = [];
   for (const item of uncached) {
-    const p1 = pass1Results[item.alias]?.length ?? 0;
-    const p2 = pass2Results[item.alias]?.length ?? 0;
-    if (p1 === 0 && p2 === 0) {
-      const anchor = item.animeTitle
-        .replace(/[:\-–,].*$/, '')
-        .trim()
-        .split(/\s+/)[0]
-        ?.trim();
-      if (anchor && anchor.length >= 5) {
-        pass3Queries.push({ alias: item.alias, search: anchor });
-      }
+    const combined12 = dedupeReleaseMetaNodes([
+      ...(pass1Results[item.alias] ?? []),
+      ...(pass2Results[item.alias] ?? []),
+    ]);
+    const prelimBest =
+      combined12.length > 0
+        ? pickBestReleaseCandidate(
+            combined12,
+            item.animeTitle,
+            item.seasonNumber,
+            item.partNumber,
+            item.yearHint,
+            aniToMalMap
+          )
+        : null;
+    if (!prelimBest) {
+      const anchors = buildAnchorSearchQueries(item.animeTitle).slice(0, 2);
+      anchors.forEach((anchor, aIdx) => {
+        pass3Queries.push({
+          alias: `${item.alias}_a${aIdx}`,
+          search: anchor,
+          parentAlias: item.alias,
+        });
+      });
     }
   }
-  const pass3Results =
-    pass3Queries.length > 0 ? await runBrowserAliasedSearchBatch(pass3Queries) : {};
+  const pass3Raw =
+    pass3Queries.length > 0
+      ? await runBrowserAliasedSearchBatch(
+          pass3Queries.map(({ alias, search }) => ({ alias, search }))
+        )
+      : {};
+  const pass3Results: Record<string, ReleaseMetaNode[]> = {};
+  for (const pq of pass3Queries) {
+    const hits = pass3Raw[pq.alias] ?? [];
+    if (hits.length > 0) {
+      pass3Results[pq.parentAlias] = [...(pass3Results[pq.parentAlias] ?? []), ...hits];
+    }
+  }
 
   const unresolvedForClix: typeof uncached = [];
 
   for (const item of uncached) {
-    const candidates =
-      (pass1Results[item.alias]?.length ?? 0) > 0
-        ? pass1Results[item.alias]
-        : (pass2Results[item.alias]?.length ?? 0) > 0
-          ? pass2Results[item.alias]
-          : pass3Results[item.alias] ?? [];
+    const candidates = dedupeReleaseMetaNodes([
+      ...(pass1Results[item.alias] ?? []),
+      ...(pass2Results[item.alias] ?? []),
+      ...(pass3Results[item.alias] ?? []),
+    ]);
 
     if (candidates.length === 0) {
       unresolvedForClix.push(item);
@@ -2010,8 +2065,13 @@ async function resolveBatchReleasesFromBrowser(
       item.animeTitle,
       item.seasonNumber,
       item.partNumber,
-      item.yearHint
+      item.yearHint,
+      aniToMalMap
     );
+    if (!best) {
+      unresolvedForClix.push(item);
+      continue;
+    }
     setClientCached(item.cacheKey, best, 6 * 60 * 60 * 1000);
     resolvedMap.set(item.key, best);
   }
@@ -2071,6 +2131,7 @@ async function resolveBatchReleasesFromBrowser(
                 averageScore: avgScore || null,
                 seasonYear: year || null,
                 studios: [],
+                nextAiringEpisode: null,
               },
               mainSeriesTitle: struct.mainSeriesTitle || titleEn || titleRo || item.animeTitle,
               seasonLabel:
@@ -2206,12 +2267,15 @@ export async function fetchReleasesViaBrowser(
       episodeNumber: entry.episodeNumber,
       episodeLabel: entry.episodeLabel,
       episodeTitle: prevCached?.episodeTitle ?? null,
-      // Strictly 100% TMDB episode still thumbnail — preserve verified SWR TMDB still while refreshing
       episodeThumbnail:
-        prevCached?.isEpisodeStill && prevCached.episodeThumbnail
-          ? prevCached.episodeThumbnail
-          : null,
+        prevCached?.episodeThumbnail ??
+        (series?.anime.bannerImage || series?.anime.coverImage || null),
       isEpisodeStill: Boolean(prevCached?.isEpisodeStill && prevCached.episodeThumbnail),
+      thumbnailSource:
+        prevCached?.thumbnailSource ??
+        (series?.anime.bannerImage || series?.anime.coverImage ? 'series-art' : null),
+      isUpcoming: false,
+      airingAt: null,
       resolution: entry.resolution,
       videoCodec: entry.videoCodec,
       audioType: entry.audioType,
@@ -2253,6 +2317,55 @@ export async function fetchReleasesViaBrowser(
     }
   }
 
+  // Build upcoming scheduled episodes from resolved currently-airing series
+  const nowSec = Math.floor(Date.now() / 1000);
+  const releasedMalEpKeys = new Set<string>(
+    items
+      .filter((it) => it.anime?.id && it.episodeNumber !== null)
+      .map((it) => `${it.anime!.id}:${it.episodeNumber}`)
+  );
+  const upcomingByMal = new Map<number, NewReleaseItem>();
+  for (const it of items) {
+    const anime = it.anime;
+    const nextEp = anime?.nextAiringEpisode;
+    if (!anime?.id || !nextEp || !nextEp.airingAt || nextEp.airingAt <= nowSec) continue;
+    if (upcomingByMal.has(anime.id)) continue;
+    if (releasedMalEpKeys.has(`${anime.id}:${nextEp.episode}`)) continue;
+
+    const epPadded = String(nextEp.episode).padStart(2, '0');
+    const seriesArt = anime.bannerImage || anime.coverImage || null;
+    upcomingByMal.set(anime.id, {
+      id: `upcoming:${anime.id}:${nextEp.episode}`,
+      rawTitle: `${it.mainSeriesTitle} - Episode ${epPadded}`,
+      animeTitle: anime.title,
+      mainSeriesTitle: it.mainSeriesTitle,
+      releaseGroup: it.releaseGroup,
+      seasonNumber: it.seasonNumber,
+      partNumber: it.partNumber,
+      seasonLabel: it.seasonLabel,
+      partLabel: it.partLabel,
+      episodeNumber: nextEp.episode,
+      episodeLabel: `EP ${epPadded}`,
+      episodeTitle: 'Scheduled Broadcast',
+      episodeThumbnail: seriesArt,
+      isEpisodeStill: false,
+      thumbnailSource: seriesArt ? 'series-art' : null,
+      isUpcoming: true,
+      airingAt: nextEp.airingAt,
+      resolution: it.resolution,
+      videoCodec: it.videoCodec,
+      audioType: it.audioType,
+      sourceTag: it.sourceTag,
+      pubDate: new Date(nextEp.airingAt * 1000).toUTCString(),
+      publishedAt: nextEp.airingAt * 1000,
+      category: it.category,
+      anime,
+    });
+  }
+  const upcomingItems = [...upcomingByMal.values()].sort(
+    (a, b) => (a.airingAt ?? 0) - (b.airingAt ?? 0)
+  );
+
   const initialResponse: NewReleasesResponse = {
     via: parsedFeed.via,
     scriptConfigured: parsedFeed.scriptConfigured,
@@ -2260,9 +2373,10 @@ export async function fetchReleasesViaBrowser(
     totalFetched: parsedFeed.totalFetched,
     updatedAt: parsedFeed.updatedAt,
     items,
+    upcomingItems,
   };
 
-  // Emit release cards immediately so slow connections don't block the grid while TMDB stills resolve
+  // Emit release cards immediately so slow connections don't block the grid while episode stills resolve
   onEpisodeStillsReady?.(initialResponse);
 
   // Enrich only the initially visible batch (default 6) first to stay fast and within Worker subrequest limits
@@ -2283,6 +2397,7 @@ export async function fetchReleasesViaBrowser(
           episodeTitle: ep.episodeTitle ?? it.episodeTitle,
           episodeThumbnail: ep.episodeThumbnail ?? it.episodeThumbnail,
           isEpisodeStill: Boolean(ep.isEpisodeStill && ep.episodeThumbnail) || it.isEpisodeStill,
+          thumbnailSource: ep.thumbnailSource ?? it.thumbnailSource ?? null,
         };
       });
     }
@@ -2291,6 +2406,7 @@ export async function fetchReleasesViaBrowser(
   const finalResponse: NewReleasesResponse = {
     ...initialResponse,
     items: finalItems,
+    upcomingItems,
   };
   writeSwrCache(swrKey, finalResponse);
   onEpisodeStillsReady?.(finalResponse);
@@ -2299,7 +2415,7 @@ export async function fetchReleasesViaBrowser(
 
 const releaseStreamingEpisodesCache = new Map<
   number,
-  Array<{ title: string; thumbnail: string | null }>
+  Array<{ title: string; thumbnail: string | null; url?: string; site?: string }>
 >();
 
 export async function enrichReleaseItemsViaBrowser(
@@ -2311,6 +2427,7 @@ export async function enrichReleaseItemsViaBrowser(
       episodeTitle: string | null;
       episodeThumbnail: string | null;
       isEpisodeStill: boolean;
+      thumbnailSource?: NewReleaseItem['thumbnailSource'];
     }
   >
 > {
@@ -2320,6 +2437,7 @@ export async function enrichReleaseItemsViaBrowser(
       episodeTitle: string | null;
       episodeThumbnail: string | null;
       isEpisodeStill: boolean;
+      thumbnailSource?: NewReleaseItem['thumbnailSource'];
     }
   >();
 
@@ -2353,6 +2471,7 @@ export async function enrichReleaseItemsViaBrowser(
           episodeTitle: string | null;
           episodeThumbnail: string | null;
           isEpisodeStill: boolean;
+          thumbnailSource?: NewReleaseItem['thumbnailSource'];
         }>;
       };
       if (json.enrichments) {
@@ -2365,7 +2484,7 @@ export async function enrichReleaseItemsViaBrowser(
       }
     }
   } catch {
-    // Non-fatal fallback: preserves null or cached TMDB stills
+    // Non-fatal fallback: preserves null or cached stills
   }
 
   return resultMap;

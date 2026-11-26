@@ -40,6 +40,7 @@
   });
 
   let releases = $state<NewReleaseItem[]>([]);
+  let upcomingReleases = $state<NewReleaseItem[]>([]);
   let loading = $state(true);
   let refreshing = $state(false);
   let enrichingMore = $state(false);
@@ -48,7 +49,7 @@
   let scriptConfigured = $state(false);
   let updatedAt = $state<string | null>(null);
 
-  let activeFilter = $state<'all' | '24h' | 'matched'>('all');
+  let activeFilter = $state<'all' | '24h' | 'matched' | 'upcoming'>('all');
   let searchFilter = $state('');
   let visibleCount = $state(RELEASE_PAGE_SIZE);
   let imageErrors = $state<Record<string, boolean>>({});
@@ -59,6 +60,20 @@
 
   let releaseReqSeq = 0;
   const attemptedEnrichIds = new Set<string>();
+
+  function formatCountdownBadge(airingAtSec: number | null | undefined, refNowMs: number): string {
+    if (!airingAtSec || !Number.isFinite(airingAtSec)) return 'Upcoming';
+    const diffSec = Math.max(0, Math.floor(airingAtSec - refNowMs / 1000));
+    if (diffSec < 60) return 'Airing Now';
+    const mins = Math.floor(diffSec / 60);
+    if (mins < 60) return `In ${mins}m`;
+    const hours = Math.floor(mins / 60);
+    const remMins = mins % 60;
+    if (hours < 24) return remMins > 0 ? `In ${hours}h ${remMins}m` : `In ${hours}h`;
+    const days = Math.floor(hours / 24);
+    const remHours = hours % 24;
+    return remHours > 0 ? `In ${days}d ${remHours}h` : `In ${days}d`;
+  }
 
   async function enrichPendingVisible(targetItems: NewReleaseItem[]) {
     const pending = targetItems.filter(
@@ -85,6 +100,7 @@
             episodeThumbnail: ep.episodeThumbnail ?? it.episodeThumbnail,
             isEpisodeStill:
               Boolean(ep.isEpisodeStill && ep.episodeThumbnail) || it.isEpisodeStill,
+            thumbnailSource: ep.thumbnailSource ?? it.thumbnailSource ?? null,
           };
         });
         releases = nextItems;
@@ -96,6 +112,7 @@
             totalFetched: nextItems.length,
             updatedAt,
             items: nextItems,
+            upcomingItems: upcomingReleases,
           });
         }
       }
@@ -125,6 +142,7 @@
         (enriched) => {
           if (reqSeq === releaseReqSeq) {
             releases = enriched.items;
+            upcomingReleases = enriched.upcomingItems ?? [];
             if (enriched.items.length > 0) {
               loading = false;
               viaSource = enriched.via;
@@ -138,13 +156,17 @@
 
       if (reqSeq !== releaseReqSeq) return;
       releases = body.items;
+      upcomingReleases = body.upcomingItems ?? [];
       viaSource = body.via;
       scriptConfigured = body.scriptConfigured;
       updatedAt = body.updatedAt;
       for (const it of body.items.slice(0, RELEASE_PAGE_SIZE)) {
         attemptedEnrichIds.add(it.id);
       }
-      if (visibleCount > RELEASE_PAGE_SIZE || activeFilter !== 'all' || searchFilter.trim()) {
+      if (
+        activeFilter !== 'upcoming' &&
+        (visibleCount > RELEASE_PAGE_SIZE || activeFilter !== 'all' || searchFilter.trim())
+      ) {
         void enrichPendingVisible(filteredReleases.slice(0, visibleCount));
       }
     } catch (err) {
@@ -187,7 +209,8 @@
   let filteredReleases = $derived.by(() => {
     const q = searchFilter.trim().toLowerCase();
     const dayCutoff = Date.now() - 24 * 60 * 60 * 1000;
-    return releases.filter((item) => {
+    const sourceList = activeFilter === 'upcoming' ? upcomingReleases : releases;
+    return sourceList.filter((item) => {
       if (activeFilter === '24h' && item.publishedAt < dayCutoff) {
         return false;
       }
@@ -207,7 +230,9 @@
   function handleLoadMore() {
     const nextCount = Math.min(filteredReleases.length, visibleCount + RELEASE_PAGE_SIZE);
     visibleCount = nextCount;
-    void enrichPendingVisible(filteredReleases.slice(0, nextCount));
+    if (activeFilter !== 'upcoming') {
+      void enrichPendingVisible(filteredReleases.slice(0, nextCount));
+    }
   }
 </script>
 
@@ -263,13 +288,16 @@
           { key: 'all', label: `All Episodes (${releases.length})` },
           { key: '24h', label: 'Last 24 Hours' },
           { key: 'matched', label: 'MAL Resolved' },
+          { key: 'upcoming', label: `Upcoming (${upcomingReleases.length})` },
         ] as tab (tab.key)}
           <button
             type="button"
             onclick={() => {
               activeFilter = tab.key as typeof activeFilter;
               visibleCount = RELEASE_PAGE_SIZE;
-              void enrichPendingVisible(filteredReleases.slice(0, RELEASE_PAGE_SIZE));
+              if (activeFilter !== 'upcoming') {
+                void enrichPendingVisible(filteredReleases.slice(0, RELEASE_PAGE_SIZE));
+              }
             }}
             class="shrink-0 whitespace-nowrap rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-colors {activeFilter ===
             tab.key
@@ -436,11 +464,18 @@
                 </span>
               {/if}
 
-              <!-- Elapsed Time Badge (Top Right) -->
-              <span class="absolute top-3 right-3 inline-flex items-center gap-1 rounded-lg bg-[#040814]/92 px-2.5 py-1 font-mono text-[11px] font-semibold text-emerald-300 ring-1 ring-emerald-400/30 md:bg-[#040814]/85 md:backdrop-blur-md tabular-nums">
-                <Clock class="h-3 w-3" />
-                {formatRelativeElapsed(item.publishedAt, nowMs)}
-              </span>
+              <!-- Elapsed / Scheduled Time Badge (Top Right) -->
+              {#if item.isUpcoming}
+                <span class="absolute top-3 right-3 inline-flex items-center gap-1 rounded-lg bg-[#040814]/92 px-2.5 py-1 font-mono text-[11px] font-semibold text-[#22D3EE] ring-1 ring-cyan-400/35 md:bg-[#040814]/85 md:backdrop-blur-md tabular-nums">
+                  <Clock class="h-3 w-3" />
+                  {formatCountdownBadge(item.airingAt, nowMs)}
+                </span>
+              {:else}
+                <span class="absolute top-3 right-3 inline-flex items-center gap-1 rounded-lg bg-[#040814]/92 px-2.5 py-1 font-mono text-[11px] font-semibold text-emerald-300 ring-1 ring-emerald-400/30 md:bg-[#040814]/85 md:backdrop-blur-md tabular-nums">
+                  <Clock class="h-3 w-3" />
+                  {formatRelativeElapsed(item.publishedAt, nowMs)}
+                </span>
+              {/if}
 
               <!-- Episode Title Overlay at Bottom of Thumbnail -->
               <div class="absolute inset-x-0 bottom-0 px-3.5 pb-3 pt-6">

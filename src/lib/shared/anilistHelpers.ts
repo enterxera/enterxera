@@ -81,6 +81,23 @@ export interface RawStudioNode {
   };
 }
 
+export interface ReleaseMetaRelationNode {
+  id: number;
+  idMal?: number | null;
+  format: string | null;
+  status?: string | null;
+  seasonYear?: number | null;
+  averageScore?: number | null;
+  popularity?: number | null;
+  synonyms?: string[] | null;
+  title: { english: string | null; romaji: string; native?: string | null };
+  coverImage?: { extraLarge: string | null; large: string | null; color: string | null } | null;
+  bannerImage?: string | null;
+  studios?: { nodes?: Array<{ name: string }> };
+  streamingEpisodes?: Array<{ title: string; thumbnail: string | null; url?: string; site?: string }>;
+  nextAiringEpisode?: { airingAt: number; episode: number; timeUntilAiring: number } | null;
+}
+
 export interface ReleaseMetaNode {
   id: number;
   idMal: number | null;
@@ -94,16 +111,12 @@ export interface ReleaseMetaNode {
   coverImage: { extraLarge: string | null; large: string | null; color: string | null } | null;
   bannerImage: string | null;
   studios?: { nodes?: Array<{ name: string }> };
-  streamingEpisodes?: Array<{ title: string; thumbnail: string | null }>;
+  streamingEpisodes?: Array<{ title: string; thumbnail: string | null; url?: string; site?: string }>;
+  nextAiringEpisode?: { airingAt: number; episode: number; timeUntilAiring: number } | null;
   relations?: {
     edges?: Array<{
       relationType: string;
-      node: {
-        id: number;
-        idMal?: number | null;
-        format: string | null;
-        title: { english: string | null; romaji: string };
-      } | null;
+      node: ReleaseMetaRelationNode | null;
     }>;
   };
 }
@@ -114,7 +127,7 @@ export interface ResolvedReleaseSeries {
   seasonLabel: string | null;
   partLabel: string | null;
   resolvedSeasonNum: number;
-  streamingEpisodes: Array<{ title: string; thumbnail: string | null }>;
+  streamingEpisodes: Array<{ title: string; thumbnail: string | null; url?: string; site?: string }>;
 }
 
 export const SUMMARY_FIELDS = `
@@ -488,15 +501,17 @@ function diceSimilarity(a: string, b: string): number {
 
 export function sanitizeAniListSearchString(rawTitle: string): string {
   return rawTitle
+    .replace(/\(\d{4}\)/g, ' ')
     .replace(/\s+(II|III|IV|V)$/, '')
     .replace(/\s*[-–]\s*$/, '')
+    .replace(/\s+/g, ' ')
     .trim();
 }
 
 export function buildFallbackSearchString(rawTitle: string): string | null {
   const noSuffix = rawTitle
     .replace(
-      /\s*[:\-–]?\s*(?:Season\s+\d+|\d+(?:st|nd|rd|th)\s+Season|(?:Part|Cour)\s+\d+|\d+(?:st|nd|rd|th)\s+(?:Part|Cour))\s*$/i,
+      /\s*[:\-–]?\s*(?:(?:The\s+)?Final\s+Season(?:\s*(?:Part|Cour)\s*(?:\d+|II|III|IV))?|Season\s+\d+|\d+(?:st|nd|rd|th)\s+Season|(?:Part|Cour)\s+\d+|\d+(?:st|nd|rd|th)\s+(?:Part|Cour))\s*$/i,
       ''
     )
     .replace(/\(\d{4}\)/g, '')
@@ -515,28 +530,81 @@ export function buildFallbackSearchString(rawTitle: string): string | null {
   return null;
 }
 
+export function buildAnchorSearchQueries(rawTitle: string): string[] {
+  const queries: string[] = [];
+  const push = (q: string | null | undefined) => {
+    const cleaned = (q ?? '').replace(/\s+/g, ' ').trim();
+    if (cleaned.length >= 4 && !queries.includes(cleaned)) {
+      queries.push(cleaned);
+    }
+  };
+
+  const base = buildFallbackSearchString(rawTitle) ?? sanitizeAniListSearchString(rawTitle);
+  const words = base.split(/\s+/).filter(Boolean);
+  if (words.length >= 3) {
+    push(words.slice(0, 3).join(' '));
+  }
+  if (words.length >= 2) {
+    push(words.slice(0, 2).join(' '));
+  }
+
+  const segments = rawTitle.split(/[:\-–]/).map((s) => s.trim()).filter(Boolean);
+  for (const seg of segments) {
+    if (seg.length >= 5) push(seg);
+  }
+
+  const firstWord = words[0]?.replace(/[^a-zA-Z0-9]/g, '');
+  if (firstWord && firstWord.length >= 5) {
+    push(firstWord);
+  }
+
+  return queries;
+}
+
+function relaxRomanization(normStr: string): string {
+  return normStr
+    .replace(/ou/g, 'o')
+    .replace(/oo/g, 'o')
+    .replace(/uu/g, 'u')
+    .replace(/ii/g, 'i')
+    .replace(/aa/g, 'a')
+    .replace(/ee/g, 'e');
+}
+
+function getEffectiveMalId(
+  node: { id: number; idMal?: number | null },
+  aniToMalMap?: Record<string, number>
+): number | null {
+  if (node.idMal && node.idMal > 0) return node.idMal;
+  const mapped = aniToMalMap?.[String(node.id)];
+  return mapped && mapped > 0 ? mapped : null;
+}
+
 export function pickBestReleaseCandidate(
   candidates: ReleaseMetaNode[],
   animeTitle: string,
   seasonNumber: number | null,
   partNumber: number | null,
-  yearHint: number | null
+  yearHint: number | null,
+  aniToMalMap?: Record<string, number>
 ): ResolvedReleaseSeries | null {
   if (candidates.length === 0) return null;
 
   const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
   const targetFull = norm(animeTitle);
-  const targetBase = norm(
-    animeTitle
-      .replace(
-        /\s*[:\-–]?\s*(?:Season\s+\d+|\d+(?:st|nd|rd|th)\s+Season|(?:Part|Cour)\s+\d+|\d+(?:st|nd|rd|th)\s+(?:Part|Cour))\s*$/i,
-        ''
-      )
-      .replace(/\(\d{4}\)/g, '')
-      .replace(/\s+(II|III|IV|V)$/, '')
-  );
+  const targetFullRelax = relaxRomanization(targetFull);
+  const targetBaseRaw = animeTitle
+    .replace(
+      /\s*[:\-–]?\s*(?:(?:The\s+)?Final\s+Season(?:\s*(?:Part|Cour)\s*(?:\d+|II|III|IV))?|Season\s+\d+|\d+(?:st|nd|rd|th)\s+Season|(?:Part|Cour)\s+\d+|\d+(?:st|nd|rd|th)\s+(?:Part|Cour))\s*$/i,
+      ''
+    )
+    .replace(/\(\d{4}\)/g, '')
+    .replace(/\s+(II|III|IV|V)$/, '')
+    .trim();
+  const targetBase = norm(targetBaseRaw);
+  const targetBaseRelax = relaxRomanization(targetBase);
 
-  const validCandidates = candidates.filter((c) => Boolean(c.idMal && c.idMal > 0));
+  const validCandidates = candidates.filter((c) => Boolean(getEffectiveMalId(c, aniToMalMap)));
   const pool = validCandidates.length > 0 ? validCandidates : candidates;
 
   const ranked = pool.map((m) => {
@@ -544,41 +612,81 @@ export function pickBestReleaseCandidate(
     const roRaw = m.title.romaji || '';
     const allLabels = [enRaw, roRaw, ...(m.synonyms ?? [])].filter(Boolean);
     const normLabels = allLabels.map(norm);
+    const relaxLabels = normLabels.map(relaxRomanization);
 
-    let score = 0;
+    let titleScore = 0;
 
-    if (normLabels.some((l) => l === targetFull)) {
-      score += 180;
-    } else if (normLabels.some((l) => l === targetBase)) {
-      score += 120;
+    if (
+      normLabels.some((l) => l === targetFull) ||
+      relaxLabels.some((l) => l === targetFullRelax)
+    ) {
+      titleScore = 180;
+    } else if (
+      normLabels.some((l) => l === targetBase) ||
+      relaxLabels.some((l) => l === targetBaseRelax)
+    ) {
+      titleScore = 135;
     } else {
       let bestSim = 0;
-      for (const lbl of normLabels) {
-        const simFull = diceSimilarity(lbl, targetFull);
-        const simBase = diceSimilarity(lbl, targetBase);
-        const sim = Math.max(simFull, simBase);
+      for (let idx = 0; idx < normLabels.length; idx++) {
+        const lbl = normLabels[idx];
+        const rLbl = relaxLabels[idx];
+        const sim = Math.max(
+          diceSimilarity(lbl, targetFull),
+          diceSimilarity(lbl, targetBase),
+          diceSimilarity(rLbl, targetFullRelax),
+          diceSimilarity(rLbl, targetBaseRelax)
+        );
         if (sim > bestSim) bestSim = sim;
       }
-      if (bestSim >= 0.72) {
-        score += Math.round(bestSim * 135);
+      if (bestSim >= 0.65) {
+        titleScore = Math.round(bestSim * 145);
       } else if (
         normLabels.some(
-          (l) =>
-            (targetBase.length >= 4 && (l.includes(targetBase) || targetBase.includes(l))) ||
-            (targetFull.length >= 4 && (l.includes(targetFull) || targetFull.includes(l)))
+          (l, idx) =>
+            (targetBase.length >= 4 &&
+              (l.includes(targetBase) ||
+                targetBase.includes(l) ||
+                relaxLabels[idx].includes(targetBaseRelax) ||
+                targetBaseRelax.includes(relaxLabels[idx]))) ||
+            (targetFull.length >= 4 &&
+              (l.includes(targetFull) ||
+                targetFull.includes(l) ||
+                relaxLabels[idx].includes(targetFullRelax) ||
+                targetFullRelax.includes(relaxLabels[idx])))
         )
       ) {
-        score += 65;
+        titleScore = 75;
+      } else {
+        // Word-overlap check for multi-language/donghua titles with shared anchors
+        const targetWords = animeTitle
+          .toLowerCase()
+          .split(/[^a-z0-9]+/)
+          .filter((w) => w.length >= 4);
+        const labelWords = new Set(
+          allLabels
+            .join(' ')
+            .toLowerCase()
+            .split(/[^a-z0-9]+/)
+            .filter((w) => w.length >= 4)
+        );
+        const overlapCount = targetWords.filter((w) => labelWords.has(w)).length;
+        if (overlapCount >= 2) {
+          titleScore = 55 + overlapCount * 10;
+        } else if (overlapCount === 1 && targetWords.length <= 2) {
+          titleScore = 40;
+        }
       }
     }
 
+    let score = titleScore;
     const fullText = allLabels.join(' ');
 
     if (seasonNumber && seasonNumber > 1) {
       const romanMap: Record<number, string> = { 2: 'II', 3: 'III', 4: 'IV', 5: 'V' };
       const roman = romanMap[seasonNumber] ?? '';
       const seasonRegex = new RegExp(
-        `\\b(season\\s*${seasonNumber}|${seasonNumber}(?:nd|rd|th)\\s+season${roman ? `|${roman}` : ''})\\b`,
+        `\\b(season\\s*${seasonNumber}|${seasonNumber}(?:nd|rd|th)\\s+season|第${seasonNumber}期${roman ? `|${roman}` : ''})\\b`,
         'i'
       );
       if (seasonRegex.test(fullText)) score += 95;
@@ -606,18 +714,61 @@ export function pickBestReleaseCandidate(
     if (m.format === 'TV' || m.format === 'ONA' || m.format === 'TV_SHORT') score += 18;
     else if (m.format === 'SPECIAL' || m.format === 'MUSIC') score -= 35;
 
-    if (m.status === 'RELEASING') score += 26;
+    if (m.status === 'RELEASING') score += 28;
     else if (m.seasonYear && m.seasonYear >= 2025) score += 12;
 
     score += Math.min(18, Math.log10((m.popularity ?? 0) + 1) * 2.5);
-    return { m, score };
+    return { m, score, titleScore };
   });
 
   ranked.sort((a, b) => b.score - a.score);
-  const best = ranked[0].m;
-  if (!best.idMal || best.idMal <= 0) return null;
+  const top = ranked[0];
+  if (!top || top.titleScore < 35) return null;
 
-  const prequelEdge = best.relations?.edges?.find(
+  let chosen: ReleaseMetaNode | ReleaseMetaRelationNode = top.m;
+
+  // If release explicitly indicates Season 2+ or Part 2+, follow SEQUEL relation when Season 1 matched
+  if ((seasonNumber && seasonNumber > 1) || (partNumber && partNumber > 1)) {
+    const chosenText = [
+      chosen.title.english || '',
+      chosen.title.romaji || '',
+      ...('synonyms' in chosen && Array.isArray(chosen.synonyms) ? chosen.synonyms : []),
+    ].join(' ');
+    const targetRegex =
+      seasonNumber && seasonNumber > 1
+        ? new RegExp(`\\b(season\\s*${seasonNumber}|${seasonNumber}(?:nd|rd|th)\\s+season)\\b`, 'i')
+        : new RegExp(`\\b((?:part|cour)\\s*${partNumber}|${partNumber}(?:nd|rd|th)\\s+(?:part|cour))\\b`, 'i');
+
+    if (!targetRegex.test(chosenText)) {
+      const sequelNodes = (top.m.relations?.edges ?? [])
+        .filter(
+          (e) =>
+            e.relationType === 'SEQUEL' &&
+            e.node &&
+            (e.node.format === 'TV' || e.node.format === 'ONA' || e.node.format === 'TV_SHORT') &&
+            Boolean(getEffectiveMalId(e.node, aniToMalMap))
+        )
+        .map((e) => e.node!);
+
+      const matchingSequel =
+        sequelNodes.find((n) =>
+          targetRegex.test(
+            `${n.title.english ?? ''} ${n.title.romaji} ${(n.synonyms ?? []).join(' ')}`
+          )
+        ) ??
+        sequelNodes.find((n) => n.status === 'RELEASING') ??
+        (seasonNumber === 2 ? sequelNodes[0] : undefined);
+
+      if (matchingSequel) {
+        chosen = matchingSequel;
+      }
+    }
+  }
+
+  const effectiveMalId = getEffectiveMalId(chosen, aniToMalMap);
+  if (!effectiveMalId || effectiveMalId <= 0) return null;
+
+  const prequelEdge = top.m.relations?.edges?.find(
     (e) =>
       e.relationType === 'PREQUEL' &&
       e.node &&
@@ -628,8 +779,8 @@ export function pickBestReleaseCandidate(
     : null;
 
   const structure = extractSeriesStructure(
-    best.title.english,
-    best.title.romaji,
+    chosen.title.english,
+    chosen.title.romaji,
     seasonNumber,
     partNumber,
     prequelTitle
@@ -637,22 +788,23 @@ export function pickBestReleaseCandidate(
 
   return {
     anime: {
-      id: best.idMal,
-      anilistId: best.id,
-      title: best.title.english || best.title.romaji,
-      romajiTitle: best.title.romaji,
-      coverImage: best.coverImage?.extraLarge || best.coverImage?.large || null,
-      bannerImage: best.bannerImage ?? null,
-      coverColor: best.coverImage?.color ?? null,
-      format: best.format ?? 'TV',
-      averageScore: best.averageScore ?? null,
-      seasonYear: best.seasonYear ?? null,
-      studios: (best.studios?.nodes ?? []).map((s) => s.name),
+      id: effectiveMalId,
+      anilistId: chosen.id,
+      title: chosen.title.english || chosen.title.romaji,
+      romajiTitle: chosen.title.romaji,
+      coverImage: chosen.coverImage?.extraLarge || chosen.coverImage?.large || null,
+      bannerImage: chosen.bannerImage ?? null,
+      coverColor: chosen.coverImage?.color ?? null,
+      format: chosen.format ?? 'TV',
+      averageScore: chosen.averageScore ?? null,
+      seasonYear: chosen.seasonYear ?? null,
+      studios: (chosen.studios?.nodes ?? []).map((s) => s.name),
+      nextAiringEpisode: chosen.nextAiringEpisode ?? null,
     },
     mainSeriesTitle: structure.mainSeriesTitle,
     seasonLabel: structure.seasonLabel,
     partLabel: structure.partLabel,
     resolvedSeasonNum: structure.resolvedSeasonNum,
-    streamingEpisodes: best.streamingEpisodes ?? [],
+    streamingEpisodes: chosen.streamingEpisodes ?? [],
   };
 }
