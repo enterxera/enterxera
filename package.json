@@ -7,6 +7,8 @@
     "dev": "vite dev --host 0.0.0.0 --port 3000",
     "start": "vite preview --host 0.0.0.0 --port 3000",
     "build": "vite build",
+    "build:cloudflare": "BUILD_TARGET=cloudflare vite build",
+    "deploy:cloudflare": "npm run build:cloudflare && npx wrangler deploy",
     "preview": "vite preview --host 0.0.0.0 --port 3000",
     "prepare": "svelte-kit sync || true",
     "clean": "rm -rf .svelte-kit dist",
@@ -22,6 +24,7 @@
     "vite": "^8.3.0"
   },
   "devDependencies": {
+    "@sveltejs/adapter-cloudflare": "^9.0.1",
     "@sveltejs/adapter-node": "^6.0.6",
     "@sveltejs/kit": "^3.4.1",
     "@types/node": "^22.14.0",

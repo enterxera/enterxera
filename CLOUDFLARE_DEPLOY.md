@@ -21,6 +21,8 @@ This project uses **SvelteKit 3** with `@sveltejs/adapter-cloudflare` (`v9`), wh
 ## Option B: Direct CLI Deploy (`wrangler`)
 ```bash
 npm install
-npm run build
+npm run build:cloudflare
 npx wrangler deploy
 ```
+
+> Note: Cloudflare Workers Builds (`WORKERS_CI=1`) automatically selects `@sveltejs/adapter-cloudflare` during `npm run build`. For local CLI deploys, use `npm run build:cloudflare` (or `BUILD_TARGET=cloudflare npm run build`).

@@ -36,8 +36,15 @@ function __safeSetWindowFetch(fn) {
   };
 }
 
-export default defineConfig(() => {
-  const adapter = nodeAdapter();
+export default defineConfig(async () => {
+  const isCloudflareTarget =
+    process.env.BUILD_TARGET === 'cloudflare' ||
+    process.env.WORKERS_CI === '1' ||
+    process.env.CF_PAGES === '1';
+
+  const adapter = isCloudflareTarget
+    ? (await import('@sveltejs/adapter-cloudflare')).default()
+    : nodeAdapter();
 
   return {
     plugins: [
