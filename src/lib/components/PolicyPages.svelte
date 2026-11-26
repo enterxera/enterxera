@@ -77,16 +77,16 @@
             </h2>
             <ul class="mt-3 space-y-2 text-xs leading-relaxed text-slate-300/85 sm:text-sm">
               <li>
-                • <strong class="text-white">AniList GraphQL API:</strong> Series identifiers, broadcast countdowns, Japanese voice cast, studio filmographies, and community scoring metrics.
+                • <strong class="text-white">Official MyAnimeList API v2:</strong> Primary anime identifiers (MAL IDs), canonical titles, scores, synopses, and ranking indexes.
               </li>
               <li>
-                • <strong class="text-white">TMDB API Attribution:</strong> This product uses the TMDB API for title search assistance and high-resolution artwork discovery, but is not endorsed or certified by TMDB.
+                • <strong class="text-white">TMDB API Attribution:</strong> This product uses the TMDB API for 100% of verified episode thumbnails/stills, title search assistance, and high-resolution artwork, but is not endorsed or certified by TMDB.
               </li>
               <li>
-                • <strong class="text-white">AnimeSchedule API v3:</strong> Weekly subbed, raw, and dubbed broadcast schedules, simulcast timestamps, and streaming platform indicators.
+                • <strong class="text-white">AnimeSchedule API v3 &amp; Ani.zip:</strong> Weekly subbed, raw, and dubbed broadcast schedules, cross-ID episode numbering synchronization, and simulcast platform indicators.
               </li>
               <li>
-                • <strong class="text-white">Ani.zip &amp; Verified Feed Sync:</strong> Episode numbering synchronization, broadcast timestamps rendered in your browser's local timezone, and official episode still previews.
+                • <strong class="text-white">Supplemental AniList GraphQL:</strong> Live broadcast countdowns, Japanese voice cast, studio filmographies, and official streaming links when absent from upstream records.
               </li>
             </ul>
           </div>
@@ -130,7 +130,7 @@
           <section>
             <h2 class="font-display text-lg font-bold text-white">4. Server Logs &amp; External Links</h2>
             <p class="mt-1.5">
-              Standard web server access logs (HTTP method, path, response status, and browser user-agent) may be retained temporarily for security, caching, and uptime diagnostics. Clicking official streaming links or AniList studio profiles leads to external websites governed by their own respective privacy policies.
+              Standard web server access logs (HTTP method, path, response status, and browser user-agent) may be retained temporarily for security, caching, and uptime diagnostics. Clicking official streaming links, MyAnimeList records, or studio profiles leads to external websites governed by their own respective privacy policies.
             </p>
           </section>
         </div>
@@ -180,7 +180,7 @@
             EnterXEra Anime respects copyright law and operates exclusively as a metadata catalog and schedule guide. <strong class="text-white">We do not host, store, stream, transcode, or distribute copyrighted video files, episodes, or torrent downloads on our servers.</strong>
           </p>
           <p>
-            Artwork thumbnails, studio logos, and episode metadata displayed on our pages are sourced from public reference databases (AniList, TMDB, Ani.zip, Wikimedia Commons) under fair descriptive indexing and official licensing attributions.
+            Artwork thumbnails, episode stills, and metadata displayed on our pages are sourced from public reference databases (MyAnimeList, TMDB, Ani.zip, AniList, Wikimedia Commons) under fair descriptive indexing and official licensing attributions.
           </p>
           <div class="rounded-2xl border border-sky-300/15 bg-[#050D20]/80 p-5">
             <h2 class="font-display text-base font-bold text-white">Submitting a Removal Notice</h2>
@@ -264,7 +264,7 @@
                 class="mt-1.5 w-full rounded-xl border border-sky-300/20 bg-[#050D20] px-3.5 py-2.5 text-sm text-white focus:border-[#38BDF8] focus:outline-none"
               >
                 <option value="General Feedback">General Feedback</option>
-                <option value="Metadata Correction">Metadata / AniList ID Correction</option>
+                <option value="Metadata Correction">Metadata / MAL ID Correction</option>
                 <option value="Copyright / DMCA">Copyright / DMCA Inquiry</option>
                 <option value="Advertising / Partnership">Advertising &amp; Partnership</option>
               </select>

@@ -6,13 +6,11 @@
     ChevronRight,
     Clock,
     Compass,
-    ExternalLink,
     Film,
     GitBranch,
     ListOrdered,
     Star,
   } from 'lucide-svelte';
-  import { resolveAniListIdByMalId } from '../anilistClient';
   import type {
     WatchOrderCompanionItem,
     WatchOrderResponse,
@@ -205,17 +203,11 @@
     extraCategories.find((c) => c.key === activeExtraTab) ?? null
   );
 
-  async function handleSelectCompanion(item: WatchOrderCompanionItem) {
+  function handleSelectCompanion(item: WatchOrderCompanionItem) {
     if (item.isCurrent) return;
-    if (item.anilistId && item.anilistId > 0) {
-      onSelectAnimeId(item.anilistId);
-      return;
-    }
-    if (item.malId && item.malId > 0) {
-      const aniId = await resolveAniListIdByMalId(item.malId);
-      if (aniId) {
-        onSelectAnimeId(aniId);
-      }
+    const targetId = item.malId || item.id;
+    if (targetId > 0) {
+      onSelectAnimeId(targetId);
     }
   }
 </script>
@@ -503,108 +495,60 @@
             <p class="mb-3 text-xs text-slate-400">{activeExtraGroup.hint}</p>
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               {#each activeExtraGroup.items as item (item.id + '-' + item.format + '-' + item.relationType)}
-                {#if item.anilistId || !item.malId}
-                  <button
-                    type="button"
-                    disabled={item.isCurrent}
-                    onclick={() => handleSelectCompanion(item)}
-                    class="group flex items-center gap-3 rounded-xl border p-3 text-left transition-colors {item.isCurrent
-                      ? 'cursor-default border-cyan-400/55 bg-[#0C214A]/80'
-                      : 'border-sky-300/15 bg-[#09152E]/85 hover:border-cyan-300/45 hover:bg-[#0D1E42]'}"
-                  >
-                    {#if item.coverImage}
-                      <img
-                        src={item.coverImage}
-                        alt={item.title}
-                        loading="lazy"
-                        decoding="async"
-                        referrerpolicy="no-referrer"
-                        class="h-16 w-11 shrink-0 rounded-lg object-cover"
-                      />
-                    {:else}
-                      <div class="flex h-16 w-11 shrink-0 items-center justify-center rounded-lg bg-[#0D1E42]">
-                        <Film class="h-4 w-4 text-[#38BDF8]" />
-                      </div>
-                    {/if}
-
-                    <div class="min-w-0 flex-1">
-                      <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-bold tracking-wider uppercase">
-                        <span class="text-[#22D3EE]">
-                          {item.relationType === 'SUMMARY' ? 'SKIPPABLE RECAP' : item.relationType}
-                        </span>
-                        {#if item.inMainOrder}
-                          <span class="rounded bg-sky-500/20 px-1.5 py-0.5 text-[9px] text-sky-200">
-                            Main Canon
-                          </span>
-                        {/if}
-                        {#if item.isCurrent}
-                          <span class="inline-flex items-center gap-0.5 text-white">
-                            <Check class="h-3 w-3 text-[#22D3EE]" />
-                            Current
-                          </span>
-                        {/if}
-                      </div>
-                      <div class="mt-0.5 line-clamp-2 text-xs font-bold text-white group-hover:text-[#38BDF8]">
-                        {item.title}
-                      </div>
-                      <div class="mt-1 flex flex-wrap items-center gap-x-2 font-mono text-[10px] text-slate-400 tabular-nums">
-                        <span>{formatCompanionMeta(item)}</span>
-                        {#if item.averageScore}
-                          <span class="inline-flex items-center gap-0.5 text-[#22D3EE]">
-                            <Star class="h-2.5 w-2.5 fill-[#22D3EE]" />
-                            {(item.averageScore / 20).toFixed(1)}
-                          </span>
-                        {/if}
-                      </div>
+                <button
+                  type="button"
+                  disabled={item.isCurrent}
+                  onclick={() => handleSelectCompanion(item)}
+                  class="group flex items-center gap-3 rounded-xl border p-3 text-left transition-colors {item.isCurrent
+                    ? 'cursor-default border-cyan-400/55 bg-[#0C214A]/80'
+                    : 'border-sky-300/15 bg-[#09152E]/85 hover:border-cyan-300/45 hover:bg-[#0D1E42]'}"
+                >
+                  {#if item.coverImage}
+                    <img
+                      src={item.coverImage}
+                      alt={item.title}
+                      loading="lazy"
+                      decoding="async"
+                      referrerpolicy="no-referrer"
+                      class="h-16 w-11 shrink-0 rounded-lg object-cover"
+                    />
+                  {:else}
+                    <div class="flex h-16 w-11 shrink-0 items-center justify-center rounded-lg bg-[#0D1E42]">
+                      <Film class="h-4 w-4 text-[#38BDF8]" />
                     </div>
-                  </button>
-                {:else}
-                  <a
-                    href={`https://myanimelist.net/anime/${item.malId}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="group flex items-center gap-3 rounded-xl border border-sky-300/15 bg-[#09152E]/85 p-3 text-left transition-colors hover:border-cyan-300/45 hover:bg-[#0D1E42]"
-                  >
-                    {#if item.coverImage}
-                      <img
-                        src={item.coverImage}
-                        alt={item.title}
-                        loading="lazy"
-                        decoding="async"
-                        referrerpolicy="no-referrer"
-                        class="h-16 w-11 shrink-0 rounded-lg object-cover"
-                      />
-                    {:else}
-                      <div class="flex h-16 w-11 shrink-0 items-center justify-center rounded-lg bg-[#0D1E42]">
-                        <Film class="h-4 w-4 text-[#38BDF8]" />
-                      </div>
-                    {/if}
+                  {/if}
 
-                    <div class="min-w-0 flex-1">
-                      <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-bold tracking-wider uppercase">
-                        <span class="text-[#22D3EE]">
-                          {item.relationType === 'SUMMARY' ? 'SKIPPABLE RECAP' : item.relationType}
+                  <div class="min-w-0 flex-1">
+                    <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-bold tracking-wider uppercase">
+                      <span class="text-[#22D3EE]">
+                        {item.relationType === 'SUMMARY' ? 'SKIPPABLE RECAP' : item.relationType}
+                      </span>
+                      {#if item.inMainOrder}
+                        <span class="rounded bg-sky-500/20 px-1.5 py-0.5 text-[9px] text-sky-200">
+                          Main Canon
                         </span>
-                        <span class="inline-flex items-center gap-0.5 rounded bg-slate-700/60 px-1.5 py-0.5 text-[9px] text-slate-200">
-                          MAL
-                          <ExternalLink class="h-2.5 w-2.5" />
+                      {/if}
+                      {#if item.isCurrent}
+                        <span class="inline-flex items-center gap-0.5 text-white">
+                          <Check class="h-3 w-3 text-[#22D3EE]" />
+                          Current
                         </span>
-                      </div>
-                      <div class="mt-0.5 line-clamp-2 text-xs font-bold text-white group-hover:text-[#38BDF8]">
-                        {item.title}
-                      </div>
-                      <div class="mt-1 flex flex-wrap items-center gap-x-2 font-mono text-[10px] text-slate-400 tabular-nums">
-                        <span>{formatCompanionMeta(item)}</span>
-                        {#if item.averageScore}
-                          <span class="inline-flex items-center gap-0.5 text-[#22D3EE]">
-                            <Star class="h-2.5 w-2.5 fill-[#22D3EE]" />
-                            {(item.averageScore / 20).toFixed(1)}
-                          </span>
-                        {/if}
-                      </div>
+                      {/if}
                     </div>
-                  </a>
-                {/if}
+                    <div class="mt-0.5 line-clamp-2 text-xs font-bold text-white group-hover:text-[#38BDF8]">
+                      {item.title}
+                    </div>
+                    <div class="mt-1 flex flex-wrap items-center gap-x-2 font-mono text-[10px] text-slate-400 tabular-nums">
+                      <span>{formatCompanionMeta(item)}</span>
+                      {#if item.averageScore}
+                        <span class="inline-flex items-center gap-0.5 text-[#22D3EE]">
+                          <Star class="h-2.5 w-2.5 fill-[#22D3EE]" />
+                          {(item.averageScore / 20).toFixed(1)}
+                        </span>
+                      {/if}
+                    </div>
+                  </div>
+                </button>
               {/each}
             </div>
           </div>

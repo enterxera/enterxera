@@ -10,7 +10,7 @@
     X,
   } from 'lucide-svelte';
   import { reveal } from '../actions/reveal';
-  import { fetchReleasesViaBrowserAniList } from '../anilistClient';
+  import { fetchReleasesViaBrowser } from '../anilistClient';
   import { watchImg } from '../utils/imgAction';
   import {
     formatExactLocalReleaseTime,
@@ -64,7 +64,7 @@
       });
       if (force) params.set('refresh', '1');
 
-      const body = await fetchReleasesViaBrowserAniList(params, (enriched) => {
+      const body = await fetchReleasesViaBrowser(params, (enriched) => {
         if (reqSeq === releaseReqSeq) {
           releases = enriched.items;
         }
@@ -155,7 +155,7 @@
           Latest Episode Drops
         </h2>
         <p class="mt-1 max-w-2xl text-sm text-slate-300/65">
-          Deduplicated episode drops with exact local timestamps, main series hierarchy, season &amp; part structure, episode stills, and verified AniList IDs.
+          Deduplicated episode drops with exact local timestamps, main series hierarchy, season &amp; part structure, TMDB episode stills, and verified MAL IDs.
         </p>
       </div>
 
@@ -184,7 +184,7 @@
         {#each [
           { key: 'all', label: `All Episodes (${releases.length})` },
           { key: '24h', label: 'Last 24 Hours' },
-          { key: 'matched', label: 'AniList Resolved' },
+          { key: 'matched', label: 'MAL Resolved' },
         ] as tab (tab.key)}
           <button
             type="button"
@@ -221,7 +221,7 @@
           <input
             type="text"
             bind:value={searchFilter}
-            placeholder="Search series, episode or AniList ID..."
+            placeholder="Search series, episode or MAL ID..."
             aria-label="Filter released episodes"
             class="w-full rounded-xl border border-sky-300/20 bg-[#09152E]/80 py-2 pr-8 pl-9 text-xs text-white placeholder-slate-400 focus:border-[#38BDF8]/60"
           />
@@ -295,7 +295,7 @@
     {:else}
       <div class="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
         {#each visibleReleases as item (item.id)}
-          {@const thumbUrl = item.episodeThumbnail || item.anime?.bannerImage || item.anime?.coverImage || null}
+          {@const thumbUrl = item.episodeThumbnail}
           <article
             class="group flex flex-col overflow-hidden rounded-2xl border border-sky-300/15 bg-[#081228]/80 shadow-[0_14px_36px_rgba(3,10,28,0.6)] backdrop-blur-xl transition-colors duration-200 hover:border-cyan-300/45 hover:bg-[#0B1936]/90"
           >
@@ -441,7 +441,7 @@
                 {/if}
               </div>
 
-              <!-- Release Time & Verified AniList ID Footer -->
+              <!-- Release Time & Verified MAL ID Footer -->
               <div class="mt-3.5 flex items-center justify-between gap-2 border-t border-sky-300/10 pt-3 text-xs">
                 <div
                   title={`${tzInfo.timeZone} (${tzInfo.shortName})`}
@@ -453,13 +453,13 @@
 
                 {#if item.anime?.id}
                   <a
-                    href={`https://anilist.co/anime/${item.anime.id}`}
+                    href={`https://myanimelist.net/anime/${item.anime.id}`}
                     target="_blank"
                     rel="noopener noreferrer"
                     title={item.anime.title}
                     class="inline-flex items-center gap-1 rounded-lg bg-sky-400/10 px-2 py-1 font-mono text-[11px] font-semibold text-[#38BDF8] transition-colors hover:bg-[#0EA5E9] hover:text-white tabular-nums"
                   >
-                    <span>AniList #{item.anime.id}</span>
+                    <span>MAL #{item.anime.id}</span>
                     <ExternalLink class="h-3 w-3" />
                   </a>
                 {:else}

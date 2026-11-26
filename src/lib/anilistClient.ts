@@ -2,10 +2,12 @@ import type {
   AiringScheduleItem,
   AniListStudioItem,
   AnimeDetail,
+  AnimeRelationItem,
   AnimeScheduleCalendarResponse,
   AnimeSummary,
   CalendarAirType,
   CatalogPageResponse,
+  GlobalSearchResponse,
   GlobalSearchSuggestion,
   HomeFeedResponse,
   NewReleaseItem,
@@ -23,6 +25,8 @@ import {
   ANILIST_ENDPOINT,
   buildFallbackSearchString,
   extractSeriesStructure,
+  mapMalFormat,
+  normalizeMalSummary,
   normalizeStudioNode,
   normalizeSummary,
   pickBestReleaseCandidate,
@@ -30,13 +34,14 @@ import {
   sanitizeAniListSearchString,
   SUMMARY_FIELDS,
   type RawExternalLinkData,
+  type RawMalAnimeNode,
   type RawMediaNode,
   type RawStudioNode,
   type ReleaseMetaNode,
   type ResolvedReleaseSeries,
 } from './shared/anilistHelpers';
 import { buildEditorialSynopsis } from './shared/editorialSynopsis';
-import { enrichWatchOrderWithClix } from './clixIndex';
+import { enrichWatchOrderWithClix, getClixAniToMalMap, loadClixIndex } from './clixIndex';
 import { resolveWatchOrder } from './shared/watchOrder';
 
 interface CacheEntry<T> {
@@ -68,9 +73,9 @@ function setClientCached<T>(key: string, value: T, ttlMs = CLIENT_CACHE_TTL_MS):
 }
 
 /**
- * Executes AniList GraphQL queries directly from the user's browser IP.
- * AniList explicitly allows browser CORS (Access-Control-Allow-Origin: *),
- * avoiding datacenter/Cloudflare Worker shared-IP rate limits.
+ * Executes supplemental AniList GraphQL queries directly from the user's browser IP
+ * only for fields Official MAL API v2 does not expose (characters, Japanese voice actors,
+ * staff, nextAiringEpisode live countdown, trailers, official stream externalLinks, studios).
  */
 export async function queryAniListBrowser<T>(
   query: string,
@@ -124,10 +129,19 @@ export async function queryAniListBrowser<T>(
   throw lastError ?? new Error('AniList request failed');
 }
 
+function resolveNodeMalId(
+  m: { id: number; idMal?: number | null },
+  aniToMalMap: Record<string, number>
+): number | null {
+  if (m.idMal && m.idMal > 0) return m.idMal;
+  const mapped = aniToMalMap[String(m.id)];
+  return mapped && mapped > 0 ? mapped : null;
+}
+
 export async function fetchHomeFeedFromBrowser(
   onArtworkReady?: (trendingWithArt: AnimeSummary[]) => void
 ): Promise<HomeFeedResponse> {
-  const cacheKey = 'browser_home_feed_v1';
+  const cacheKey = 'browser_home_feed_mal_v2';
   const cached = getClientCached<HomeFeedResponse>(cacheKey);
   if (cached) return cached;
 
@@ -135,43 +149,144 @@ export async function fetchHomeFeedFromBrowser(
   if (existing) return existing as Promise<HomeFeedResponse>;
 
   const promise = (async (): Promise<HomeFeedResponse> => {
-    const query = `
-      query HomeFeed {
-        trending: Page(page: 1, perPage: 10) {
-          media(type: ANIME, isAdult: false, sort: TRENDING_DESC) {
-            ${SUMMARY_FIELDS}
-          }
-        }
-        simulcasts: Page(page: 1, perPage: 16) {
-          media(type: ANIME, isAdult: false, status: RELEASING, sort: POPULARITY_DESC) {
-            ${SUMMARY_FIELDS}
-          }
-        }
-        topRated: Page(page: 1, perPage: 16) {
-          media(type: ANIME, isAdult: false, sort: SCORE_DESC) {
-            ${SUMMARY_FIELDS}
-          }
-        }
-        upcoming: Page(page: 1, perPage: 12) {
-          media(type: ANIME, isAdult: false, status: NOT_YET_RELEASED, sort: POPULARITY_DESC) {
-            ${SUMMARY_FIELDS}
+    let trendingBase: AnimeSummary[] = [];
+    let simulcastsBase: AnimeSummary[] = [];
+    let topRatedBase: AnimeSummary[] = [];
+    let upcomingBase: AnimeSummary[] = [];
+    let sourceLabel = 'MyAnimeList Official API v2';
+
+    // Primary: Official MyAnimeList API v2 (/api/mal/home)
+    try {
+      const malRes = await fetch('/api/mal/home', {
+        signal: AbortSignal.timeout(5500),
+      });
+      if (malRes.ok) {
+        const malJson = (await malRes.json()) as {
+          configured?: boolean;
+          trending?: AnimeSummary[];
+          simulcasts?: AnimeSummary[];
+          topRated?: AnimeSummary[];
+          upcoming?: AnimeSummary[];
+        };
+        if (malJson.configured && (malJson.trending?.length ?? 0) > 0) {
+          trendingBase = malJson.trending ?? [];
+          simulcastsBase = malJson.simulcasts ?? [];
+          topRatedBase = malJson.topRated ?? [];
+          upcomingBase = malJson.upcoming ?? [];
+
+          // Supplemental minimal AniList query ONLY for nextAiringEpisode countdowns on airing titles
+          const airingMalIds = [
+            ...new Set([
+              ...trendingBase.filter((w) => w.status === 'RELEASING').map((w) => w.id),
+              ...simulcastsBase.slice(0, 16).map((w) => w.id),
+            ]),
+          ].slice(0, 20);
+
+          if (airingMalIds.length > 0) {
+            try {
+              const countdownRes = await queryAniListBrowser<{
+                Page: {
+                  media: Array<{
+                    id: number;
+                    idMal: number | null;
+                    bannerImage: string | null;
+                    nextAiringEpisode: AnimeSummary['nextAiringEpisode'];
+                  }>;
+                };
+              }>(
+                `query AiringSupplements($ids: [Int]) {
+                  Page(page: 1, perPage: 20) {
+                    media(type: ANIME, isAdult: false, idMal_in: $ids) {
+                      id
+                      idMal
+                      bannerImage
+                      nextAiringEpisode { airingAt episode timeUntilAiring }
+                    }
+                  }
+                }`,
+                { ids: airingMalIds }
+              );
+              const byMal = new Map(
+                countdownRes.Page.media
+                  .filter((m) => m.idMal && m.idMal > 0)
+                  .map((m) => [m.idMal!, m])
+              );
+              const patch = (list: AnimeSummary[]) =>
+                list.map((item) => {
+                  const extra = byMal.get(item.id);
+                  if (!extra) return item;
+                  return {
+                    ...item,
+                    anilistId: extra.id,
+                    bannerImage: item.bannerImage || extra.bannerImage,
+                    nextAiringEpisode: extra.nextAiringEpisode ?? item.nextAiringEpisode,
+                  };
+                });
+              trendingBase = patch(trendingBase);
+              simulcastsBase = patch(simulcastsBase);
+            } catch {
+              // Non-fatal: countdowns are supplemental
+            }
           }
         }
       }
-    `;
+    } catch {
+      // Fall back to AniList idMal feed if MAL_CLIENT_ID is unset or unavailable
+    }
 
-    const data = await queryAniListBrowser<{
-      trending: { media: RawMediaNode[] };
-      simulcasts: { media: RawMediaNode[] };
-      topRated: { media: RawMediaNode[] };
-      upcoming: { media: RawMediaNode[] };
-    }>(query);
+    if (trendingBase.length === 0) {
+      sourceLabel = 'EnterXEra Live Anime Feed (MAL-Keyed)';
+      const aniToMalMap = await getClixAniToMalMap();
+      const query = `
+        query HomeFeed {
+          trending: Page(page: 1, perPage: 12) {
+            media(type: ANIME, isAdult: false, sort: TRENDING_DESC) {
+              ${SUMMARY_FIELDS}
+            }
+          }
+          simulcasts: Page(page: 1, perPage: 18) {
+            media(type: ANIME, isAdult: false, status: RELEASING, sort: POPULARITY_DESC) {
+              ${SUMMARY_FIELDS}
+            }
+          }
+          topRated: Page(page: 1, perPage: 18) {
+            media(type: ANIME, isAdult: false, sort: SCORE_DESC) {
+              ${SUMMARY_FIELDS}
+            }
+          }
+          upcoming: Page(page: 1, perPage: 14) {
+            media(type: ANIME, isAdult: false, status: NOT_YET_RELEASED, sort: POPULARITY_DESC) {
+              ${SUMMARY_FIELDS}
+            }
+          }
+        }
+      `;
 
-    const trendingBase = data.trending.media.map(normalizeSummary);
+      const data = await queryAniListBrowser<{
+        trending: { media: RawMediaNode[] };
+        simulcasts: { media: RawMediaNode[] };
+        topRated: { media: RawMediaNode[] };
+        upcoming: { media: RawMediaNode[] };
+      }>(query);
+
+      const normalizeMalOnly = (nodes: RawMediaNode[], max: number): AnimeSummary[] =>
+        nodes
+          .map((m) => {
+            const malId = resolveNodeMalId(m, aniToMalMap);
+            return malId ? normalizeSummary(m, malId) : null;
+          })
+          .filter((item): item is AnimeSummary => Boolean(item))
+          .slice(0, max);
+
+      trendingBase = normalizeMalOnly(data.trending.media, 10);
+      simulcastsBase = normalizeMalOnly(data.simulcasts.media, 16);
+      topRatedBase = normalizeMalOnly(data.topRated.media, 16);
+      upcomingBase = normalizeMalOnly(data.upcoming.media, 12);
+    }
+
     let finalTrending = trendingBase;
 
-    // Wait for TMDB/AniZip real posters, backdrops & title logos before revealing Home Hero
-    // so fallback text titles & AniList covers only appear if real artwork is unavailable.
+    // Enrich trending hero artwork with TMDB / AniZip clearlogos, posters & backdrops keyed by MAL ID
     if (trendingBase.length > 0) {
       try {
         const res = await fetch('/api/enrich/artwork', {
@@ -214,16 +329,16 @@ export async function fetchHomeFeedFromBrowser(
           }
         }
       } catch {
-        // Non-fatal fallback: use AniList banner/cover only when enrichment fails or times out
+        // Non-fatal fallback: keep base artwork when TMDB enrichment fails or times out
       }
     }
 
     const payload: HomeFeedResponse = {
       trending: finalTrending,
-      simulcasts: data.simulcasts.media.map(normalizeSummary),
-      topRated: data.topRated.media.map(normalizeSummary),
-      upcoming: data.upcoming.media.map(normalizeSummary),
-      source: 'EnterXEra Live Anime Feed',
+      simulcasts: simulcastsBase,
+      topRated: topRatedBase,
+      upcoming: upcomingBase,
+      source: sourceLabel,
     };
 
     onArtworkReady?.(finalTrending);
@@ -235,10 +350,11 @@ export async function fetchHomeFeedFromBrowser(
 }
 
 export async function fetchScheduleFromBrowser(): Promise<AiringScheduleItem[]> {
-  const cacheKey = 'browser_schedule_v1';
+  const cacheKey = 'browser_schedule_mal_v2';
   const cached = getClientCached<AiringScheduleItem[]>(cacheKey);
   if (cached) return cached;
 
+  const aniToMalMap = await getClixAniToMalMap();
   const nowSec = Math.floor(Date.now() / 1000);
   const weekAheadSec = nowSec + 7 * 24 * 60 * 60;
 
@@ -269,14 +385,18 @@ export async function fetchScheduleFromBrowser(): Promise<AiringScheduleItem[]> 
     Page: { airingSchedules: RawScheduleNode[] };
   }>(query, { start: nowSec - 3600, end: weekAheadSec });
 
-  const items: AiringScheduleItem[] = data.Page.airingSchedules
-    .filter((s) => s.media && !s.media.isAdult)
-    .map((s) => ({
+  const items: AiringScheduleItem[] = [];
+  for (const s of data.Page.airingSchedules) {
+    if (!s.media || s.media.isAdult) continue;
+    const malId = resolveNodeMalId(s.media, aniToMalMap);
+    if (!malId) continue;
+    items.push({
       id: s.id,
       airingAt: s.airingAt,
       episode: s.episode,
-      media: normalizeSummary(s.media!),
-    }));
+      media: normalizeSummary(s.media, malId),
+    });
+  }
 
   return setClientCached(cacheKey, items, 5 * 60 * 1000);
 }
@@ -312,7 +432,7 @@ export async function fetchCalendarFromAnimeSchedule(
   return setClientCached(cacheKey, data, 10 * 60 * 1000);
 }
 
-export async function resolveAniListIdByTitle(
+export async function resolveMalIdByTitle(
   title: string,
   romajiTitle?: string | null
 ): Promise<number | null> {
@@ -321,17 +441,63 @@ export async function resolveAniListIdByTitle(
     .filter(Boolean);
   if (candidates.length === 0) return null;
 
-  const cacheKey = `resolve_al_id_v1:${candidates[0].toLowerCase()}`;
+  const cacheKey = `resolve_mal_id_v2:${candidates[0].toLowerCase()}`;
   const cached = getClientCached<number | null>(cacheKey);
   if (cached !== null || clientCache.has(cacheKey)) {
     return cached;
   }
 
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const targets = candidates.map(norm).filter(Boolean);
+
+  // 1. Prefer Official MAL v2 server search if configured
+  for (const raw of candidates) {
+    try {
+      const res = await fetch(`/api/search?q=${encodeURIComponent(raw)}`, {
+        signal: AbortSignal.timeout(4000),
+      });
+      if (res.ok) {
+        const searchData = (await res.json()) as GlobalSearchResponse;
+        if (searchData.source === 'mal' && searchData.items.length > 0) {
+          const exact = searchData.items.find((item) => {
+            const eng = norm(item.title);
+            const orig = item.originalTitle ? norm(item.originalTitle) : '';
+            return targets.some((t) => t === eng || t === orig);
+          });
+          const picked = exact ?? searchData.items[0];
+          if (picked?.malId && picked.malId > 0) {
+            return setClientCached(cacheKey, picked.malId, 24 * 60 * 60 * 1000);
+          }
+        }
+      }
+    } catch {
+      // Fall through to Clix / minimal AniList lookup
+    }
+  }
+
+  // 2. Check Clix local static MAL index
+  const clixIndex = await loadClixIndex();
+  if (clixIndex) {
+    for (const [malStr, tuple] of Object.entries(clixIndex.n)) {
+      const en = tuple[1] ? norm(tuple[1]) : '';
+      const ro = tuple[2] ? norm(tuple[2]) : '';
+      if (targets.some((t) => (en && t === en) || (ro && t === ro))) {
+        const malId = Number(malStr);
+        if (Number.isInteger(malId) && malId > 0) {
+          return setClientCached(cacheKey, malId, 24 * 60 * 60 * 1000);
+        }
+      }
+    }
+  }
+
+  // 3. Minimal AniList fallback querying idMal
+  const aniToMalMap = clixIndex?.a ?? {};
   const query = `
-    query ResolveAnimeId($search: String) {
+    query ResolveMalId($search: String) {
       Page(page: 1, perPage: 5) {
         media(type: ANIME, isAdult: false, search: $search, sort: SEARCH_MATCH) {
           id
+          idMal
           popularity
           title {
             english
@@ -344,12 +510,10 @@ export async function resolveAniListIdByTitle(
 
   interface CandidateNode {
     id: number;
+    idMal: number | null;
     popularity: number;
     title: { english: string | null; romaji: string };
   }
-
-  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
-  const targets = candidates.map(norm).filter(Boolean);
 
   for (const raw of candidates) {
     const cleaned = sanitizeAniListSearchString(raw) || raw;
@@ -357,7 +521,7 @@ export async function resolveAniListIdByTitle(
       const data = await queryAniListBrowser<{ Page: { media: CandidateNode[] } }>(query, {
         search: cleaned,
       });
-      const list = data.Page?.media ?? [];
+      const list = (data.Page?.media ?? []).filter((m) => resolveNodeMalId(m, aniToMalMap) !== null);
       if (list.length === 0) continue;
 
       const exact = list.find((m) => {
@@ -366,8 +530,9 @@ export async function resolveAniListIdByTitle(
         return targets.some((t) => t === eng || t === rom);
       });
       const picked = exact ?? list[0];
-      if (picked?.id) {
-        return setClientCached(cacheKey, picked.id, 24 * 60 * 60 * 1000);
+      const malId = picked ? resolveNodeMalId(picked, aniToMalMap) : null;
+      if (malId) {
+        return setClientCached(cacheKey, malId, 24 * 60 * 60 * 1000);
       }
     } catch {
       // Try next candidate
@@ -385,13 +550,15 @@ async function fetchStudiosRawPageFromBrowser(
   total: number;
   items: AniListStudioItem[];
 }> {
-  const cacheKey = `browser_studios_raw:${alPage}:${searchQuery?.toLowerCase() ?? ''}`;
+  const cacheKey = `browser_studios_raw_mal_v2:${alPage}:${searchQuery?.toLowerCase() ?? ''}`;
   const cached = getClientCached<{
     hasNextPage: boolean;
     total: number;
     items: AniListStudioItem[];
   }>(cacheKey);
   if (cached) return cached;
+
+  const aniToMalMap = await getClixAniToMalMap();
 
   const query = `
     query TopStudios($page: Int, $perPage: Int, $search: String) {
@@ -409,6 +576,7 @@ async function fetchStudiosRawPageFromBrowser(
           media(sort: POPULARITY_DESC, perPage: 4, isMain: true) {
             nodes {
               id
+              idMal
               type
               isAdult
               title {
@@ -443,7 +611,7 @@ async function fetchStudiosRawPageFromBrowser(
 
   const animItems = data.Page.studios
     .filter((st) => st.isAnimationStudio)
-    .map(normalizeStudioNode);
+    .map((st) => normalizeStudioNode(st, aniToMalMap));
 
   return setClientCached(
     cacheKey,
@@ -466,7 +634,7 @@ export async function fetchStudiosFromBrowser(
     Number.isFinite(perPage) && perPage >= 1 ? Math.min(25, Math.trunc(perPage)) : 20;
   const cleanQuery = searchQuery.trim();
 
-  const cacheKey = `browser_studios_page:${cleanPage}:${cleanPerPage}:${cleanQuery.toLowerCase()}`;
+  const cacheKey = `browser_studios_page_mal_v2:${cleanPage}:${cleanPerPage}:${cleanQuery.toLowerCase()}`;
   const cached = getClientCached<StudiosPageResponse>(cacheKey);
   if (cached) return cached;
 
@@ -530,9 +698,48 @@ export async function fetchCatalogFromBrowser(opts: {
   const licensedBy = PLATFORM_LICENSE_MAP[platformRaw];
   const sort = ALLOWED_SORTS.has(sortRaw) ? sortRaw : 'POPULARITY_DESC';
 
-  const cacheKey = `browser_catalog:${q}:${format ?? ''}:${genre ?? ''}:${platformRaw}:${sort}:${page}:${perPage}`;
+  const cacheKey = `browser_catalog_mal_v2:${q}:${format ?? ''}:${genre ?? ''}:${platformRaw}:${sort}:${page}:${perPage}`;
   const cached = getClientCached<CatalogPageResponse>(cacheKey);
   if (cached) return cached;
+
+  // Primary: Official MyAnimeList API v2 when no AniList-exclusive filters (genre / licensedBy / release date / romaji sort) are active
+  const canUseDirectMalCatalog =
+    !genre &&
+    !licensedBy &&
+    (q.length >= 2 || sort === 'POPULARITY_DESC' || sort === 'SCORE_DESC' || sort === 'TRENDING_DESC');
+
+  if (canUseDirectMalCatalog) {
+    try {
+      const params = new URLSearchParams({
+        sort,
+        page: String(page),
+        perPage: String(perPage),
+      });
+      if (q) params.set('q', q);
+      if (format) params.set('format', format);
+
+      const malRes = await fetch(`/api/mal/catalog?${params.toString()}`, {
+        signal: AbortSignal.timeout(5500),
+      });
+      if (malRes.ok) {
+        const malJson = (await malRes.json()) as {
+          configured?: boolean;
+          pageInfo?: CatalogPageResponse['pageInfo'];
+          items?: AnimeSummary[];
+        };
+        if (malJson.configured && malJson.pageInfo && malJson.items) {
+          return setClientCached(cacheKey, {
+            pageInfo: malJson.pageInfo,
+            items: malJson.items,
+          });
+        }
+      }
+    } catch {
+      // Fall through to supplemental AniList idMal catalog query
+    }
+  }
+
+  const aniToMalMap = await getClixAniToMalMap();
 
   const query = `
     query BrowseAnime(
@@ -583,28 +790,37 @@ export async function fetchCatalogFromBrowser(opts: {
     };
   }>(query, variables);
 
+  const items = data.Page.media
+    .map((m) => {
+      const malId = resolveNodeMalId(m, aniToMalMap);
+      return malId ? normalizeSummary(m, malId) : null;
+    })
+    .filter((item): item is AnimeSummary => Boolean(item));
+
   const payload: CatalogPageResponse = {
     pageInfo: data.Page.pageInfo,
-    items: data.Page.media.map(normalizeSummary),
+    items,
   };
 
   return setClientCached(cacheKey, payload);
 }
 
-export async function searchAniListSuggestionsFromBrowser(
+export async function searchMalSuggestionsFromBrowser(
   queryText: string,
   signal?: AbortSignal
 ): Promise<GlobalSearchSuggestion[]> {
   const q = queryText.trim();
   if (q.length < 2) return [];
 
-  const cacheKey = `browser_search:${q.toLowerCase()}`;
+  const cacheKey = `browser_search_mal_v2:${q.toLowerCase()}`;
   const cached = getClientCached<GlobalSearchSuggestion[]>(cacheKey);
   if (cached) return cached;
 
+  const aniToMalMap = await getClixAniToMalMap();
+
   const gql = `
     query GlobalSearch($search: String) {
-      Page(page: 1, perPage: 8) {
+      Page(page: 1, perPage: 10) {
         media(type: ANIME, isAdult: false, search: $search, sort: SEARCH_MATCH) {
           ${SUMMARY_FIELDS}
         }
@@ -618,12 +834,16 @@ export async function searchAniListSuggestionsFromBrowser(
     signal
   );
 
-  const items: GlobalSearchSuggestion[] = data.Page.media.map((m) => {
-    const summary = normalizeSummary(m);
-    return {
-      id: `anilist:${summary.id}`,
+  const items: GlobalSearchSuggestion[] = [];
+  for (const m of data.Page.media) {
+    const malId = resolveNodeMalId(m, aniToMalMap);
+    if (!malId) continue;
+    const summary = normalizeSummary(m, malId);
+    items.push({
+      id: `mal:${malId}`,
+      malId,
       tmdbId: null,
-      anilistId: summary.id,
+      anilistId: m.id,
       mediaType: summary.format === 'MOVIE' ? 'MOVIE' : 'TV',
       title: summary.title,
       originalTitle:
@@ -632,14 +852,15 @@ export async function searchAniListSuggestionsFromBrowser(
       posterImage: summary.coverImage,
       score: summary.averageScore,
       overview: summary.description,
-      source: 'anilist',
-    };
-  });
+      source: 'mal',
+    });
+    if (items.length >= 8) break;
+  }
 
   return setClientCached(cacheKey, items, 2 * 60 * 1000);
 }
 
-export async function resolveAniListIdFromBrowser(opts: {
+export async function resolveMalIdFromBrowser(opts: {
   title: string;
   originalTitle?: string | null;
   mediaType?: 'TV' | 'MOVIE';
@@ -650,15 +871,50 @@ export async function resolveAniListIdFromBrowser(opts: {
   const mediaType = opts.mediaType === 'MOVIE' ? 'MOVIE' : 'TV';
   const targetYear = opts.year && opts.year > 1950 ? opts.year : null;
 
-  const cacheKey = `browser_resolve:${mediaType}:${title.toLowerCase()}:${originalTitle.toLowerCase()}:${targetYear ?? ''}`;
+  const cacheKey = `browser_resolve_mal_v2:${mediaType}:${title.toLowerCase()}:${originalTitle.toLowerCase()}:${targetYear ?? ''}`;
   const cached = getClientCached<number>(cacheKey);
   if (cached) return cached;
 
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const targetEn = norm(title);
+  const targetOrig = norm(originalTitle);
+
+  // 1. Fast static Clix index lookup first (zero external API rate limits)
+  const clix = await loadClixIndex();
+  if (clix) {
+    const clixMatches: Array<{ malId: number; score: number }> = [];
+    for (const [malStr, tuple] of Object.entries(clix.n)) {
+      const en = tuple[1] ? norm(tuple[1]) : '';
+      const ro = tuple[2] ? norm(tuple[2]) : '';
+      const fmt = tuple[3] || '';
+      const yr = tuple[7] || 0;
+      const exact =
+        (targetEn && (en === targetEn || ro === targetEn)) ||
+        (targetOrig && (en === targetOrig || ro === targetOrig));
+      if (!exact) continue;
+      let score = 120;
+      if (mediaType === 'MOVIE') score += fmt === 'MOVIE' ? 35 : -15;
+      else score += fmt !== 'MOVIE' ? 25 : -10;
+      if (targetYear && yr) {
+        if (yr === targetYear) score += 30;
+        else if (Math.abs(yr - targetYear) <= 1) score += 12;
+      }
+      clixMatches.push({ malId: Number(malStr), score });
+    }
+    if (clixMatches.length > 0) {
+      clixMatches.sort((a, b) => b.score - a.score);
+      return setClientCached(cacheKey, clixMatches[0].malId, 6 * 60 * 60 * 1000);
+    }
+  }
+
+  // 2. Fallback minimal AniList idMal query
+  const aniToMalMap = clix?.a ?? {};
   const gql = `
-    query ResolveAnime($search: String) {
+    query ResolveAnimeMalId($search: String) {
       Page(page: 1, perPage: 8) {
         media(type: ANIME, isAdult: false, search: $search, sort: SEARCH_MATCH) {
           id
+          idMal
           format
           seasonYear
           popularity
@@ -674,14 +930,14 @@ export async function resolveAniListIdFromBrowser(opts: {
 
   interface ResolveCandidate {
     id: number;
+    idMal: number | null;
     format: string | null;
     seasonYear: number | null;
     popularity: number | null;
     title: { english: string | null; romaji: string; native: string | null };
   }
 
-  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
-  const candidates: ResolveCandidate[] = [];
+  const candidates: Array<ResolveCandidate & { resolvedMalId: number }> = [];
 
   for (const q of [title, originalTitle]) {
     if (!q) continue;
@@ -689,17 +945,18 @@ export async function resolveAniListIdFromBrowser(opts: {
       search: q,
     });
     for (const item of data.Page.media) {
-      if (!candidates.some((c) => c.id === item.id)) candidates.push(item);
+      const resolvedMalId = resolveNodeMalId(item, aniToMalMap);
+      if (!resolvedMalId) continue;
+      if (!candidates.some((c) => c.resolvedMalId === resolvedMalId)) {
+        candidates.push({ ...item, resolvedMalId });
+      }
     }
     if (candidates.length >= 6) break;
   }
 
   if (candidates.length === 0) {
-    throw new Error('No matching anime entry found');
+    throw new Error('No matching MAL anime entry found');
   }
-
-  const targetEn = norm(title);
-  const targetOrig = norm(originalTitle);
 
   const ranked = candidates.map((c) => {
     const names = [c.title.english, c.title.romaji, c.title.native]
@@ -734,22 +991,25 @@ export async function resolveAniListIdFromBrowser(opts: {
             : 0
         : 0;
     const pop = Math.min(15, Math.log10((c.popularity ?? 0) + 1) * 2);
-    return { id: c.id, score: exactMatch + partialMatch + formatMatch + yearMatch + pop };
+    return { malId: c.resolvedMalId, score: exactMatch + partialMatch + formatMatch + yearMatch + pop };
   });
 
   ranked.sort((a, b) => b.score - a.score);
-  return setClientCached(cacheKey, ranked[0].id, 6 * 60 * 60 * 1000);
+  return setClientCached(cacheKey, ranked[0].malId, 6 * 60 * 60 * 1000);
 }
 
-export async function fetchWatchOrderFromBrowser(mediaId: number): Promise<WatchOrderResponse> {
-  const cacheKey = `browser_watch_order_clix_v1:${mediaId}`;
+export async function fetchWatchOrderFromBrowser(malId: number): Promise<WatchOrderResponse> {
+  const cacheKey = `browser_watch_order_mal_v2:${malId}`;
   const cached = getClientCached<WatchOrderResponse>(cacheKey);
   if (cached) return cached;
 
   const existing = inflightRequests.get(cacheKey);
   if (existing) return existing as Promise<WatchOrderResponse>;
 
-  const promise = resolveWatchOrder(mediaId, (q, vars) => queryAniListBrowser(q, vars))
+  const promise = getClixAniToMalMap()
+    .then((aniToMalMap) =>
+      resolveWatchOrder(malId, (q, vars) => queryAniListBrowser(q, vars), aniToMalMap)
+    )
     .then((base) => enrichWatchOrderWithClix(base))
     .then((res) => setClientCached(cacheKey, res, 6 * 60 * 60 * 1000))
     .finally(() => inflightRequests.delete(cacheKey));
@@ -758,29 +1018,11 @@ export async function fetchWatchOrderFromBrowser(mediaId: number): Promise<Watch
   return promise;
 }
 
-export async function resolveAniListIdByMalId(malId: number): Promise<number | null> {
-  const cacheKey = `mal_to_ani_v1:${malId}`;
-  const cached = getClientCached<number | null>(cacheKey);
-  if (cached !== null) return cached;
-
-  try {
-    const data = await queryAniListBrowser<{ Media: { id: number; isAdult: boolean } | null }>(
-      `query ($idMal: Int) { Media(idMal: $idMal, type: ANIME) { id isAdult } }`,
-      { idMal: malId }
-    );
-    const id = data.Media && !data.Media.isAdult ? data.Media.id : null;
-    if (id) setClientCached(cacheKey, id, 6 * 60 * 60 * 1000);
-    return id;
-  } catch {
-    return null;
-  }
-}
-
 export async function fetchAnimeDetailFromBrowser(
-  mediaId: number,
+  malId: number,
   onEnriched?: (enriched: AnimeDetail) => void
 ): Promise<AnimeDetail> {
-  const cacheKey = `browser_detail_v1:${mediaId}`;
+  const cacheKey = `browser_detail_mal_v2:${malId}`;
   const cached = getClientCached<AnimeDetail>(cacheKey);
   if (cached) return cached;
 
@@ -789,8 +1031,8 @@ export async function fetchAnimeDetailFromBrowser(
 
   const promise = (async (): Promise<AnimeDetail> => {
     const query = `
-      query AnimeDetail($id: Int!) {
-        Media(id: $id, type: ANIME, isAdult: false) {
+      query AnimeDetailByMal($idMal: Int!) {
+        Media(idMal: $idMal, type: ANIME, isAdult: false) {
           ${SUMMARY_FIELDS}
           tags {
             name
@@ -844,6 +1086,7 @@ export async function fetchAnimeDetailFromBrowser(
               relationType
               node {
                 id
+                idMal
                 type
                 isAdult
                 title {
@@ -860,7 +1103,6 @@ export async function fetchAnimeDetailFromBrowser(
           }
           streamingEpisodes {
             title
-            thumbnail
             url
             site
           }
@@ -913,6 +1155,7 @@ export async function fetchAnimeDetailFromBrowser(
           relationType: string;
           node: {
             id: number;
+            idMal?: number | null;
             type: string;
             isAdult: boolean;
             title: { english: string | null; romaji: string };
@@ -924,7 +1167,6 @@ export async function fetchAnimeDetailFromBrowser(
       };
       streamingEpisodes?: Array<{
         title: string;
-        thumbnail: string | null;
         url: string;
         site: string;
       }>;
@@ -936,31 +1178,122 @@ export async function fetchAnimeDetailFromBrowser(
       };
     }
 
-    const data = await queryAniListBrowser<{ Media: RawDetailNode | null }>(query, { id: mediaId });
-    if (!data.Media) {
+    interface MalAnimeEndpointRes {
+      configured?: boolean;
+      summary?: AnimeSummary | null;
+      node?: RawMalAnimeNode | null;
+    }
+
+    const [malResult, aniResult, aniToMalMap] = await Promise.all([
+      fetch(`/api/mal/anime/${malId}`, { signal: AbortSignal.timeout(5500) })
+        .then(async (r) => (r.ok ? ((await r.json()) as MalAnimeEndpointRes) : null))
+        .catch(() => null),
+      queryAniListBrowser<{ Media: RawDetailNode | null }>(query, { idMal: malId }).catch(() => ({
+        Media: null,
+      })),
+      getClixAniToMalMap(),
+    ]);
+
+    const malNode = malResult?.configured ? malResult.node ?? null : null;
+    const malSummary = malResult?.configured ? malResult.summary ?? null : null;
+    const m = aniResult.Media;
+
+    if (!malSummary && !m) {
       throw new Error('Anime series not found');
     }
 
-    const m = data.Media;
-    const base = normalizeSummary(m);
+    const aniBase = m ? normalizeSummary(m, malId) : null;
+    const base: AnimeSummary = malSummary
+      ? {
+          ...malSummary,
+          id: malId,
+          idMal: malId,
+          anilistId: m?.id ?? null,
+          coverColor: aniBase?.coverColor ?? null,
+          bannerImage: aniBase?.bannerImage ?? null,
+          nextAiringEpisode: aniBase?.nextAiringEpisode ?? null,
+          studios: malSummary.studios.length > 0 ? malSummary.studios : aniBase?.studios ?? [],
+          genres: malSummary.genres.length > 0 ? malSummary.genres : aniBase?.genres ?? [],
+          episodes: malSummary.episodes ?? aniBase?.episodes ?? null,
+          duration: malSummary.duration ?? aniBase?.duration ?? null,
+          averageScore: malSummary.averageScore ?? aniBase?.averageScore ?? null,
+          siteUrl: `https://myanimelist.net/anime/${malId}`,
+        }
+      : {
+          ...aniBase!,
+          id: malId,
+          idMal: malId,
+          anilistId: m!.id,
+          siteUrl: `https://myanimelist.net/anime/${malId}`,
+        };
+
+    // Merge relations keyed strictly by official MAL ID
+    const relationsMap = new Map<number, AnimeRelationItem>();
+    for (const rel of malNode?.related_anime ?? []) {
+      if (!rel.node?.id) continue;
+      relationsMap.set(rel.node.id, {
+        id: rel.node.id,
+        relationType: (rel.relation_type_formatted || rel.relation_type || 'RELATED')
+          .replace(/_/g, ' ')
+          .toUpperCase(),
+        title: rel.node.alternative_titles?.en?.trim() || rel.node.title,
+        format: rel.node.media_type ? mapMalFormat(rel.node.media_type) : null,
+        episodes: rel.node.num_episodes ?? null,
+        coverImage: rel.node.main_picture?.large || rel.node.main_picture?.medium || null,
+      });
+    }
+    for (const edge of m?.relations?.edges ?? []) {
+      if (edge.node.type !== 'ANIME' || edge.node.isAdult) continue;
+      const relMalId = resolveNodeMalId(edge.node, aniToMalMap);
+      if (!relMalId || relationsMap.has(relMalId)) continue;
+      relationsMap.set(relMalId, {
+        id: relMalId,
+        relationType: edge.relationType.replace(/_/g, ' '),
+        title: edge.node.title.english || edge.node.title.romaji,
+        format: edge.node.format ?? null,
+        episodes: edge.node.episodes ?? null,
+        coverImage: edge.node.coverImage?.large ?? null,
+      });
+    }
+
+    // Merge recommendations keyed strictly by official MAL ID
+    const recsMap = new Map<number, AnimeSummary>();
+    for (const rec of malNode?.recommendations ?? []) {
+      if (!rec.node?.id) continue;
+      recsMap.set(rec.node.id, normalizeMalSummary(rec.node));
+    }
+    for (const n of m?.recommendations?.nodes ?? []) {
+      const rec = n.mediaRecommendation;
+      if (!rec) continue;
+      const recMalId = resolveNodeMalId(rec, aniToMalMap);
+      if (!recMalId || recsMap.has(recMalId)) continue;
+      recsMap.set(recMalId, normalizeSummary(rec, recMalId));
+    }
+
+    const baseStreamingLinks = (m?.streamingEpisodes ?? []).map((ep) => ({
+      title: ep.title,
+      thumbnail: null,
+      url: ep.url,
+      site: ep.site,
+    }));
 
     const detail: AnimeDetail = {
       ...base,
       titleLogo: null,
       bannerSrcSet: null,
       heroPoster: base.coverImage,
-      tags: (m.tags ?? [])
+      tags: (m?.tags ?? [])
         .filter((t) => !t.isMediaSpoiler)
         .slice(0, 8)
         .map((t) => ({ name: t.name, rank: t.rank })),
-      trailer: m.trailer ?? null,
-      staff: (m.staff?.edges ?? []).map((edge) => ({
+      trailer: m?.trailer ?? null,
+      staff: (m?.staff?.edges ?? []).map((edge) => ({
         id: edge.node.id,
         role: edge.role,
         name: edge.node.name.full,
         nativeName: edge.node.name.native ?? null,
       })),
-      characters: (m.characters?.edges ?? []).map((edge) => {
+      characters: (m?.characters?.edges ?? []).map((edge) => {
         const va = edge.voiceActors?.[0];
         return {
           characterId: edge.node.id,
@@ -973,43 +1306,30 @@ export async function fetchAnimeDetailFromBrowser(
           voiceActorImage: va?.image?.medium ?? null,
         };
       }),
-      relations: (m.relations?.edges ?? [])
-        .filter((edge) => edge.node.type === 'ANIME' && !edge.node.isAdult)
-        .slice(0, 12)
-        .map((edge) => ({
-          id: edge.node.id,
-          relationType: edge.relationType.replace(/_/g, ' '),
-          title: edge.node.title.english || edge.node.title.romaji,
-          format: edge.node.format ?? null,
-          episodes: edge.node.episodes ?? null,
-          coverImage: edge.node.coverImage?.large ?? null,
-        })),
-      streamingEpisodes: m.streamingEpisodes ?? [],
+      relations: [...relationsMap.values()].slice(0, 12),
+      streamingEpisodes: baseStreamingLinks,
       streamingProviders: [],
-      recommendations: (m.recommendations?.nodes ?? [])
-        .map((n) => n.mediaRecommendation)
-        .filter((rec): rec is RawMediaNode => Boolean(rec))
-        .map(normalizeSummary),
+      recommendations: [...recsMap.values()].slice(0, 12),
     };
 
     detail.editorialSynopsis = buildEditorialSynopsis(detail);
 
-    // Always wait for TMDB/AniZip artwork + providers before ending loading skeleton
-    // so fallback text titles & basic covers only appear when real artwork isn't available.
+    // Enrich with 100% TMDB episode stills, clearlogos, backdrops & streaming providers keyed by MAL ID
     try {
       const res = await fetch('/api/enrich/detail', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: AbortSignal.timeout(7500),
         body: JSON.stringify({
-          id: m.id,
+          id: malId,
           title: base.title,
           romajiTitle: base.romajiTitle,
           format: base.format,
           duration: base.duration,
           episodes: base.episodes,
-          streamingEpisodes: m.streamingEpisodes ?? [],
-          externalLinks: m.externalLinks ?? [],
+          seasonYear: base.seasonYear,
+          streamingEpisodes: baseStreamingLinks,
+          externalLinks: m?.externalLinks ?? [],
         }),
       });
       if (res.ok) {
@@ -1035,7 +1355,7 @@ export async function fetchAnimeDetailFromBrowser(
         return merged;
       }
     } catch {
-      // Non-fatal fallback: use base AniList detail when enrichment fails or times out
+      // Non-fatal fallback: preserves zero non-TMDB episode stills
     }
 
     onEnriched?.(detail);
@@ -1047,16 +1367,17 @@ export async function fetchAnimeDetailFromBrowser(
 }
 
 export async function fetchSeasonEpisodesFromBrowser(
-  seasonId: number
+  seasonMalId: number
 ): Promise<SeasonEpisodesResponse> {
-  const cacheKey = `browser_season_eps_v1:${seasonId}`;
+  const cacheKey = `browser_season_eps_mal_v2:${seasonMalId}`;
   const cached = getClientCached<SeasonEpisodesResponse>(cacheKey);
   if (cached) return cached;
 
   const query = `
-    query SeasonEpisodes($id: Int!) {
-      Media(id: $id, type: ANIME, isAdult: false) {
+    query SeasonEpisodesByMal($idMal: Int!) {
+      Media(idMal: $idMal, type: ANIME, isAdult: false) {
         id
+        idMal
         title {
           english
           romaji
@@ -1065,10 +1386,9 @@ export async function fetchSeasonEpisodesFromBrowser(
         status
         episodes
         duration
-        siteUrl
+        seasonYear
         streamingEpisodes {
           title
-          thumbnail
           url
           site
         }
@@ -1087,46 +1407,67 @@ export async function fetchSeasonEpisodesFromBrowser(
 
   interface RawSeasonEpsNode {
     id: number;
+    idMal?: number | null;
     title: { english: string | null; romaji: string };
     format: string | null;
     status: string | null;
     episodes: number | null;
     duration: number | null;
-    siteUrl: string;
+    seasonYear?: number | null;
     streamingEpisodes?: Array<{
       title: string;
-      thumbnail: string | null;
       url: string;
       site: string;
     }>;
     externalLinks?: RawExternalLinkData[];
   }
 
-  const data = await queryAniListBrowser<{ Media: RawSeasonEpsNode | null }>(query, {
-    id: seasonId,
-  });
+  const [malRes, aniData] = await Promise.all([
+    fetch(`/api/mal/anime/${seasonMalId}`, { signal: AbortSignal.timeout(5000) })
+      .then(async (r) =>
+        r.ok
+          ? ((await r.json()) as { configured?: boolean; summary?: AnimeSummary | null })
+          : null
+      )
+      .catch(() => null),
+    queryAniListBrowser<{ Media: RawSeasonEpsNode | null }>(query, { idMal: seasonMalId }).catch(
+      () => ({ Media: null })
+    ),
+  ]);
 
-  if (!data.Media) {
+  const m = aniData.Media;
+  const malSummary = malRes?.configured ? malRes.summary ?? null : null;
+
+  if (!malSummary && !m) {
     throw new Error('Anime season not found');
   }
 
-  const m = data.Media;
-  const resolvedTitle = m.title.english || m.title.romaji;
+  const resolvedTitle = malSummary?.title || m?.title.english || m?.title.romaji || `MAL #${seasonMalId}`;
+  const romajiTitle = malSummary?.romajiTitle || m?.title.romaji || resolvedTitle;
+  const format = malSummary?.format || m?.format || 'TV';
+  const status = malSummary?.status || m?.status || 'UNKNOWN';
+  const episodes = malSummary?.episodes ?? m?.episodes ?? null;
+  const duration = malSummary?.duration ?? m?.duration ?? null;
+  const seasonYear = malSummary?.seasonYear ?? m?.seasonYear ?? null;
 
   const res = await fetch('/api/enrich/episodes', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      id: m.id,
+      id: seasonMalId,
       title: resolvedTitle,
-      romajiTitle: m.title.romaji,
-      format: m.format ?? 'TV',
-      status: m.status ?? 'UNKNOWN',
-      episodes: m.episodes ?? null,
-      duration: m.duration ?? null,
-      siteUrl: m.siteUrl,
-      streamingEpisodes: m.streamingEpisodes ?? [],
-      externalLinks: m.externalLinks ?? [],
+      romajiTitle,
+      format,
+      status,
+      episodes,
+      duration,
+      seasonYear,
+      siteUrl: `https://myanimelist.net/anime/${seasonMalId}`,
+      streamingEpisodes: (m?.streamingEpisodes ?? []).map((ep) => ({
+        ...ep,
+        thumbnail: null,
+      })),
+      externalLinks: m?.externalLinks ?? [],
     }),
   });
 
@@ -1157,12 +1498,13 @@ async function runBrowserAliasedSearchBatch(
     coverImage { extraLarge large color }
     bannerImage
     studios(isMain: true) { nodes { name } }
-    streamingEpisodes { title thumbnail }
+    streamingEpisodes { title }
     relations {
       edges {
         relationType
         node {
           id
+          idMal
           format
           title { english romaji }
         }
@@ -1197,7 +1539,13 @@ async function runBrowserAliasedSearchBatch(
         variables
       );
       for (const item of chunk) {
-        out[item.alias] = data[item.alias]?.media ?? [];
+        out[item.alias] = (data[item.alias]?.media ?? []).map((node) => ({
+          ...node,
+          streamingEpisodes: (node.streamingEpisodes ?? []).map((se) => ({
+            title: se.title,
+            thumbnail: null,
+          })),
+        }));
       }
     } catch {
       for (const item of chunk) {
@@ -1220,7 +1568,7 @@ async function resolveBatchReleasesFromBrowser(
   const uncached: Array<(typeof requests)[number] & { alias: string; cacheKey: string }> = [];
 
   requests.forEach((reqItem, idx) => {
-    const cacheKey = `browser_release_meta_v1:${reqItem.animeTitle.toLowerCase()}::s${reqItem.seasonNumber ?? 1}::p${reqItem.partNumber ?? 1}`;
+    const cacheKey = `browser_release_meta_mal_v2:${reqItem.animeTitle.toLowerCase()}::s${reqItem.seasonNumber ?? 1}::p${reqItem.partNumber ?? 1}`;
     const hit = getClientCached<ResolvedReleaseSeries | null>(cacheKey);
     if (hit !== null || clientCache.has(cacheKey)) {
       resolvedMap.set(reqItem.key, hit);
@@ -1294,7 +1642,7 @@ async function resolveBatchReleasesFromBrowser(
   return resolvedMap;
 }
 
-export async function fetchReleasesViaBrowserAniList(
+export async function fetchReleasesViaBrowser(
   queryParams: URLSearchParams,
   onEpisodeStillsReady?: (response: NewReleasesResponse) => void
 ): Promise<NewReleasesResponse> {
@@ -1362,7 +1710,6 @@ export async function fetchReleasesViaBrowserAniList(
     throw new Error('Unable to load new episode releases');
   }
 
-  // Step 2: Resolve all anime series metadata directly from the user's browser IP against AniList
   const seriesMap = await resolveBatchReleasesFromBrowser(parsedFeed.seriesRequests);
 
   const finalDeduped = new Map<string, NewReleaseItem>();
@@ -1388,7 +1735,8 @@ export async function fetchReleasesViaBrowserAniList(
       episodeNumber: entry.episodeNumber,
       episodeLabel: entry.episodeLabel,
       episodeTitle: null,
-      episodeThumbnail: series?.anime.bannerImage || series?.anime.coverImage || null,
+      // Strictly 100% TMDB episode still thumbnail — never seed from bannerImage/coverImage
+      episodeThumbnail: null,
       isEpisodeStill: false,
       resolution: entry.resolution,
       videoCodec: entry.videoCodec,
@@ -1401,7 +1749,7 @@ export async function fetchReleasesViaBrowserAniList(
     };
 
     const postKey = series
-      ? `al:${series.anime.id}::${entry.episodeLabel ?? item.id}`
+      ? `mal:${series.anime.id}::${entry.episodeLabel ?? item.id}`
       : `raw:${entry.animeTitle.toLowerCase().replace(/[^a-z0-9]/g, '')}::${entry.episodeLabel ?? item.id}`;
 
     const prev = finalDeduped.get(postKey);
@@ -1426,7 +1774,7 @@ export async function fetchReleasesViaBrowserAniList(
     items,
   };
 
-  // Step 3: Enrich episode stills & episode titles via server AniZip + TMDB endpoint (no AniList call on server!)
+  // Enrich episode stills strictly from TMDB via server AniZip(mal_id) -> TMDB episode mapper
   const enrichPayload = items.map((it) => {
     const matchedEntry = parsedFeed!.entries.find(
       (e) =>
@@ -1437,6 +1785,9 @@ export async function fetchReleasesViaBrowserAniList(
     return it.anime
       ? {
           animeId: it.anime.id,
+          title: it.anime.title,
+          romajiTitle: it.anime.romajiTitle,
+          format: it.anime.format,
           bannerImage: it.anime.bannerImage,
           coverImage: it.anime.coverImage,
           resolvedSeasonNum: series?.resolvedSeasonNum ?? it.seasonNumber ?? 1,
@@ -1471,14 +1822,14 @@ export async function fetchReleasesViaBrowserAniList(
             return {
               ...it,
               episodeTitle: ep.episodeTitle ?? it.episodeTitle,
-              episodeThumbnail: ep.episodeThumbnail ?? it.episodeThumbnail,
-              isEpisodeStill: ep.isEpisodeStill,
+              episodeThumbnail: ep.episodeThumbnail ?? null,
+              isEpisodeStill: Boolean(ep.isEpisodeStill && ep.episodeThumbnail),
             };
           });
         }
       }
     } catch {
-      // Non-fatal fallback: show series banner/cover only when episode enrichment fails or times out
+      // Non-fatal fallback: preserves strictly null episodeThumbnail when TMDB lookup fails
     }
   }
 

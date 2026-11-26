@@ -107,29 +107,75 @@ function edgeKey(a: number, b: number): string {
   return a < b ? `${a}:${b}` : `${b}:${a}`;
 }
 
-function getValidAnimeEdges(node: RawWatchOrderMediaNode): Array<{
+function resolveMalId(
+  node: RawWatchOrderMediaNode,
+  aniToMalMap?: Record<string, number>
+): number | null {
+  if (node.idMal && node.idMal > 0) return node.idMal;
+  const mapped = aniToMalMap?.[String(node.id)];
+  return mapped && mapped > 0 ? mapped : null;
+}
+
+function getValidAnimeEdges(
+  node: RawWatchOrderMediaNode,
+  aniToMalMap?: Record<string, number>
+): Array<{
   relationType: string;
   target: RawWatchOrderMediaNode;
+  targetMalId: number;
 }> {
-  const out: Array<{ relationType: string; target: RawWatchOrderMediaNode }> = [];
+  const out: Array<{
+    relationType: string;
+    target: RawWatchOrderMediaNode;
+    targetMalId: number;
+  }> = [];
   for (const edge of node.relations?.edges ?? []) {
     if (!edge.node) continue;
     if (edge.node.type !== 'ANIME' || edge.node.isAdult) continue;
-    out.push({ relationType: edge.relationType, target: edge.node });
+    const targetMalId = resolveMalId(edge.node, aniToMalMap);
+    if (!targetMalId) continue;
+    out.push({ relationType: edge.relationType, target: edge.node, targetMalId });
   }
   return out;
 }
 
+async function fetchAnchorByMalId(
+  anchorMalId: number,
+  queryAniList: AniListQueryFn
+): Promise<RawWatchOrderMediaNode | null> {
+  const gql = `
+    query WatchOrderAnchor($idMal: Int!) {
+      Media(idMal: $idMal, type: ANIME) {
+        ${MEDIA_SUMMARY_FIELDS}
+        relations {
+          edges {
+            relationType
+            node {
+              ${MEDIA_SUMMARY_FIELDS}
+            }
+          }
+        }
+      }
+    }
+  `;
+  const data = await queryAniList<{ Media: RawWatchOrderMediaNode | null }>(gql, {
+    idMal: anchorMalId,
+  });
+  const media = data.Media;
+  if (!media || media.isAdult || media.type !== 'ANIME') return null;
+  return media;
+}
+
 async function fetchMediaBatchWithRelations(
-  ids: number[],
+  aniIds: number[],
   queryAniList: AniListQueryFn
 ): Promise<Map<number, RawWatchOrderMediaNode>> {
   const result = new Map<number, RawWatchOrderMediaNode>();
-  if (ids.length === 0) return result;
+  if (aniIds.length === 0) return result;
 
   const CHUNK_SIZE = 10;
-  for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
-    const chunk = ids.slice(i, i + CHUNK_SIZE);
+  for (let i = 0; i < aniIds.length; i += CHUNK_SIZE) {
+    const chunk = aniIds.slice(i, i + CHUNK_SIZE);
     const aliases = chunk
       .map(
         (id, idx) => `
@@ -178,16 +224,20 @@ function formatParallelLabel(
 
 function buildStepsList(
   orderedNodes: RawWatchOrderMediaNode[],
-  anchorId: number,
+  anchorAniId: number,
   backwardIds: Set<number>,
   forwardIds: Set<number>,
-  alternativePairs: Set<string>
+  alternativePairs: Set<string>,
+  aniToMalMap?: Record<string, number>
 ): WatchOrderStep[] {
   const steps: WatchOrderStep[] = [];
   let currentStep = 0;
 
   for (let i = 0; i < orderedNodes.length; i++) {
     const node = orderedNodes[i];
+    const malId = resolveMalId(node, aniToMalMap);
+    if (!malId) continue;
+
     const prevNode = i > 0 ? orderedNodes[i - 1] : null;
     const nextNode = i < orderedNodes.length - 1 ? orderedNodes[i + 1] : null;
 
@@ -210,7 +260,7 @@ function buildStepsList(
     }
 
     let relationToCurrent = 'Continuity';
-    if (node.id === anchorId) {
+    if (node.id === anchorAniId) {
       relationToCurrent = 'Current Entry';
     } else if (sharesAltWithPrev || sharesAltWithNext) {
       relationToCurrent = 'Parallel Format';
@@ -221,7 +271,9 @@ function buildStepsList(
     }
 
     steps.push({
-      id: node.id,
+      id: malId,
+      malId,
+      anilistId: node.id,
       stepNumber: currentStep,
       parallelLabel,
       title: formatTitle(node),
@@ -237,8 +289,8 @@ function buildStepsList(
       startDay: node.startDate?.day ?? null,
       averageScore: node.averageScore ?? null,
       coverImage: node.coverImage?.large ?? null,
-      siteUrl: node.siteUrl,
-      isCurrent: node.id === anchorId,
+      siteUrl: `https://myanimelist.net/anime/${malId}`,
+      isCurrent: node.id === anchorAniId,
       isUpcoming: node.status === 'NOT_YET_RELEASED',
       relationToCurrent,
     });
@@ -248,8 +300,9 @@ function buildStepsList(
 }
 
 export async function resolveWatchOrder(
-  anchorId: number,
-  queryAniList: AniListQueryFn
+  anchorMalId: number,
+  queryAniList: AniListQueryFn,
+  aniToMalMap?: Record<string, number>
 ): Promise<WatchOrderResponse> {
   const MAX_SPINE_NODES = 40;
   const MAX_ROUNDS = 5;
@@ -257,16 +310,16 @@ export async function resolveWatchOrder(
   const nodesWithRelations = new Map<number, RawWatchOrderMediaNode>();
   const allKnownNodes = new Map<number, RawWatchOrderMediaNode>();
 
-  const initialMap = await fetchMediaBatchWithRelations([anchorId], queryAniList);
-  const anchorNode = initialMap.get(anchorId);
+  const anchorNode = await fetchAnchorByMalId(anchorMalId, queryAniList);
   if (!anchorNode) {
     throw new Error('Anime series not found');
   }
+  const anchorAniId = anchorNode.id;
 
   const registerNodeWithRelations = (node: RawWatchOrderMediaNode) => {
     nodesWithRelations.set(node.id, node);
     allKnownNodes.set(node.id, node);
-    for (const { target } of getValidAnimeEdges(node)) {
+    for (const { target } of getValidAnimeEdges(node, aniToMalMap)) {
       if (!allKnownNodes.has(target.id)) {
         allKnownNodes.set(target.id, target);
       }
@@ -275,7 +328,7 @@ export async function resolveWatchOrder(
 
   registerNodeWithRelations(anchorNode);
 
-  const anchorEdges = getValidAnimeEdges(anchorNode);
+  const anchorEdges = getValidAnimeEdges(anchorNode, aniToMalMap);
   const hasDirectSpine = anchorEdges.some(
     (e) => e.relationType === 'PREQUEL' || e.relationType === 'SEQUEL'
   );
@@ -283,26 +336,29 @@ export async function resolveWatchOrder(
     ? anchorEdges.find((e) => e.relationType === 'PARENT')
     : undefined;
 
-  let spineRootId = anchorId;
+  let spineRootAniId = anchorAniId;
   let attachedViaParentTitle: string | null = null;
 
   if (parentEdge) {
-    spineRootId = parentEdge.target.id;
+    spineRootAniId = parentEdge.target.id;
     attachedViaParentTitle = formatTitle(parentEdge.target);
-    const parentBatch = await fetchMediaBatchWithRelations([spineRootId], queryAniList);
-    const parentFull = parentBatch.get(spineRootId);
+    const parentBatch = await fetchMediaBatchWithRelations([spineRootAniId], queryAniList);
+    const parentFull = parentBatch.get(spineRootAniId);
     if (parentFull) {
       registerNodeWithRelations(parentFull);
     }
   }
 
-  const backwardIds = new Set<number>([spineRootId]);
-  const forwardIds = new Set<number>([spineRootId]);
+  const backwardIds = new Set<number>([spineRootAniId]);
+  const forwardIds = new Set<number>([spineRootAniId]);
   const alternativePairs = new Set<string>();
-  const forkAlternativeNodes = new Map<number, { node: RawWatchOrderMediaNode; fromTitle: string }>();
+  const forkAlternativeNodes = new Map<
+    number,
+    { node: RawWatchOrderMediaNode; malId: number; fromTitle: string }
+  >();
 
   const recordAlternativesFrom = (node: RawWatchOrderMediaNode) => {
-    for (const { relationType, target } of getValidAnimeEdges(node)) {
+    for (const { relationType, target } of getValidAnimeEdges(node, aniToMalMap)) {
       if (relationType === 'ALTERNATIVE') {
         alternativePairs.add(edgeKey(node.id, target.id));
       }
@@ -310,8 +366,8 @@ export async function resolveWatchOrder(
   };
   for (const n of nodesWithRelations.values()) recordAlternativesFrom(n);
 
-  let backwardFrontier: number[] = [spineRootId];
-  let forwardFrontier: number[] = [spineRootId];
+  let backwardFrontier: number[] = [spineRootAniId];
+  let forwardFrontier: number[] = [spineRootAniId];
 
   for (let round = 0; round < MAX_ROUNDS; round++) {
     const missingIds = new Set<number>();
@@ -332,7 +388,7 @@ export async function resolveWatchOrder(
     for (const id of backwardFrontier) {
       const node = nodesWithRelations.get(id);
       if (!node) continue;
-      for (const { relationType, target } of getValidAnimeEdges(node)) {
+      for (const { relationType, target } of getValidAnimeEdges(node, aniToMalMap)) {
         if (relationType === 'PREQUEL') {
           if (!backwardIds.has(target.id) && backwardIds.size + forwardIds.size < MAX_SPINE_NODES) {
             backwardIds.add(target.id);
@@ -346,27 +402,27 @@ export async function resolveWatchOrder(
     for (const id of forwardFrontier) {
       const node = nodesWithRelations.get(id);
       if (!node) continue;
-      const sequelTargets = getValidAnimeEdges(node)
-        .filter((e) => e.relationType === 'SEQUEL')
-        .map((e) => e.target);
+      const sequelTargets = getValidAnimeEdges(node, aniToMalMap)
+        .filter((e) => e.relationType === 'SEQUEL');
 
       if (sequelTargets.length === 0) continue;
 
-      let isMultiRouteFork = false;
-      if (sequelTargets.length >= 3) {
-        isMultiRouteFork = true;
-      }
+      const isMultiRouteFork = sequelTargets.length >= 3;
 
       if (isMultiRouteFork) {
-        for (const target of sequelTargets) {
+        for (const { target, targetMalId } of sequelTargets) {
           if (!forkAlternativeNodes.has(target.id)) {
-            forkAlternativeNodes.set(target.id, { node: target, fromTitle: formatTitle(node) });
+            forkAlternativeNodes.set(target.id, {
+              node: target,
+              malId: targetMalId,
+              fromTitle: formatTitle(node),
+            });
           }
         }
         continue;
       }
 
-      for (const target of sequelTargets) {
+      for (const { target } of sequelTargets) {
         if (!forwardIds.has(target.id) && backwardIds.size + forwardIds.size < MAX_SPINE_NODES) {
           forwardIds.add(target.id);
           nextForward.push(target.id);
@@ -408,7 +464,7 @@ export async function resolveWatchOrder(
   for (const id of spineIdSet) {
     const node = nodesWithRelations.get(id);
     if (!node) continue;
-    for (const { relationType, target } of getValidAnimeEdges(node)) {
+    for (const { relationType, target } of getValidAnimeEdges(node, aniToMalMap)) {
       if (!spineIdSet.has(target.id)) continue;
       if (relationType === 'SEQUEL') {
         addDirectedEdge(id, target.id);
@@ -459,17 +515,19 @@ export async function resolveWatchOrder(
 
   const releaseOrder = buildStepsList(
     releaseSorted,
-    anchorId,
+    anchorAniId,
     backwardIds,
     forwardIds,
-    alternativePairs
+    alternativePairs,
+    aniToMalMap
   );
   const chronologicalOrder = buildStepsList(
     chronoSorted,
-    anchorId,
+    anchorAniId,
     backwardIds,
     forwardIds,
-    alternativePairs
+    alternativePairs,
+    aniToMalMap
   );
 
   const ordersDiffer =
@@ -488,15 +546,18 @@ export async function resolveWatchOrder(
     const fullSource = nodesWithRelations.get(sourceNode.id) ?? sourceNode;
     const sourceTitle = formatTitle(fullSource);
 
-    for (const { relationType, target } of getValidAnimeEdges(fullSource)) {
+    for (const { relationType, target, targetMalId } of getValidAnimeEdges(
+      fullSource,
+      aniToMalMap
+    )) {
       if (spineIdSet.has(target.id)) continue;
 
       const makeItem = (
         relLabel: WatchOrderCompanionItem['relationType']
       ): WatchOrderCompanionItem => ({
-        id: target.id,
+        id: targetMalId,
         anilistId: target.id,
-        malId: target.idMal ?? null,
+        malId: targetMalId,
         title: formatTitle(target),
         romajiTitle: target.title.romaji || formatTitle(target),
         format: target.format ?? 'ANIME',
@@ -508,34 +569,34 @@ export async function resolveWatchOrder(
         coverImage: target.coverImage?.large ?? null,
         relationType: relLabel,
         relatedToTitle: sourceTitle,
-        isCurrent: target.id === anchorId,
+        isCurrent: targetMalId === anchorMalId,
       });
 
       if (relationType === 'SIDE_STORY' || relationType === 'SPIN_OFF' || relationType === 'PARENT') {
-        if (!companionsMap.has(target.id)) {
+        if (!companionsMap.has(targetMalId)) {
           companionsMap.set(
-            target.id,
+            targetMalId,
             makeItem(relationType.replace(/_/g, ' ') as WatchOrderCompanionItem['relationType'])
           );
         }
       } else if (relationType === 'ALTERNATIVE') {
-        if (!alternativesMap.has(target.id)) {
-          alternativesMap.set(target.id, makeItem('ALTERNATIVE'));
+        if (!alternativesMap.has(targetMalId)) {
+          alternativesMap.set(targetMalId, makeItem('ALTERNATIVE'));
         }
       } else if (relationType === 'SUMMARY') {
-        if (!summariesMap.has(target.id)) {
-          summariesMap.set(target.id, makeItem('SUMMARY'));
+        if (!summariesMap.has(targetMalId)) {
+          summariesMap.set(targetMalId, makeItem('SUMMARY'));
         }
       }
     }
   }
 
-  for (const [id, { node, fromTitle }] of forkAlternativeNodes.entries()) {
-    if (!spineIdSet.has(id) && !alternativesMap.has(id)) {
-      alternativesMap.set(id, {
-        id: node.id,
+  for (const [aniId, { node, malId, fromTitle }] of forkAlternativeNodes.entries()) {
+    if (!spineIdSet.has(aniId) && !alternativesMap.has(malId)) {
+      alternativesMap.set(malId, {
+        id: malId,
         anilistId: node.id,
-        malId: node.idMal ?? null,
+        malId,
         title: formatTitle(node),
         romajiTitle: node.title.romaji || formatTitle(node),
         format: node.format ?? 'ANIME',
@@ -547,7 +608,7 @@ export async function resolveWatchOrder(
         coverImage: node.coverImage?.large ?? null,
         relationType: 'ALTERNATIVE',
         relatedToTitle: fromTitle,
-        isCurrent: node.id === anchorId,
+        isCurrent: malId === anchorMalId,
       });
     }
   }
@@ -567,8 +628,9 @@ export async function resolveWatchOrder(
   const franchiseTitle = firstEntry ? firstEntry.title : formatTitle(anchorNode);
 
   return {
-    animeId: anchorId,
-    anchorMalId: anchorNode.idMal ?? null,
+    animeId: anchorMalId,
+    anchorMalId,
+    anchorAnilistId: anchorAniId,
     franchiseTitle,
     isStandalone: releaseOrder.length <= 1 && !attachedViaParentTitle,
     ordersDiffer,

@@ -592,9 +592,15 @@
               </div>
 
               <div class="flex items-center gap-2.5">
-                <span class="rounded-lg border border-sky-300/15 bg-[#08132B]/70 px-3 py-1.5 font-mono text-[11px] text-slate-300 backdrop-blur-xl tabular-nums">
-                  Series #{detail.id}
-                </span>
+                <a
+                  href={detail.siteUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="inline-flex items-center gap-1.5 rounded-lg border border-sky-300/20 bg-[#08132B]/75 px-3 py-1.5 font-mono text-[11px] font-semibold text-[#38BDF8] backdrop-blur-xl transition-colors hover:border-[#38BDF8]/50 hover:text-white tabular-nums"
+                >
+                  <span>MAL #{detail.id}</span>
+                  <ExternalLink class="h-3 w-3" />
+                </a>
               </div>
             </div>
 
@@ -1377,15 +1383,10 @@
                       referrerpolicy="no-referrer"
                       class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                     />
-                  {:else if displayedSeasonFallbackImage}
-                    <img
-                      src={displayedSeasonFallbackImage}
-                      alt={ep.title}
-                      loading="lazy"
-                      decoding="async"
-                      referrerpolicy="no-referrer"
-                      class="h-full w-full object-cover opacity-65 transition-transform duration-300 group-hover:scale-105"
-                    />
+                  {:else}
+                    <div class="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#0F2347] to-[#040814]">
+                      <Film class="h-7 w-7 text-sky-300/45" />
+                    </div>
                   {/if}
 
                   <div class="absolute inset-0 bg-gradient-to-t from-[#040814]/85 via-transparent to-transparent"></div>
@@ -1448,15 +1449,10 @@
                       referrerpolicy="no-referrer"
                       class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
                     />
-                  {:else if displayedSeasonFallbackImage}
-                    <img
-                      src={displayedSeasonFallbackImage}
-                      alt={ep.title}
-                      loading="lazy"
-                      decoding="async"
-                      referrerpolicy="no-referrer"
-                      class="h-full w-full object-cover opacity-65 transition-transform duration-300 group-hover:scale-105"
-                    />
+                  {:else}
+                    <div class="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#0F2347] to-[#040814]">
+                      <Film class="h-7 w-7 text-sky-300/45" />
+                    </div>
                   {/if}
 
                   <div class="absolute inset-0 bg-gradient-to-t from-[#040814]/85 via-transparent to-transparent"></div>

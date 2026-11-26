@@ -87,6 +87,7 @@ export interface SeasonEpisodesResponse {
 export interface AnimeSummary {
   id: number;
   idMal: number | null;
+  anilistId?: number | null;
   title: string;
   romajiTitle: string;
   nativeTitle: string | null;
@@ -166,6 +167,8 @@ export interface AnimeDetail extends AnimeSummary {
 
 export interface WatchOrderStep {
   id: number;
+  anilistId?: number | null;
+  malId?: number | null;
   stepNumber: number;
   parallelLabel: string | null;
   title: string;
@@ -220,6 +223,7 @@ export interface WatchOrderCompanionItem {
 export interface WatchOrderResponse {
   animeId: number;
   anchorMalId?: number | null;
+  anchorAnilistId?: number | null;
   franchiseTitle: string;
   isStandalone: boolean;
   ordersDiffer: boolean;
@@ -337,6 +341,7 @@ export interface WatchlistEntry {
 
 export interface GlobalSearchSuggestion {
   id: string;
+  malId: number | null;
   tmdbId: number | null;
   anilistId: number | null;
   mediaType: 'TV' | 'MOVIE';
@@ -346,12 +351,12 @@ export interface GlobalSearchSuggestion {
   posterImage: string | null;
   score: number | null;
   overview: string | null;
-  source: 'tmdb' | 'anilist';
+  source: 'mal' | 'tmdb' | 'anilist';
 }
 
 export interface GlobalSearchResponse {
   query: string;
-  source: 'tmdb' | 'anilist';
+  source: 'mal' | 'tmdb' | 'anilist';
   items: GlobalSearchSuggestion[];
   needsClientFallback?: boolean;
 }
@@ -380,6 +385,7 @@ export interface NewReleaseItem {
   category: string;
   anime: {
     id: number;
+    anilistId?: number | null;
     title: string;
     romajiTitle: string;
     coverImage: string | null;

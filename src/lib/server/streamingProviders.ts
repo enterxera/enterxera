@@ -525,7 +525,8 @@ export function attachInSiteEpisodeStreams(
   episodes: StreamingEpisodeItem[],
   providers: StreamingProviderItem[],
   defaultDuration: number | null,
-  seriesTitle?: string | null
+  seriesTitle?: string | null,
+  tmdbEpisodesByNum?: Map<number, { title?: string | null; thumbnail: string | null; overview?: string | null; runtime?: number | null }>
 ): StreamingEpisodeItem[] {
   const seriesSeasonTag = extractSeasonTag(seriesTitle);
 
@@ -553,19 +554,23 @@ export function attachInSiteEpisodeStreams(
   const primaryYt = activeProviders[0];
   const primaryLabel = primaryYt.youtubeChannelName || 'YouTube Official';
 
-  // If AniList & AniZip had no episode guide, synthesize real playable episodes directly from verified full-episode videos
+  // If TMDB/AniZip episode entries weren't built, synthesize playable episodes while keeping 100% TMDB episode thumbnails only
   if (episodes.length === 0) {
     const videos = primaryYt.playlistVideos ?? [];
-    return videos.map((v) => ({
-      title: v.title,
-      thumbnail: v.thumbnail,
-      url: v.watchUrl,
-      site: primaryLabel,
-      overview: null,
-      runtime: defaultDuration,
-      inSiteEmbedUrl: v.embedUrl,
-      inSiteProvider: primaryLabel,
-    }));
+    return videos.map((v, idx) => {
+      const epNum = v.seasonEpisode ?? v.episodeStart ?? idx + 1;
+      const tmdbEp = tmdbEpisodesByNum?.get(epNum);
+      return {
+        title: tmdbEp?.title ? `Episode ${epNum} - ${tmdbEp.title}` : v.title,
+        thumbnail: tmdbEp?.thumbnail ?? null,
+        url: v.watchUrl,
+        site: primaryLabel,
+        overview: tmdbEp?.overview ?? null,
+        runtime: tmdbEp?.runtime ?? defaultDuration,
+        inSiteEmbedUrl: v.embedUrl,
+        inSiteProvider: primaryLabel,
+      };
+    });
   }
 
   return episodes.map((ep, idx) => {

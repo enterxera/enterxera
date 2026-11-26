@@ -64,6 +64,7 @@ export interface RawStudioNode {
   media?: {
     nodes?: Array<{
       id: number;
+      idMal?: number | null;
       type: string;
       isAdult: boolean;
       title: { english: string | null; romaji: string };
@@ -94,6 +95,7 @@ export interface ReleaseMetaNode {
       relationType: string;
       node: {
         id: number;
+        idMal?: number | null;
         format: string | null;
         title: { english: string | null; romaji: string };
       } | null;
@@ -186,11 +188,134 @@ export function cleanDescription(raw: string | null | undefined): string {
     .trim();
 }
 
-export function normalizeSummary(m: RawMediaNode): AnimeSummary {
-  const title = m.title.english || m.title.romaji || 'Untitled';
+export interface RawMalAnimeNode {
+  id: number;
+  title: string;
+  main_picture?: { medium?: string; large?: string };
+  alternative_titles?: { en?: string; ja?: string; synonyms?: string[] };
+  start_date?: string;
+  end_date?: string;
+  synopsis?: string;
+  mean?: number;
+  rank?: number;
+  popularity?: number;
+  num_list_users?: number;
+  num_scoring_users?: number;
+  nsfw?: string;
+  media_type?: string;
+  status?: string;
+  num_episodes?: number;
+  start_season?: { year?: number; season?: string };
+  source?: string;
+  average_episode_duration?: number;
+  genres?: Array<{ id: number; name: string }>;
+  studios?: Array<{ id: number; name: string }>;
+  related_anime?: Array<{
+    node: RawMalAnimeNode;
+    relation_type: string;
+    relation_type_formatted?: string;
+  }>;
+  recommendations?: Array<{
+    node: RawMalAnimeNode;
+    num_recommendations?: number;
+  }>;
+}
+
+export function mapMalFormat(mediaType?: string | null): string {
+  switch ((mediaType || '').toLowerCase()) {
+    case 'tv':
+      return 'TV';
+    case 'movie':
+      return 'MOVIE';
+    case 'ova':
+      return 'OVA';
+    case 'ona':
+      return 'ONA';
+    case 'tv_special':
+    case 'special':
+      return 'SPECIAL';
+    case 'music':
+      return 'MUSIC';
+    default:
+      return (mediaType || 'TV').toUpperCase();
+  }
+}
+
+export function mapMalStatus(status?: string | null): string {
+  switch ((status || '').toLowerCase()) {
+    case 'currently_airing':
+      return 'RELEASING';
+    case 'finished_airing':
+      return 'FINISHED';
+    case 'not_yet_aired':
+      return 'NOT_YET_RELEASED';
+    default:
+      return 'UNKNOWN';
+  }
+}
+
+export function normalizeMalSummary(m: RawMalAnimeNode): AnimeSummary {
+  const en = m.alternative_titles?.en?.trim() || null;
+  const ro = m.title?.trim() || en || `Anime #${m.id}`;
+  const title = en || ro;
+  const startYearMatch = m.start_date?.match(/^(\d{4})/);
+  const seasonYear = m.start_season?.year ?? (startYearMatch ? Number(startYearMatch[1]) : null);
+  const season = m.start_season?.season ? m.start_season.season.toUpperCase() : null;
+  const averageScore =
+    typeof m.mean === 'number' && Number.isFinite(m.mean) && m.mean > 0
+      ? Math.round(m.mean * 10)
+      : null;
+  const duration =
+    typeof m.average_episode_duration === 'number' && m.average_episode_duration > 0
+      ? Math.max(1, Math.round(m.average_episode_duration / 60))
+      : null;
+
   return {
     id: m.id,
-    idMal: m.idMal ?? null,
+    idMal: m.id,
+    anilistId: null,
+    title,
+    romajiTitle: ro,
+    nativeTitle: m.alternative_titles?.ja?.trim() || null,
+    format: mapMalFormat(m.media_type),
+    status: mapMalStatus(m.status),
+    description: cleanDescription(m.synopsis),
+    season,
+    seasonYear,
+    episodes: m.num_episodes && m.num_episodes > 0 ? m.num_episodes : null,
+    duration,
+    averageScore,
+    meanScore: averageScore,
+    popularity: m.num_list_users ?? 0,
+    favourites: m.num_scoring_users ?? 0,
+    trending: 0,
+    genres: (m.genres ?? []).map((g) => g.name),
+    source: m.source ? m.source.toUpperCase() : null,
+    coverImage: m.main_picture?.large || m.main_picture?.medium || null,
+    coverColor: null,
+    bannerImage: null,
+    studios: (m.studios ?? []).map((s) => s.name),
+    nextAiringEpisode: null,
+    siteUrl: `https://myanimelist.net/anime/${m.id}`,
+  };
+}
+
+export function normalizeSummary(
+  m: RawMediaNode,
+  malOverride?: number | null
+): AnimeSummary {
+  const resolvedMalId =
+    m.idMal && m.idMal > 0
+      ? m.idMal
+      : malOverride && malOverride > 0
+        ? malOverride
+        : null;
+  const primaryId = resolvedMalId ?? m.id;
+  const title = m.title.english || m.title.romaji || 'Untitled';
+  return {
+    id: primaryId,
+    idMal: resolvedMalId,
+    anilistId: m.id,
     title,
     romajiTitle: m.title.romaji,
     nativeTitle: m.title.native ?? null,
@@ -213,11 +338,14 @@ export function normalizeSummary(m: RawMediaNode): AnimeSummary {
     bannerImage: m.bannerImage ?? null,
     studios: (m.studios?.nodes ?? []).map((s) => s.name),
     nextAiringEpisode: m.nextAiringEpisode ?? null,
-    siteUrl: m.siteUrl,
+    siteUrl: resolvedMalId ? `https://myanimelist.net/anime/${resolvedMalId}` : m.siteUrl,
   };
 }
 
-export function normalizeStudioNode(st: RawStudioNode): AniListStudioItem {
+export function normalizeStudioNode(
+  st: RawStudioNode,
+  aniToMalMap?: Record<string, number>
+): AniListStudioItem {
   return {
     id: st.id,
     name: st.name,
@@ -227,14 +355,18 @@ export function normalizeStudioNode(st: RawStudioNode): AniListStudioItem {
     logoUrl: `/api/studio-logo/${st.id}?name=${encodeURIComponent(st.name)}`,
     topMedia: (st.media?.nodes ?? [])
       .filter((m) => m.type === 'ANIME' && !m.isAdult)
-      .map((m) => ({
-        id: m.id,
-        title: m.title.english || m.title.romaji,
-        coverImage: m.coverImage?.large ?? null,
-        averageScore: m.averageScore ?? null,
-        seasonYear: m.seasonYear ?? null,
-        format: m.format ?? null,
-      })),
+      .map((m) => {
+        const malId = m.idMal && m.idMal > 0 ? m.idMal : aniToMalMap?.[String(m.id)] ?? null;
+        return {
+          id: malId ?? 0,
+          title: m.title.english || m.title.romaji,
+          coverImage: m.coverImage?.large ?? null,
+          averageScore: m.averageScore ?? null,
+          seasonYear: m.seasonYear ?? null,
+          format: m.format ?? null,
+        };
+      })
+      .filter((m) => m.id > 0),
   };
 }
 
@@ -394,7 +526,10 @@ export function pickBestReleaseCandidate(
       .replace(/\s+(II|III|IV|V)$/, '')
   );
 
-  const ranked = candidates.map((m) => {
+  const validCandidates = candidates.filter((c) => Boolean(c.idMal && c.idMal > 0));
+  const pool = validCandidates.length > 0 ? validCandidates : candidates;
+
+  const ranked = pool.map((m) => {
     const enRaw = m.title.english || '';
     const roRaw = m.title.romaji || '';
     const allLabels = [enRaw, roRaw, ...(m.synonyms ?? [])].filter(Boolean);
@@ -470,6 +605,7 @@ export function pickBestReleaseCandidate(
 
   ranked.sort((a, b) => b.score - a.score);
   const best = ranked[0].m;
+  if (!best.idMal || best.idMal <= 0) return null;
 
   const prequelEdge = best.relations?.edges?.find(
     (e) =>
@@ -491,7 +627,8 @@ export function pickBestReleaseCandidate(
 
   return {
     anime: {
-      id: best.id,
+      id: best.idMal,
+      anilistId: best.id,
       title: best.title.english || best.title.romaji,
       romajiTitle: best.title.romaji,
       coverImage: best.coverImage?.extraLarge || best.coverImage?.large || null,

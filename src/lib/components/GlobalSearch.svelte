@@ -2,8 +2,8 @@
   import { Film, Loader2, Search, Star, Tv, X } from 'lucide-svelte';
   import { fly } from 'svelte/transition';
   import {
-    resolveAniListIdFromBrowser,
-    searchAniListSuggestionsFromBrowser,
+    resolveMalIdFromBrowser,
+    searchMalSuggestionsFromBrowser,
   } from '../anilistClient';
   import { splitTitleSeasonPart } from '../utils/titleLogo';
   import type { GlobalSearchResponse, GlobalSearchSuggestion } from '../../types/anilist';
@@ -60,7 +60,10 @@
         });
         if (res.ok) {
           const data = (await res.json()) as GlobalSearchResponse;
-          if (data.needsClientFallback || (data.source === 'anilist' && data.items.length === 0)) {
+          if (
+            data.needsClientFallback ||
+            (data.source !== 'mal' && data.source !== 'tmdb' && data.items.length === 0)
+          ) {
             needsBrowserSearch = true;
           } else {
             resolvedItems = data.items;
@@ -75,7 +78,7 @@
       }
 
       if (needsBrowserSearch) {
-        resolvedItems = await searchAniListSuggestionsFromBrowser(trimmed, controller.signal);
+        resolvedItems = await searchMalSuggestionsFromBrowser(trimmed, controller.signal);
       }
 
       if (controller.signal.aborted) return;
@@ -114,23 +117,23 @@
   async function selectSuggestion(item: GlobalSearchSuggestion) {
     if (resolvingId) return;
 
-    if (item.anilistId) {
+    if (item.malId) {
       closeAll();
-      onSelectAnimeId(item.anilistId);
+      onSelectAnimeId(item.malId);
       return;
     }
 
     resolvingId = item.id;
     errorMsg = null;
     try {
-      const anilistId = await resolveAniListIdFromBrowser({
+      const malId = await resolveMalIdFromBrowser({
         title: item.title,
         originalTitle: item.originalTitle,
         mediaType: item.mediaType,
         year: item.releaseYear,
       });
       closeAll();
-      onSelectAnimeId(anilistId);
+      onSelectAnimeId(malId);
     } catch {
       if (onSearchCatalog) {
         const q = item.title;

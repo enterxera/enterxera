@@ -36,7 +36,7 @@ const MAL_COVER_PREFIX = 'https://cdn.myanimelist.net/images/anime/';
 let cachedIndex: ClixIndexPayload | null = null;
 let inflightIndexLoad: Promise<ClixIndexPayload | null> | null = null;
 
-async function loadClixIndex(): Promise<ClixIndexPayload | null> {
+export async function loadClixIndex(): Promise<ClixIndexPayload | null> {
   if (cachedIndex) return cachedIndex;
   if (typeof window === 'undefined') return null;
   if (inflightIndexLoad) return inflightIndexLoad;
@@ -57,6 +57,11 @@ async function loadClixIndex(): Promise<ClixIndexPayload | null> {
     });
 
   return inflightIndexLoad;
+}
+
+export async function getClixAniToMalMap(): Promise<Record<string, number>> {
+  const index = await loadClixIndex();
+  return index?.a ?? {};
 }
 
 function expandCover(raw: string): string | null {
@@ -96,8 +101,8 @@ function mergeItemLists(
   const byKey = new Map<string, WatchOrderCompanionItem>();
 
   const keyFor = (item: WatchOrderCompanionItem): string => {
-    if (item.anilistId && item.anilistId > 0) return `ani:${item.anilistId}`;
     if (item.malId && item.malId > 0) return `mal:${item.malId}`;
+    if (item.anilistId && item.anilistId > 0) return `ani:${item.anilistId}`;
     return `id:${item.id}`;
   };
 
@@ -128,16 +133,28 @@ export async function enrichWatchOrderWithClix(
   base: WatchOrderResponse
 ): Promise<WatchOrderResponse> {
   const index = await loadClixIndex();
-  const mainAniIds = new Set(base.releaseOrder.map((s) => s.id));
+  const mainMalIds = new Set(base.releaseOrder.map((s) => s.id));
 
   const classifyExisting = (list: WatchOrderCompanionItem[], targetFormat?: string) =>
-    list.map((item) => ({
-      ...item,
-      anilistId: item.anilistId ?? (item.id > 0 ? item.id : null),
-      malId: item.malId ?? (item.id > 0 ? index?.a[String(item.id)] ?? null : null),
-      inMainOrder: mainAniIds.has(item.id),
-      format: item.format || targetFormat || 'ANIME',
-    }));
+    list.map((item) => {
+      const resolvedMalId =
+        item.malId && item.malId > 0
+          ? item.malId
+          : item.anilistId && index?.a[String(item.anilistId)]
+            ? index.a[String(item.anilistId)]
+            : item.id > 0
+              ? item.id
+              : null;
+      const primaryId = resolvedMalId ?? item.id;
+      return {
+        ...item,
+        id: primaryId,
+        anilistId: item.anilistId ?? null,
+        malId: resolvedMalId,
+        inMainOrder: mainMalIds.has(primaryId),
+        format: item.format || targetFormat || 'ANIME',
+      };
+    });
 
   const baseCompanions = classifyExisting(base.companions);
   const baseAlternatives = classifyExisting(base.alternatives);
@@ -158,15 +175,17 @@ export async function enrichWatchOrderWithClix(
   }
 
   const anchorMalId =
-    index.a[String(base.animeId)] ||
-    (base.anchorMalId && index.n[String(base.anchorMalId)] ? base.anchorMalId : 0);
+    base.anchorMalId && base.anchorMalId > 0
+      ? base.anchorMalId
+      : base.animeId > 0 && index.n[String(base.animeId)]
+        ? base.animeId
+        : index.a[String(base.animeId)] ?? 0;
 
-  // Also collect MAL IDs from every main-order AniList step in case anchor itself wasn't mapped
+  // Collect MAL IDs from every main-order step & companion
   const seedMalIds = new Set<number>();
   if (anchorMalId > 0) seedMalIds.add(anchorMalId);
   for (const step of base.releaseOrder) {
-    const m = index.a[String(step.id)];
-    if (m > 0) seedMalIds.add(m);
+    if (step.id > 0) seedMalIds.add(step.id);
   }
   for (const c of [...baseCompanions, ...baseAlternatives, ...baseSummaries]) {
     if (c.malId && c.malId > 0) seedMalIds.add(c.malId);
@@ -271,13 +290,13 @@ export async function enrichWatchOrderWithClix(
 
     const [aniId, titleEn, titleRo, fmtRaw, status, episodes, duration, year, score, coverPath] =
       tuple;
-    if (aniId > 0 && aniId === base.animeId) continue;
+    if (malId === base.animeId || malId === anchorMalId) continue;
 
     const format = fmtRaw || 'SPECIAL';
     const relationType = resolveRelationLabel(meta.relCodes, format);
-    const title = titleEn || titleRo || `Anime #${malId}`;
+    const title = titleEn || titleRo || `MAL #${malId}`;
     const item: WatchOrderCompanionItem = {
-      id: aniId > 0 ? aniId : -malId,
+      id: malId,
       anilistId: aniId > 0 ? aniId : null,
       malId,
       title,
@@ -292,7 +311,7 @@ export async function enrichWatchOrderWithClix(
       relationType,
       relatedToTitle: meta.fromTitle,
       isCurrent: false,
-      inMainOrder: aniId > 0 && mainAniIds.has(aniId),
+      inMainOrder: mainMalIds.has(malId),
     };
 
     const isMovie = format === 'MOVIE' || meta.explicitKinds.has('movie');

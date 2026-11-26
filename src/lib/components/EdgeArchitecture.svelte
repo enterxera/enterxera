@@ -11,9 +11,10 @@
 
   const ENDPOINTS = [
     { label: 'Service Health & Mode', path: '/api/health' },
+    { label: 'Official MAL Anime Dossier', path: '/api/mal/anime/52991' },
     { label: 'AnimeSchedule Sub Calendar', path: '/api/calendar?airType=sub' },
     { label: 'Live Nyaa Releases Feed', path: '/api/releases?c=1_2&f=0&u=Erai-raws&limit=15' },
-    { label: 'Global Search (TMDB / Fallback)', path: '/api/search?q=frieren' },
+    { label: 'Global Search (MAL / TMDB)', path: '/api/search?q=frieren' },
   ] as const;
 
   const RUST_SNIPPET = `#[event(fetch)]
@@ -113,10 +114,10 @@ workers_dev = true
       <div class="flex flex-wrap items-center justify-between gap-4 border-b border-sky-300/15 px-6 py-4">
         <div>
           <h2 class="font-display text-lg font-bold text-white">
-            AniList Live GraphQL × Rust Edge API
+            MyAnimeList × TMDB × Rust Edge API
           </h2>
           <p class="text-xs text-slate-400">
-            100% live upstream data from <span class="font-mono text-white">graphql.anilist.co</span>
+            Live upstream data from <span class="font-mono text-white">api.myanimelist.net/v2</span> &amp; TMDB
           </p>
         </div>
 

@@ -1,15 +1,7 @@
-import { env as workerEnv, waitUntil as workerWaitUntil } from 'cloudflare:workers';
 import { handleApiRequest, type ApiEnv } from '../../../lib/server/apiRouter';
 import type { RequestHandler } from './$types';
 
 function pickEnv(platform: App.Platform | undefined, key: keyof ApiEnv): string | undefined {
-  try {
-    const fromWorker = workerEnv?.[key];
-    if (typeof fromWorker === 'string' && fromWorker.trim()) return fromWorker.trim();
-  } catch {
-    // Ignore outside request/worker runtime context
-  }
-
   const fromPlatform = platform?.env?.[key];
   if (typeof fromPlatform === 'string' && fromPlatform.trim()) return fromPlatform.trim();
 
@@ -24,6 +16,7 @@ function pickEnv(platform: App.Platform | undefined, key: keyof ApiEnv): string 
 function resolveRuntimeEnv(platform: App.Platform | undefined): ApiEnv {
   return {
     ANIMESCHEDULE_API_TOKEN: pickEnv(platform, 'ANIMESCHEDULE_API_TOKEN'),
+    MAL_CLIENT_ID: pickEnv(platform, 'MAL_CLIENT_ID'),
     TMDB_API_KEY: pickEnv(platform, 'TMDB_API_KEY'),
     TMDB_READ_ACCESS_TOKEN: pickEnv(platform, 'TMDB_READ_ACCESS_TOKEN'),
     NYAA_APPS_SCRIPT_URL: pickEnv(platform, 'NYAA_APPS_SCRIPT_URL'),
@@ -35,12 +28,6 @@ function resolveWaitUntil(
   platform: App.Platform | undefined
 ): ((promise: Promise<unknown>) => void) | undefined {
   return (promise: Promise<unknown>) => {
-    try {
-      workerWaitUntil(promise);
-      return;
-    } catch {
-      // Fallback to platform.ctx if available
-    }
     const ctx = platform?.ctx;
     if (ctx && typeof ctx.waitUntil === 'function') {
       ctx.waitUntil(promise);

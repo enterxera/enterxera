@@ -16,8 +16,9 @@
     fetchCalendarFromAnimeSchedule,
     fetchHomeFeedFromBrowser,
     fetchStudiosFromBrowser,
-    resolveAniListIdByTitle,
+    resolveMalIdByTitle,
   } from './lib/anilistClient';
+  import { getClixAniToMalMap } from './lib/clixIndex';
   import {
     DEFAULT_OG_IMAGE,
     VIEW_SEO,
@@ -48,7 +49,7 @@
     siteOrigin = 'https://enterxera.xyz',
   }: Props = $props();
 
-  const WATCHLIST_KEY = 'enterxera_watchlist_v1';
+  const WATCHLIST_KEY = 'enterxera_watchlist_mal_v2';
   const VALID_VIEWS: AppView[] = [
     'home',
     'releases',
@@ -271,9 +272,9 @@
     if (resolvingCalendarId === entry.id) return;
     resolvingCalendarId = entry.id;
     try {
-      const alId = await resolveAniListIdByTitle(entry.title, entry.romajiTitle);
-      if (alId) {
-        openAnimeDetail(alId);
+      const malId = await resolveMalIdByTitle(entry.title, entry.romajiTitle);
+      if (malId) {
+        openAnimeDetail(malId);
       } else {
         globalSearchQuery = entry.title;
         await navigateToView('browse');
@@ -307,11 +308,37 @@
 
   $effect(() => {
     try {
-      const saved =
-        localStorage.getItem(WATCHLIST_KEY) ??
-        localStorage.getItem('enterxera_anilist_watchlist_v1');
-      if (saved) {
-        watchlist = JSON.parse(saved) as WatchlistEntry[];
+      const savedMal = localStorage.getItem(WATCHLIST_KEY);
+      if (savedMal) {
+        watchlist = JSON.parse(savedMal) as WatchlistEntry[];
+      } else {
+        const legacySaved =
+          localStorage.getItem('enterxera_watchlist_v1') ??
+          localStorage.getItem('enterxera_anilist_watchlist_v1');
+        if (legacySaved) {
+          const legacyEntries = JSON.parse(legacySaved) as WatchlistEntry[];
+          getClixAniToMalMap()
+            .then((aniToMal) => {
+              const seen = new Set<number>();
+              const migrated: WatchlistEntry[] = [];
+              for (const entry of legacyEntries) {
+                const resolvedId = aniToMal[String(entry.id)] ?? entry.id;
+                if (resolvedId > 0 && !seen.has(resolvedId)) {
+                  seen.add(resolvedId);
+                  migrated.push({ ...entry, id: resolvedId });
+                }
+              }
+              watchlist = migrated;
+              try {
+                localStorage.setItem(WATCHLIST_KEY, JSON.stringify(migrated));
+              } catch {
+                // Ignore storage quota errors
+              }
+            })
+            .catch(() => {
+              watchlist = [];
+            });
+        }
       }
     } catch {
       watchlist = [];
@@ -426,7 +453,7 @@
         };
       }
       return {
-        title: `Anime #${selectedAnimeId} — Episode Guide & Watch Order | EnterXEra Anime`,
+        title: `Anime MAL #${selectedAnimeId} — Episode Guide & Watch Order | EnterXEra Anime`,
         description:
           'Explore episode guides, studio credits, local airing countdowns, and franchise watch order on EnterXEra Anime.',
         canonical: `${origin}/anime/${selectedAnimeId}`,

@@ -44,7 +44,7 @@ export const VIEW_SEO: Record<AppView, RouteSeoMeta> = {
   about: {
     title: 'About EnterXEra Anime — Metadata Sources & Mission',
     description:
-      'Learn how EnterXEra Anime curates editorial overviews, watch-order guides, and live AniList, AnimeSchedule, and TMDB metadata.',
+      'Learn how EnterXEra Anime curates editorial overviews, watch-order guides, and live MyAnimeList, TMDB episode stills, and AnimeSchedule metadata.',
     path: '/about',
   },
   privacy: {
