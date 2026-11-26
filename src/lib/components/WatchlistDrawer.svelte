@@ -2,6 +2,7 @@
   import { Download, Trash2, X } from 'lucide-svelte';
   import { fade, fly } from 'svelte/transition';
   import { lockBodyScroll, portal } from '../actions/portal';
+  import { authStore } from '../stores/authStore.svelte';
   import type { WatchStatus, WatchlistEntry } from '../../types/anilist';
 
   interface Props {
@@ -60,8 +61,22 @@
         <div>
           <h2 class="font-display text-lg font-bold text-white">Your Watchlist</h2>
           <p class="font-mono text-xs text-slate-400 tabular-nums">
-            {entries.length} {entries.length === 1 ? 'series' : 'series'} saved locally
+            {entries.length} {entries.length === 1 ? 'series' : 'series'}
+            {#if authStore.user}
+              · <span class="text-emerald-300">Cloud-Synced</span>
+            {:else}
+              · Saved locally
+            {/if}
           </p>
+          {#if !authStore.user}
+            <button
+              type="button"
+              onclick={() => void authStore.signIn()}
+              class="mt-1 text-[11px] font-semibold text-[#38BDF8] underline hover:text-white"
+            >
+              Sign in to sync across devices
+            </button>
+          {/if}
         </div>
 
         <button

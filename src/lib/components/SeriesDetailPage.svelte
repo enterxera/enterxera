@@ -29,11 +29,14 @@
   import { watchImg } from '../utils/imgAction';
   import { splitTitleSeasonPart } from '../utils/titleLogo';
   import AnimeSkeletonScreen from './AnimeSkeletonScreen.svelte';
+  import AnimeReviewsSection from './AnimeReviewsSection.svelte';
   import CountdownClock from './CountdownClock.svelte';
   import MalBrandLogo from './MalBrandLogo.svelte';
   import WatchOrderSection from './WatchOrderSection.svelte';
   import WhereToWatchSection from './WhereToWatchSection.svelte';
   import YouTubeRegionPlayer from './YouTubeRegionPlayer.svelte';
+  import { authStore } from '../stores/authStore.svelte';
+  import { loadCloudSeriesNote, saveCloudSeriesNote } from '../firebase';
   import type {
     AnimeDetail,
     AnimeSummary,
@@ -116,7 +119,7 @@
     }
   }
 
-  function savePersonalNote() {
+  async function savePersonalNote() {
     if (typeof window === 'undefined' || !detail) return;
     try {
       const raw = localStorage.getItem(NOTES_STORAGE_KEY);
@@ -128,6 +131,9 @@
         delete map[String(detail.id)];
       }
       localStorage.setItem(NOTES_STORAGE_KEY, JSON.stringify(map));
+      if (authStore.user) {
+        await saveCloudSeriesNote(authStore.user.uid, detail.id, trimmed);
+      }
       noteSaved = true;
       setTimeout(() => (noteSaved = false), 1800);
     } catch {
@@ -162,6 +168,15 @@
     episodeLoadedMap = {};
     episodeFailedMap = {};
     personalNote = loadNoteForId(id);
+    if (authStore.user) {
+      loadCloudSeriesNote(authStore.user.uid, id)
+        .then((cloudNote) => {
+          if (!cancelled && cloudNote !== null) {
+            personalNote = cloudNote;
+          }
+        })
+        .catch(() => {});
+    }
     noteSaved = false;
 
     loadingWatchOrder = true;
@@ -1201,6 +1216,9 @@
               class="mt-3.5 w-full rounded-2xl border border-sky-300/18 bg-[#040B1B]/90 px-4 py-3 text-base text-slate-100 placeholder-slate-500 focus:border-[#38BDF8]/60 focus:outline-none sm:text-sm"
             ></textarea>
           </div>
+
+          <!-- Community Reviews & 1-10 Ratings -->
+          <AnimeReviewsSection animeId={detail.id} animeTitle={detail.title} />
         </div>
 
         <!-- Official MyAnimeList Score, Rank, Members, Raters & Theme Tags Card -->

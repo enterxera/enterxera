@@ -4,6 +4,7 @@
   import AnimeCardShelf from './lib/components/AnimeCardShelf.svelte';
   import BrandLogo from './lib/components/BrandLogo.svelte';
   import CatalogSection from './lib/components/CatalogSection.svelte';
+  import CommunityStudio from './lib/components/CommunityStudio.svelte';
   import HeroSpotlight from './lib/components/HeroSpotlight.svelte';
   import Navbar from './lib/components/Navbar.svelte';
   import NewReleasesSection from './lib/components/NewReleasesSection.svelte';
@@ -12,6 +13,13 @@
   import SeriesDetailPage from './lib/components/SeriesDetailPage.svelte';
   import StudioChronicles from './lib/components/StudioChronicles.svelte';
   import WatchlistDrawer from './lib/components/WatchlistDrawer.svelte';
+  import { authStore } from './lib/stores/authStore.svelte';
+  import {
+    mergeLocalWatchlistToCloud,
+    removeCloudWatchlistEntry,
+    subscribeCloudWatchlist,
+    upsertCloudWatchlistEntry,
+  } from './lib/firebase';
   import {
     fetchCalendarFromAnimeSchedule,
     fetchHomeFeedFromBrowser,
@@ -57,6 +65,7 @@
     'browse',
     'calendar',
     'studios',
+    'community',
     'about',
     'privacy',
     'terms',
@@ -417,6 +426,24 @@
     };
   });
 
+  $effect(() => {
+    const user = authStore.user;
+    if (!user) return;
+    const currentList = untrack(() => watchlist);
+    void mergeLocalWatchlistToCloud(user.uid, currentList).catch(() => {});
+    const unsub = subscribeCloudWatchlist(user.uid, (cloudItems) => {
+      watchlist = cloudItems;
+      try {
+        localStorage.setItem(WATCHLIST_KEY, JSON.stringify(cloudItems));
+      } catch {
+        // ignore
+      }
+    });
+    return () => {
+      unsub();
+    };
+  });
+
   let watchlistIds = $derived(new Set(watchlist.map((item) => item.id)));
 
   function getWatchStatus(id: number | null): WatchStatus | null {
@@ -436,36 +463,47 @@
   function setWatchStatusForWork(work: AnimeSummary, status: WatchStatus | null) {
     if (status === null) {
       persistWatchlist(watchlist.filter((item) => item.id !== work.id));
+      if (authStore.user) {
+        void removeCloudWatchlistEntry(authStore.user.uid, work.id).catch(() => {});
+      }
       return;
     }
     const exists = watchlist.some((item) => item.id === work.id);
+    const nextEntry: WatchlistEntry = {
+      id: work.id,
+      title: work.title,
+      coverImage: work.coverImage,
+      format: work.format,
+      averageScore: work.averageScore,
+      status,
+      addedAt: new Date().toISOString(),
+    };
     if (exists) {
       persistWatchlist(
         watchlist.map((item) => (item.id === work.id ? { ...item, status } : item))
       );
     } else {
-      persistWatchlist([
-        {
-          id: work.id,
-          title: work.title,
-          coverImage: work.coverImage,
-          format: work.format,
-          averageScore: work.averageScore,
-          status,
-          addedAt: new Date().toISOString(),
-        },
-        ...watchlist,
-      ]);
+      persistWatchlist([nextEntry, ...watchlist]);
+    }
+    if (authStore.user) {
+      void upsertCloudWatchlistEntry(authStore.user.uid, nextEntry).catch(() => {});
     }
   }
 
   function updateWatchStatusById(id: number, status: WatchStatus | null) {
+    const item = watchlist.find((w) => w.id === id);
     if (status === null) {
       persistWatchlist(watchlist.filter((item) => item.id !== id));
+      if (authStore.user) {
+        void removeCloudWatchlistEntry(authStore.user.uid, id).catch(() => {});
+      }
     } else {
       persistWatchlist(
         watchlist.map((item) => (item.id === id ? { ...item, status } : item))
       );
+      if (authStore.user && item) {
+        void upsertCloudWatchlistEntry(authStore.user.uid, { ...item, status }).catch(() => {});
+      }
     }
   }
 
@@ -733,6 +771,10 @@
             onSelectAnimeId={openAnimeDetail}
           />
         </div>
+      {:else if activeView === 'community'}
+        <div class="pt-[102px] md:pt-14">
+          <CommunityStudio onSelectAnimeId={openAnimeDetail} />
+        </div>
       {:else if activeView === 'about' || activeView === 'privacy' || activeView === 'terms' || activeView === 'dmca' || activeView === 'contact'}
         <div class="pt-[102px] md:pt-16">
           <PolicyPages
@@ -808,6 +850,11 @@
               <li>
                 <button type="button" onclick={() => navigateToView('studios')} class="transition-colors hover:text-white">
                   Animation Studios
+                </button>
+              </li>
+              <li>
+                <button type="button" onclick={() => navigateToView('community')} class="transition-colors hover:text-white">
+                  Community Studio
                 </button>
               </li>
             </ul>

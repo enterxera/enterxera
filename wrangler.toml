@@ -3,3 +3,13 @@ compatibility_date = "2026-03-01"
 compatibility_flags = ["nodejs_compat"]
 workers_dev = true
 keep_vars = true
+
+# Optional Free-Tier Cloudflare D1 & R2 Bindings (uncomment after running `wrangler d1 create` / `wrangler r2 bucket create`)
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "enterxera_db"
+# database_id = "<YOUR_D1_DATABASE_ID>"
+#
+# [[r2_buckets]]
+# binding = "MEDIA_BUCKET"
+# bucket_name = "enterxera-media"

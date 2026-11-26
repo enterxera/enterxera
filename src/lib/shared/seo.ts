@@ -41,6 +41,12 @@ export const VIEW_SEO: Record<AppView, RouteSeoMeta> = {
       'Browse renowned Japanese animation studios sorted by popularity with official marks, filmographies, and top-rated productions.',
     path: '/studios',
   },
+  community: {
+    title: 'Independent Anime Catalog & Community Studio | EnterXEra Anime',
+    description:
+      'Browse community-curated anime records, submit Wikidata-verified series metadata and original synopses, and sync your watchlist across devices.',
+    path: '/community',
+  },
   about: {
     title: 'About EnterXEra Anime — Metadata Sources & Mission',
     description:

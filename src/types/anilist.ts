@@ -6,6 +6,7 @@ export type AppView =
   | 'browse'
   | 'calendar'
   | 'studios'
+  | 'community'
   | 'about'
   | 'privacy'
   | 'terms'
@@ -425,5 +426,93 @@ export interface NewReleasesResponse {
   items: NewReleaseItem[];
   upcomingItems?: NewReleaseItem[];
 }
+
+export interface UserPublicProfile {
+  uid: string;
+  displayName: string;
+  photoURL: string;
+  role: 'member' | 'moderator' | 'admin';
+}
+
+export interface AnimeReviewItem {
+  id: string;
+  animeId: number;
+  authorUid: string;
+  authorName: string;
+  authorPhoto: string;
+  rating: number;
+  title: string;
+  body: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface IndependentAnimeEntry {
+  id: string;
+  slug: string;
+  malId: number;
+  wikidataQid: string;
+  title: string;
+  romajiTitle: string;
+  nativeTitle: string;
+  format: AniListFormat;
+  status: 'RELEASING' | 'FINISHED' | 'NOT_YET_RELEASED' | 'CANCELLED';
+  seasonYear: number;
+  episodes: number;
+  duration: number;
+  studios: string[];
+  genres: string[];
+  coverImage: string;
+  bannerImage: string;
+  officialSiteUrl: string;
+  trailerYoutubeId: string;
+  editorialSynopsis: string;
+  submittedByUid: string;
+  approvedByUid: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface CatalogSubmissionItem {
+  id: string;
+  targetEntryId: string;
+  malId: number;
+  wikidataQid: string;
+  title: string;
+  romajiTitle: string;
+  nativeTitle: string;
+  format: AniListFormat;
+  status: 'RELEASING' | 'FINISHED' | 'NOT_YET_RELEASED' | 'CANCELLED';
+  seasonYear: number;
+  episodes: number;
+  duration: number;
+  studios: string[];
+  genres: string[];
+  coverImage: string;
+  bannerImage: string;
+  officialSiteUrl: string;
+  trailerYoutubeId: string;
+  editorialSynopsis: string;
+  submitterUid: string;
+  submitterName: string;
+  moderationStatus: 'pending' | 'approved' | 'rejected';
+  moderationNote: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface WikidataLookupItem {
+  wikidataQid: string;
+  title: string;
+  nativeTitle: string;
+  description: string;
+  malId: number;
+  seasonYear: number | null;
+  episodes: number | null;
+  officialSiteUrl: string;
+  studios: string[];
+  wikimediaImage: string;
+}
+
 
 

@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { Bookmark } from 'lucide-svelte';
+  import { Bookmark, LogIn, LogOut, Shield, User, Sparkles } from 'lucide-svelte';
   import BrandLogo from './BrandLogo.svelte';
   import GlobalSearch from './GlobalSearch.svelte';
+  import { authStore } from '../stores/authStore.svelte';
   import type { AppView } from '../../types/anilist';
 
   interface Props {
@@ -19,6 +20,7 @@
     { view: 'browse', label: 'Browse' },
     { view: 'calendar', label: 'Calendar' },
     { view: 'studios', label: 'Studios' },
+    { view: 'community', label: 'Community' },
   ];
 
   let {
@@ -31,6 +33,7 @@
   }: Props = $props();
 
   let scrolled = $state(false);
+  let userMenuOpen = $state(false);
 
   $effect(() => {
     const onScroll = () => {
@@ -41,6 +44,19 @@
     return () => window.removeEventListener('scroll', onScroll);
   });
 </script>
+
+<svelte:window
+  onclick={(e) => {
+    if (userMenuOpen && !(e.target as HTMLElement).closest('.user-menu-container')) {
+      userMenuOpen = false;
+    }
+  }}
+  onkeydown={(e) => {
+    if (e.key === 'Escape' && userMenuOpen) {
+      userMenuOpen = false;
+    }
+  }}
+/>
 
 <header
   class="fixed inset-x-0 top-0 z-40 pt-[env(safe-area-inset-top)] transition-colors duration-200 {scrolled || activeView !== 'home'
@@ -83,7 +99,7 @@
       {/each}
     </nav>
 
-    <!-- Zone 3: Global Search + Blue Glassy Watchlist CTA -->
+    <!-- Zone 3: Global Search + Blue Glassy Watchlist CTA + Google Auth -->
     <div class="flex items-center gap-2 shrink-0 sm:gap-2.5 lg:gap-3">
       <GlobalSearch {onSelectAnimeId} {onSearchCatalog} />
 
@@ -97,6 +113,96 @@
         <span class="hidden sm:inline">Watchlist</span>
         <span class="font-mono tabular-nums">({watchlistCount})</span>
       </button>
+
+      <!-- Google Auth Profile / Sign In -->
+      <div class="user-menu-container relative">
+        {#if !authStore.authReady}
+          <div class="h-10 w-10 animate-pulse rounded-xl bg-sky-900/30"></div>
+        {:else if authStore.user}
+          <button
+            type="button"
+            onclick={() => (userMenuOpen = !userMenuOpen)}
+            aria-label="Open user account menu"
+            class="flex h-10 w-10 items-center justify-center overflow-hidden rounded-xl border border-sky-300/30 bg-[#0A1836] transition-transform hover:scale-105"
+          >
+            {#if authStore.user.photoURL}
+              <img
+                src={authStore.user.photoURL}
+                alt=""
+                referrerpolicy="no-referrer"
+                class="h-full w-full object-cover"
+              />
+            {:else}
+              <User class="h-4 w-4 text-[#38BDF8]" />
+            {/if}
+          </button>
+
+          {#if userMenuOpen}
+            <div class="absolute right-0 z-50 mt-2 w-64 overflow-hidden rounded-2xl border border-sky-300/20 bg-[#08132B]/96 p-3 shadow-2xl backdrop-blur-xl">
+              <div class="flex items-center gap-3 border-b border-sky-300/15 pb-3">
+                <div class="h-10 w-10 shrink-0 overflow-hidden rounded-xl bg-[#050D22]">
+                  {#if authStore.user.photoURL}
+                    <img src={authStore.user.photoURL} alt="" class="h-full w-full object-cover" />
+                  {:else}
+                    <User class="h-5 w-5 m-auto text-[#38BDF8]" />
+                  {/if}
+                </div>
+                <div class="min-w-0 flex-1">
+                  <div class="truncate text-xs font-bold text-white">
+                    {authStore.user.displayName || 'Anime Fan'}
+                  </div>
+                  <div class="truncate font-mono text-[10px] text-slate-400">
+                    {authStore.user.email}
+                  </div>
+                </div>
+              </div>
+
+              <div class="mt-2 space-y-1">
+                {#if authStore.isAdmin}
+                  <div class="flex items-center gap-2 rounded-lg bg-emerald-500/15 px-3 py-1.5 text-[11px] font-bold text-emerald-300">
+                    <Shield class="h-3.5 w-3.5" />
+                    <span>Admin Access Granted</span>
+                  </div>
+                {/if}
+
+                <button
+                  type="button"
+                  onclick={() => {
+                    userMenuOpen = false;
+                    onNavigateView('community');
+                  }}
+                  class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/5 hover:text-[#38BDF8]"
+                >
+                  <Sparkles class="h-4 w-4 text-[#38BDF8]" />
+                  <span>Community Studio &amp; Submissions</span>
+                </button>
+
+                <button
+                  type="button"
+                  onclick={() => {
+                    userMenuOpen = false;
+                    void authStore.signOut();
+                  }}
+                  class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-rose-300 transition-colors hover:bg-rose-500/10"
+                >
+                  <LogOut class="h-4 w-4" />
+                  <span>Sign Out</span>
+                </button>
+              </div>
+            </div>
+          {/if}
+        {:else}
+          <button
+            type="button"
+            disabled={authStore.signingIn}
+            onclick={() => void authStore.signIn()}
+            class="inline-flex h-10 items-center gap-2 rounded-xl border border-sky-300/30 bg-[#0A1836]/90 px-3.5 text-xs font-bold text-white transition-colors hover:border-[#38BDF8] hover:bg-[#0D1F44] disabled:opacity-50"
+          >
+            <LogIn class="h-4 w-4 text-[#38BDF8]" />
+            <span class="hidden sm:inline">Sign In</span>
+          </button>
+        {/if}
+      </div>
     </div>
   </div>
 

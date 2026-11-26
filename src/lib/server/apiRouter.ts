@@ -9,6 +9,7 @@ import type {
   NewReleasesResponse,
   SeasonEpisodesResponse,
   StreamingEpisodeItem,
+  WikidataLookupItem,
 } from '../../types/anilist';
 import {
   ANILIST_ENDPOINT,
@@ -3165,6 +3166,7 @@ export function buildSitemapXml(requestOrigin: string, env: ApiEnv = {}): string
     'browse',
     'calendar',
     'studios',
+    'community',
     'about',
     'privacy',
     'terms',
@@ -3178,6 +3180,207 @@ export function buildSitemapXml(requestOrigin: string, env: ApiEnv = {}): string
     )
     .join('\n');
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>`;
+}
+
+interface WikidataClaimValue {
+  mainsnak?: {
+    datavalue?: {
+      value?: unknown;
+    };
+  };
+}
+
+function getClaimStrings(claims: Record<string, WikidataClaimValue[]> | undefined, prop: string): string[] {
+  const list = claims?.[prop];
+  if (!Array.isArray(list)) return [];
+  const out: string[] = [];
+  for (const item of list) {
+    const val = item?.mainsnak?.datavalue?.value;
+    if (typeof val === 'string' && val.trim()) {
+      out.push(val.trim());
+    }
+  }
+  return out;
+}
+
+function getClaimEntityIds(claims: Record<string, WikidataClaimValue[]> | undefined, prop: string): string[] {
+  const list = claims?.[prop];
+  if (!Array.isArray(list)) return [];
+  const out: string[] = [];
+  for (const item of list) {
+    const val = item?.mainsnak?.datavalue?.value as { id?: string } | undefined;
+    if (val?.id && /^Q\d+$/.test(val.id)) {
+      out.push(val.id);
+    }
+  }
+  return out;
+}
+
+function getClaimNumber(claims: Record<string, WikidataClaimValue[]> | undefined, prop: string): number | null {
+  const list = claims?.[prop];
+  if (!Array.isArray(list) || list.length === 0) return null;
+  const val = list[0]?.mainsnak?.datavalue?.value as { amount?: string } | string | undefined;
+  const raw = typeof val === 'string' ? val : val?.amount;
+  if (!raw) return null;
+  const parsed = Number(raw.replace(/^\+/, ''));
+  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
+}
+
+function getClaimYear(claims: Record<string, WikidataClaimValue[]> | undefined, prop: string): number | null {
+  const list = claims?.[prop];
+  if (!Array.isArray(list) || list.length === 0) return null;
+  const val = list[0]?.mainsnak?.datavalue?.value as { time?: string } | undefined;
+  const match = val?.time?.match(/[+-]?(\d{4})/);
+  if (!match) return null;
+  const yr = Number(match[1]);
+  return Number.isInteger(yr) && yr >= 1950 && yr <= 2035 ? yr : null;
+}
+
+async function fetchWikidataAnimeLookup(queryText: string): Promise<WikidataLookupItem[]> {
+  const clean = queryText.trim();
+  if (clean.length < 2) return [];
+
+  const cacheKey = `wikidata_lookup_v1:${clean.toLowerCase()}`;
+  const cached = getCached<WikidataLookupItem[]>(cacheKey);
+  if (cached) return cached;
+
+  const searchUrl =
+    `https://www.wikidata.org/w/api.php?action=wbsearchentities` +
+    `&search=${encodeURIComponent(clean)}` +
+    `&language=en&uselang=en&type=item&limit=8&format=json`;
+
+  const searchRes = await fetch(searchUrl, {
+    headers: { 'User-Agent': WIKI_USER_AGENT, Accept: 'application/json' },
+    signal: AbortSignal.timeout(6500),
+  });
+  if (!searchRes.ok) {
+    throw new Error(`Wikidata search failed (HTTP ${searchRes.status})`);
+  }
+
+  const searchJson = (await searchRes.json()) as {
+    search?: Array<{ id: string; label?: string; description?: string }>;
+  };
+  const candidates = (searchJson.search ?? []).filter((c) => /^Q\d+$/.test(c.id));
+  if (candidates.length === 0) return [];
+
+  const qids = candidates.map((c) => c.id).join('|');
+  const entitiesUrl =
+    `https://www.wikidata.org/w/api.php?action=wbgetentities` +
+    `&ids=${encodeURIComponent(qids)}` +
+    `&props=labels|descriptions|claims&languages=en|ja&format=json`;
+
+  const entRes = await fetch(entitiesUrl, {
+    headers: { 'User-Agent': WIKI_USER_AGENT, Accept: 'application/json' },
+    signal: AbortSignal.timeout(7000),
+  });
+  if (!entRes.ok) {
+    throw new Error(`Wikidata entity lookup failed (HTTP ${entRes.status})`);
+  }
+
+  const entJson = (await entRes.json()) as {
+    entities?: Record<
+      string,
+      {
+        id: string;
+        labels?: Record<string, { value: string }>;
+        descriptions?: Record<string, { value: string }>;
+        claims?: Record<string, WikidataClaimValue[]>;
+      }
+    >;
+  };
+
+  const studioQids = new Set<string>();
+  for (const cand of candidates) {
+    const entity = entJson.entities?.[cand.id];
+    if (!entity?.claims) continue;
+    for (const sQid of [
+      ...getClaimEntityIds(entity.claims, 'P272'),
+      ...getClaimEntityIds(entity.claims, 'P178'),
+    ]) {
+      studioQids.add(sQid);
+    }
+  }
+
+  const studioNameMap = new Map<string, string>();
+  const studioQidList = [...studioQids].slice(0, 20);
+  if (studioQidList.length > 0) {
+    try {
+      const studioRes = await fetch(
+        `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(
+          studioQidList.join('|')
+        )}&props=labels&languages=en|ja&format=json`,
+        {
+          headers: { 'User-Agent': WIKI_USER_AGENT, Accept: 'application/json' },
+          signal: AbortSignal.timeout(5000),
+        }
+      );
+      if (studioRes.ok) {
+        const studioJson = (await studioRes.json()) as {
+          entities?: Record<string, { labels?: Record<string, { value: string }> }>;
+        };
+        for (const [sqid, sEnt] of Object.entries(studioJson.entities ?? {})) {
+          const label = sEnt.labels?.en?.value || sEnt.labels?.ja?.value;
+          if (label) studioNameMap.set(sqid, label);
+        }
+      }
+    } catch {
+      // Studio label lookup is supplemental
+    }
+  }
+
+  const items: WikidataLookupItem[] = [];
+  for (const cand of candidates) {
+    const ent = entJson.entities?.[cand.id];
+    if (!ent) continue;
+
+    const claims = ent.claims;
+    const malRaw = getClaimStrings(claims, 'P4086')[0];
+    const malId = malRaw && /^\d+$/.test(malRaw) ? Number(malRaw) : 0;
+    const officialSites = getClaimStrings(claims, 'P856').filter((u) => /^https?:\/\//i.test(u));
+    const officialSiteUrl =
+      officialSites.find((u) => !/twitter\.com|x\.com|facebook\.com/i.test(u)) ??
+      officialSites[0] ??
+      '';
+    const seasonYear = getClaimYear(claims, 'P580') ?? getClaimYear(claims, 'P577');
+    const episodes = getClaimNumber(claims, 'P1113');
+    const imgFile = getClaimStrings(claims, 'P18')[0] ?? getClaimStrings(claims, 'P154')[0] ?? '';
+    const wikimediaImage = imgFile
+      ? `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(
+          imgFile.replace(/ /g, '_')
+        )}?width=800`
+      : '';
+
+    const studioIds = [
+      ...getClaimEntityIds(claims, 'P272'),
+      ...getClaimEntityIds(claims, 'P178'),
+    ];
+    const studios = [...new Set(studioIds.map((id) => studioNameMap.get(id)).filter(Boolean))] as string[];
+
+    const title = ent.labels?.en?.value || cand.label || ent.labels?.ja?.value || cand.id;
+    const nativeTitle = ent.labels?.ja?.value || '';
+    const description = ent.descriptions?.en?.value || cand.description || '';
+
+    items.push({
+      wikidataQid: cand.id,
+      title,
+      nativeTitle,
+      description,
+      malId,
+      seasonYear,
+      episodes,
+      officialSiteUrl,
+      studios: studios.slice(0, 6),
+      wikimediaImage,
+    });
+  }
+
+  items.sort((a, b) => {
+    const aScore = (a.malId > 0 ? 40 : 0) + (/anime|animated|television|film|manga/i.test(a.description) ? 20 : 0);
+    const bScore = (b.malId > 0 ? 40 : 0) + (/anime|animated|television|film|manga/i.test(b.description) ? 20 : 0);
+    return bScore - aScore;
+  });
+
+  return setCached(cacheKey, items, 30 * 60 * 1000);
 }
 
 async function fetchOfficialEpisodeReleases(
@@ -4698,6 +4901,24 @@ async function handleApiRequestInner(
       });
     } catch {
       return new Response(null, { status: 502 });
+    }
+  }
+
+  // /api/wikidata/lookup (CC0 public-domain Wikidata anime lookup for independent catalog entries)
+  if (pathname === '/api/wikidata/lookup') {
+    const q = (params.get('q') ?? '').trim();
+    if (q.length < 2) {
+      return jsonResponse({ query: q, source: 'wikidata-cc0', items: [] });
+    }
+    try {
+      const items = await fetchWikidataAnimeLookup(q);
+      return jsonResponse({ query: q, source: 'wikidata-cc0', items }, 200, edgeCacheHeaders(600, 1800, 3600));
+    } catch (err) {
+      return jsonResponse(
+        { error: err instanceof Error ? err.message : 'Wikidata lookup failed', items: [] },
+        502,
+        { 'Cache-Control': 'no-store' }
+      );
     }
   }
 
