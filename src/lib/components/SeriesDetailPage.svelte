@@ -64,8 +64,10 @@
 
   let showTrailer = $state(false);
   let showReferenceBlurb = $state(false);
+  const EPISODE_PAGE_SIZE = 48;
   let episodeSortAsc = $state(true);
   let showAllEpisodes = $state(false);
+  let episodePage = $state(0);
   let activeSubTab = $state<'cast' | 'staff' | 'relations'>('cast');
   let seasonMenuOpen = $state(false);
   let seasonMenuContainer = $state<HTMLDivElement | null>(null);
@@ -134,6 +136,7 @@
     showTrailer = false;
     showReferenceBlurb = false;
     showAllEpisodes = false;
+    episodePage = 0;
     seasonMenuOpen = false;
     activeEpisodeSeasonId = id;
     seasonEpisodesData = null;
@@ -318,6 +321,7 @@
     activeEpisodeSeasonId = seasonId;
     activeEpisodeIndex = null;
     showAllEpisodes = false;
+    episodePage = 0;
     seasonEpisodesError = null;
 
     if (seasonId === detail.id) {
@@ -356,14 +360,45 @@
     return seasonEpisodesData?.episodes ?? [];
   });
 
-  let orderedStreamingEpisodes = $derived.by(() => {
+  let sortedStreamingEpisodes = $derived.by(() => {
     const list = activeEpisodesList.map((ep, idx) => ({
       ...ep,
       epNum: idx + 1,
       originalIndex: idx,
     }));
-    const sorted = episodeSortAsc ? list : [...list].reverse();
-    return showAllEpisodes ? sorted : sorted.slice(0, 12);
+    return episodeSortAsc ? list : [...list].reverse();
+  });
+
+  let isPaginatedEpisodes = $derived(sortedStreamingEpisodes.length > EPISODE_PAGE_SIZE);
+
+  let episodeRangeBatches = $derived.by(() => {
+    if (!isPaginatedEpisodes) return [];
+    const total = sortedStreamingEpisodes.length;
+    const pageCount = Math.ceil(total / EPISODE_PAGE_SIZE);
+    return Array.from({ length: pageCount }, (_, pageIdx) => {
+      const start = pageIdx * EPISODE_PAGE_SIZE;
+      const end = Math.min(total, start + EPISODE_PAGE_SIZE);
+      const firstEp = sortedStreamingEpisodes[start]?.epNum ?? start + 1;
+      const lastEp = sortedStreamingEpisodes[end - 1]?.epNum ?? end;
+      return {
+        pageIdx,
+        label: firstEp === lastEp ? `EP ${firstEp}` : `EP ${firstEp}–${lastEp}`,
+      };
+    });
+  });
+
+  let safeEpisodePage = $derived(
+    episodeRangeBatches.length > 0
+      ? Math.min(episodePage, episodeRangeBatches.length - 1)
+      : 0
+  );
+
+  let orderedStreamingEpisodes = $derived.by(() => {
+    if (isPaginatedEpisodes) {
+      const start = safeEpisodePage * EPISODE_PAGE_SIZE;
+      return sortedStreamingEpisodes.slice(start, start + EPISODE_PAGE_SIZE);
+    }
+    return showAllEpisodes ? sortedStreamingEpisodes : sortedStreamingEpisodes.slice(0, 12);
   });
 
   let activeEpisodePlayer = $derived.by(() => {
@@ -388,6 +423,12 @@
   function playEpisodeInSite(index: number) {
     activeEpisodeIndex = index;
     activeEmbedId = null;
+    if (isPaginatedEpisodes) {
+      const pos = sortedStreamingEpisodes.findIndex((e) => e.originalIndex === index);
+      if (pos >= 0) {
+        episodePage = Math.floor(pos / EPISODE_PAGE_SIZE);
+      }
+    }
     requestAnimationFrame(() => {
       const el = document.getElementById('detail-episodes-player');
       if (el) {
@@ -1244,7 +1285,10 @@
           {#if activeEpisodesList.length > 1}
             <button
               type="button"
-              onclick={() => (episodeSortAsc = !episodeSortAsc)}
+              onclick={() => {
+                episodeSortAsc = !episodeSortAsc;
+                episodePage = 0;
+              }}
               class="inline-flex items-center gap-2 rounded-xl bg-[#0D1E42]/85 px-4 py-2 text-xs font-semibold text-white backdrop-blur-xl transition-colors hover:bg-[#163066] hover:text-[#38BDF8]"
             >
               <ArrowUpDown class="h-3.5 w-3.5 text-[#38BDF8]" />
@@ -1362,6 +1406,23 @@
           </div>
         </div>
       {:else if orderedStreamingEpisodes.length > 0}
+        {#if isPaginatedEpisodes && episodeRangeBatches.length > 1}
+          <div class="no-scrollbar mt-5 flex items-center gap-2 overflow-x-auto pb-1">
+            {#each episodeRangeBatches as batch (batch.pageIdx)}
+              <button
+                type="button"
+                onclick={() => (episodePage = batch.pageIdx)}
+                class="shrink-0 rounded-xl px-3.5 py-2 font-mono text-[11px] font-bold tracking-wide whitespace-nowrap tabular-nums transition-colors {safeEpisodePage ===
+                batch.pageIdx
+                  ? 'bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white shadow-[0_6px_18px_rgba(14,165,233,0.35)]'
+                  : 'bg-[#0D1E42]/80 text-slate-300 hover:bg-[#163066] hover:text-white'}"
+              >
+                {batch.label}
+              </button>
+            {/each}
+          </div>
+        {/if}
+
         <div class="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-4">
           {#each orderedStreamingEpisodes as ep (`${activeEpisodeSeasonId}-${ep.epNum}-${ep.title}`)}
             {@const isCurrentlyPlaying = activeEpisodeIndex === ep.originalIndex}
@@ -1498,7 +1559,35 @@
           {/each}
         </div>
 
-        {#if activeEpisodesList.length > 12}
+        {#if isPaginatedEpisodes && episodeRangeBatches.length > 1}
+          <div class="mt-6 flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              disabled={safeEpisodePage <= 0}
+              onclick={() => {
+                episodePage = Math.max(0, safeEpisodePage - 1);
+                scrollToEpisodes();
+              }}
+              class="rounded-xl bg-[#0D1E42]/85 px-4 py-2 text-xs font-bold tracking-wide text-white uppercase transition-colors hover:bg-[#163066] hover:text-[#38BDF8] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Prev Range
+            </button>
+            <span class="font-mono text-xs font-semibold text-slate-300 tabular-nums">
+              {episodeRangeBatches[safeEpisodePage]?.label} ({safeEpisodePage + 1} / {episodeRangeBatches.length})
+            </span>
+            <button
+              type="button"
+              disabled={safeEpisodePage >= episodeRangeBatches.length - 1}
+              onclick={() => {
+                episodePage = Math.min(episodeRangeBatches.length - 1, safeEpisodePage + 1);
+                scrollToEpisodes();
+              }}
+              class="rounded-xl bg-[#0D1E42]/85 px-4 py-2 text-xs font-bold tracking-wide text-white uppercase transition-colors hover:bg-[#163066] hover:text-[#38BDF8] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Next Range
+            </button>
+          </div>
+        {:else if activeEpisodesList.length > 12}
           <div class="mt-6 flex justify-center">
             <button
               type="button"

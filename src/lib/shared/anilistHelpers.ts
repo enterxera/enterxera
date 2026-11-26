@@ -29,6 +29,11 @@ export interface RawMediaNode {
   description: string | null;
   season: string | null;
   seasonYear: number | null;
+  startDate?: {
+    year: number | null;
+    month: number | null;
+    day: number | null;
+  } | null;
   episodes: number | null;
   duration: number | null;
   averageScore: number | null;
@@ -125,6 +130,11 @@ export const SUMMARY_FIELDS = `
   description(asHtml: false)
   season
   seasonYear
+  startDate {
+    year
+    month
+    day
+  }
   episodes
   duration
   averageScore

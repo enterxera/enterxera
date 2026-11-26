@@ -138,6 +138,54 @@ function resolveNodeMalId(
   return mapped && mapped > 0 ? mapped : null;
 }
 
+const SEASON_TO_MONTH: Record<string, number> = {
+  WINTER: 1,
+  SPRING: 4,
+  SUMMER: 7,
+  FALL: 10,
+};
+
+function extractEnrichDateHints(opts: {
+  malStartDate?: string | null;
+  malSeason?: string | null;
+  aniStartDate?: { year: number | null; month: number | null; day: number | null } | null;
+  season?: string | null;
+  seasonYear?: number | null;
+}): { startMonth: number | null; startDate: string | null } {
+  const pad2 = (n: number) => String(n).padStart(2, '0');
+
+  let startDate: string | null = null;
+  let startMonth: number | null = null;
+
+  if (opts.malStartDate) {
+    const full = opts.malStartDate.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (full) {
+      startDate = `${full[1]}-${full[2]}-${full[3]}`;
+      startMonth = Number(full[2]);
+    } else {
+      const ym = opts.malStartDate.match(/^(\d{4})-(\d{2})/);
+      if (ym) {
+        startMonth = Number(ym[2]);
+      }
+    }
+  }
+
+  if (!startDate && opts.aniStartDate?.year && opts.aniStartDate?.month) {
+    const day = opts.aniStartDate.day && opts.aniStartDate.day > 0 ? opts.aniStartDate.day : 1;
+    startDate = `${opts.aniStartDate.year}-${pad2(opts.aniStartDate.month)}-${pad2(day)}`;
+    startMonth = opts.aniStartDate.month;
+  }
+
+  if (!startMonth) {
+    const seasonKey = (opts.malSeason || opts.season || '').toUpperCase();
+    if (seasonKey && SEASON_TO_MONTH[seasonKey]) {
+      startMonth = SEASON_TO_MONTH[seasonKey];
+    }
+  }
+
+  return { startMonth, startDate };
+}
+
 export async function fetchHomeFeedFromBrowser(
   onArtworkReady?: (trendingWithArt: AnimeSummary[]) => void
 ): Promise<HomeFeedResponse> {
@@ -1314,20 +1362,37 @@ export async function fetchAnimeDetailFromBrowser(
 
     detail.editorialSynopsis = buildEditorialSynopsis(detail);
 
+    const { startMonth, startDate } = extractEnrichDateHints({
+      malStartDate: malNode?.start_date ?? null,
+      malSeason: malNode?.start_season?.season ?? null,
+      aniStartDate: m?.startDate ?? null,
+      season: base.season,
+      seasonYear: base.seasonYear,
+    });
+    const airedEpisodes =
+      base.nextAiringEpisode?.episode && base.nextAiringEpisode.episode > 1
+        ? base.nextAiringEpisode.episode - 1
+        : null;
+
     // Enrich with 100% TMDB episode stills, clearlogos, backdrops & streaming providers keyed by MAL ID
     try {
       const res = await fetch('/api/enrich/detail', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(7500),
+        signal: AbortSignal.timeout(18000),
         body: JSON.stringify({
           id: malId,
+          anilistId: base.anilistId ?? m?.id ?? null,
           title: base.title,
           romajiTitle: base.romajiTitle,
           format: base.format,
+          status: base.status,
           duration: base.duration,
           episodes: base.episodes,
           seasonYear: base.seasonYear,
+          startMonth,
+          startDate,
+          airedEpisodes,
           streamingEpisodes: baseStreamingLinks,
           externalLinks: m?.externalLinks ?? [],
         }),
@@ -1386,7 +1451,16 @@ export async function fetchSeasonEpisodesFromBrowser(
         status
         episodes
         duration
+        season
         seasonYear
+        startDate {
+          year
+          month
+          day
+        }
+        nextAiringEpisode {
+          episode
+        }
         streamingEpisodes {
           title
           url
@@ -1413,7 +1487,10 @@ export async function fetchSeasonEpisodesFromBrowser(
     status: string | null;
     episodes: number | null;
     duration: number | null;
+    season?: string | null;
     seasonYear?: number | null;
+    startDate?: { year: number | null; month: number | null; day: number | null } | null;
+    nextAiringEpisode?: { episode: number } | null;
     streamingEpisodes?: Array<{
       title: string;
       url: string;
@@ -1426,7 +1503,11 @@ export async function fetchSeasonEpisodesFromBrowser(
     fetch(`/api/mal/anime/${seasonMalId}`, { signal: AbortSignal.timeout(5000) })
       .then(async (r) =>
         r.ok
-          ? ((await r.json()) as { configured?: boolean; summary?: AnimeSummary | null })
+          ? ((await r.json()) as {
+              configured?: boolean;
+              summary?: AnimeSummary | null;
+              node?: RawMalAnimeNode | null;
+            })
           : null
       )
       .catch(() => null),
@@ -1436,6 +1517,7 @@ export async function fetchSeasonEpisodesFromBrowser(
   ]);
 
   const m = aniData.Media;
+  const malNode = malRes?.configured ? malRes.node ?? null : null;
   const malSummary = malRes?.configured ? malRes.summary ?? null : null;
 
   if (!malSummary && !m) {
@@ -1448,13 +1530,27 @@ export async function fetchSeasonEpisodesFromBrowser(
   const status = malSummary?.status || m?.status || 'UNKNOWN';
   const episodes = malSummary?.episodes ?? m?.episodes ?? null;
   const duration = malSummary?.duration ?? m?.duration ?? null;
+  const season = malSummary?.season || m?.season || null;
   const seasonYear = malSummary?.seasonYear ?? m?.seasonYear ?? null;
+  const { startMonth, startDate } = extractEnrichDateHints({
+    malStartDate: malNode?.start_date ?? null,
+    malSeason: malNode?.start_season?.season ?? null,
+    aniStartDate: m?.startDate ?? null,
+    season,
+    seasonYear,
+  });
+  const airedEpisodes =
+    m?.nextAiringEpisode?.episode && m.nextAiringEpisode.episode > 1
+      ? m.nextAiringEpisode.episode - 1
+      : null;
 
   const res = await fetch('/api/enrich/episodes', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(18000),
     body: JSON.stringify({
       id: seasonMalId,
+      anilistId: m?.id ?? null,
       title: resolvedTitle,
       romajiTitle,
       format,
@@ -1462,6 +1558,9 @@ export async function fetchSeasonEpisodesFromBrowser(
       episodes,
       duration,
       seasonYear,
+      startMonth,
+      startDate,
+      airedEpisodes,
       siteUrl: `https://myanimelist.net/anime/${seasonMalId}`,
       streamingEpisodes: (m?.streamingEpisodes ?? []).map((ep) => ({
         ...ep,
