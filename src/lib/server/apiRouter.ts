@@ -1947,7 +1947,7 @@ async function resolveFromPipedBase(
   try {
     const pipedRes = await fetch(`${baseUrl}/streams/${encodeURIComponent(videoId)}`, {
       headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(4500),
+      signal: AbortSignal.timeout(extraAllowedHost ? 12000 : 4500),
     });
     if (!pipedRes.ok) return null;
     const pipedJson = (await pipedRes.json()) as {
@@ -1964,9 +1964,12 @@ async function resolveFromPipedBase(
     const muxedMp4 = streams
       .filter((s) => s.url && !s.videoOnly && s.mimeType?.includes('mp4'))
       .sort((a, b) => (b.bitrate ?? 0) - (a.bitrate ?? 0))[0]?.url;
-    const rawStreamUrl =
+    let rawStreamUrl =
       muxedMp4 || (typeof pipedJson.hls === 'string' && pipedJson.hls ? pipedJson.hls : null);
     if (!rawStreamUrl) return null;
+    if (rawStreamUrl.startsWith('/')) {
+      rawStreamUrl = `${baseUrl}${rawStreamUrl}`;
+    }
     return toCloudflareMediaUrl(rawStreamUrl, extraAllowedHost);
   } catch {
     return null;
@@ -2136,60 +2139,17 @@ export async function handleApiRequest(
 
     // 1. Optional custom override if SG_YOUTUBE_PROXY_URL happens to be set
     if (optionalProxyBase) {
-      const customPiped = await resolveFromPipedBase(optionalProxyBase, videoId, extraAllowedHost);
-      if (customPiped) {
-        const payload: SingaporeStreamResponse = {
-          videoId,
-          configured: true,
-          via: 'piped',
-          streamUrl: customPiped,
-          embedUrl: null,
-          fallbackYoutubeUrl,
-        };
-        setCached(cacheKey, payload, 20 * 60 * 1000);
-        await setEdgeCachedJson(cacheKey, payload, 20 * 60, waitUntil);
-        return jsonResponse(payload);
-      }
+      let isCustomEnterXEraRelay = false;
 
-      try {
-        const invRes = await fetch(
-          `${optionalProxyBase}/api/v1/videos/${encodeURIComponent(videoId)}`,
-          {
-            headers: { Accept: 'application/json' },
-            signal: AbortSignal.timeout(4500),
-          }
-        );
-        if (invRes.ok) {
-          const invJson = (await invRes.json()) as {
-            formatStreams?: Array<{ url?: string; type?: string }>;
-          };
-          const streams = Array.isArray(invJson.formatStreams) ? invJson.formatStreams : [];
-          const mp4 = [...streams]
-            .reverse()
-            .find((s) => s.url && (!s.type || s.type.includes('mp4')))?.url;
-          const payload: SingaporeStreamResponse = {
-            videoId,
-            configured: true,
-            via: 'invidious',
-            streamUrl: mp4 ? toCloudflareMediaUrl(mp4, extraAllowedHost) : null,
-            embedUrl: `${optionalProxyBase}/embed/${encodeURIComponent(videoId)}?autoplay=1&local=true`,
-            fallbackYoutubeUrl,
-          };
-          setCached(cacheKey, payload, 20 * 60 * 1000);
-          await setEdgeCachedJson(cacheKey, payload, 20 * 60, waitUntil);
-          return jsonResponse(payload);
-        }
-      } catch {
-        // Fall through to custom JSON relay
-      }
-
+      // 1a. Try custom JSON relay (?v=VIDEO_ID) first so Railway sg-relay resolves in 1 request
       try {
         const relayUrl = new URL(optionalProxyBase);
         relayUrl.searchParams.set('v', videoId);
         const relayRes = await fetch(relayUrl.toString(), {
           headers: { Accept: 'application/json' },
-          signal: AbortSignal.timeout(8000),
+          signal: AbortSignal.timeout(12000),
         });
+        isCustomEnterXEraRelay = relayRes.headers.get('x-enterxera-relay') === '1';
         if (relayRes.ok && relayRes.headers.get('content-type')?.includes('application/json')) {
           const relayJson = (await relayRes.json()) as {
             streamUrl?: string | null;
@@ -2214,7 +2174,56 @@ export async function handleApiRequest(
           }
         }
       } catch {
-        // Fall through to built-in Cloudflare resolver
+        // Fall through to Piped / Invidious probes if custom JSON endpoint didn't answer
+      }
+
+      if (!isCustomEnterXEraRelay) {
+        const customPiped = await resolveFromPipedBase(optionalProxyBase, videoId, extraAllowedHost);
+        if (customPiped) {
+          const payload: SingaporeStreamResponse = {
+            videoId,
+            configured: true,
+            via: 'piped',
+            streamUrl: customPiped,
+            embedUrl: null,
+            fallbackYoutubeUrl,
+          };
+          setCached(cacheKey, payload, 20 * 60 * 1000);
+          await setEdgeCachedJson(cacheKey, payload, 20 * 60, waitUntil);
+          return jsonResponse(payload);
+        }
+
+        try {
+          const invRes = await fetch(
+            `${optionalProxyBase}/api/v1/videos/${encodeURIComponent(videoId)}`,
+            {
+              headers: { Accept: 'application/json' },
+              signal: AbortSignal.timeout(4500),
+            }
+          );
+          if (invRes.ok) {
+            const invJson = (await invRes.json()) as {
+              formatStreams?: Array<{ url?: string; type?: string }>;
+            };
+            const streams = Array.isArray(invJson.formatStreams) ? invJson.formatStreams : [];
+            const mp4 = [...streams]
+              .reverse()
+              .find((s) => s.url && (!s.type || s.type.includes('mp4')))?.url;
+            const payload: SingaporeStreamResponse = {
+              videoId,
+              configured: true,
+              via: 'invidious',
+              streamUrl: mp4 ? toCloudflareMediaUrl(mp4, extraAllowedHost) : null,
+              embedUrl: `${optionalProxyBase}/embed/${encodeURIComponent(videoId)}?autoplay=1&local=true`,
+              fallbackYoutubeUrl,
+            };
+            setCached(cacheKey, payload, 20 * 60 * 1000);
+            await setEdgeCachedJson(cacheKey, payload, 20 * 60, waitUntil);
+            return jsonResponse(payload);
+          }
+        } catch {
+          // Fall through to built-in Cloudflare resolver
+        }
       }
     }
 
