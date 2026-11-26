@@ -132,97 +132,107 @@ export async function fetchHomeFeedFromBrowser(
   const cached = getClientCached<HomeFeedResponse>(cacheKey);
   if (cached) return cached;
 
-  const query = `
-    query HomeFeed {
-      trending: Page(page: 1, perPage: 10) {
-        media(type: ANIME, isAdult: false, sort: TRENDING_DESC) {
-          ${SUMMARY_FIELDS}
+  const existing = inflightRequests.get(cacheKey);
+  if (existing) return existing as Promise<HomeFeedResponse>;
+
+  const promise = (async (): Promise<HomeFeedResponse> => {
+    const query = `
+      query HomeFeed {
+        trending: Page(page: 1, perPage: 10) {
+          media(type: ANIME, isAdult: false, sort: TRENDING_DESC) {
+            ${SUMMARY_FIELDS}
+          }
+        }
+        simulcasts: Page(page: 1, perPage: 16) {
+          media(type: ANIME, isAdult: false, status: RELEASING, sort: POPULARITY_DESC) {
+            ${SUMMARY_FIELDS}
+          }
+        }
+        topRated: Page(page: 1, perPage: 16) {
+          media(type: ANIME, isAdult: false, sort: SCORE_DESC) {
+            ${SUMMARY_FIELDS}
+          }
+        }
+        upcoming: Page(page: 1, perPage: 12) {
+          media(type: ANIME, isAdult: false, status: NOT_YET_RELEASED, sort: POPULARITY_DESC) {
+            ${SUMMARY_FIELDS}
+          }
         }
       }
-      simulcasts: Page(page: 1, perPage: 16) {
-        media(type: ANIME, isAdult: false, status: RELEASING, sort: POPULARITY_DESC) {
-          ${SUMMARY_FIELDS}
+    `;
+
+    const data = await queryAniListBrowser<{
+      trending: { media: RawMediaNode[] };
+      simulcasts: { media: RawMediaNode[] };
+      topRated: { media: RawMediaNode[] };
+      upcoming: { media: RawMediaNode[] };
+    }>(query);
+
+    const trendingBase = data.trending.media.map(normalizeSummary);
+    let finalTrending = trendingBase;
+
+    // Wait for TMDB/AniZip real posters, backdrops & title logos before revealing Home Hero
+    // so fallback text titles & AniList covers only appear if real artwork is unavailable.
+    if (trendingBase.length > 0) {
+      try {
+        const res = await fetch('/api/enrich/artwork', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: AbortSignal.timeout(7500),
+          body: JSON.stringify({
+            items: trendingBase.map((item) => ({
+              id: item.id,
+              title: item.title,
+              format: item.format,
+              romajiTitle: item.romajiTitle,
+            })),
+          }),
+        });
+        if (res.ok) {
+          const json = (await res.json()) as {
+            artwork?: Record<
+              string,
+              {
+                titleLogo: string | null;
+                heroBackdrop: string | null;
+                bannerSrcSet: string | null;
+                heroPoster: string | null;
+              }
+            >;
+          };
+          if (json.artwork) {
+            finalTrending = trendingBase.map((item) => {
+              const art = json.artwork?.[String(item.id)];
+              if (!art) return item;
+              return {
+                ...item,
+                titleLogo: art.titleLogo ?? item.titleLogo ?? null,
+                bannerImage: art.heroBackdrop || item.bannerImage,
+                bannerSrcSet: art.bannerSrcSet ?? item.bannerSrcSet ?? null,
+                heroPoster: art.heroPoster || item.coverImage,
+              };
+            });
+          }
         }
-      }
-      topRated: Page(page: 1, perPage: 16) {
-        media(type: ANIME, isAdult: false, sort: SCORE_DESC) {
-          ${SUMMARY_FIELDS}
-        }
-      }
-      upcoming: Page(page: 1, perPage: 12) {
-        media(type: ANIME, isAdult: false, status: NOT_YET_RELEASED, sort: POPULARITY_DESC) {
-          ${SUMMARY_FIELDS}
-        }
+      } catch {
+        // Non-fatal fallback: use AniList banner/cover only when enrichment fails or times out
       }
     }
-  `;
 
-  const data = await queryAniListBrowser<{
-    trending: { media: RawMediaNode[] };
-    simulcasts: { media: RawMediaNode[] };
-    topRated: { media: RawMediaNode[] };
-    upcoming: { media: RawMediaNode[] };
-  }>(query);
+    const payload: HomeFeedResponse = {
+      trending: finalTrending,
+      simulcasts: data.simulcasts.media.map(normalizeSummary),
+      topRated: data.topRated.media.map(normalizeSummary),
+      upcoming: data.upcoming.media.map(normalizeSummary),
+      source: 'EnterXEra Live Anime Feed',
+    };
 
-  const trendingBase = data.trending.media.map(normalizeSummary);
-  const payload: HomeFeedResponse = {
-    trending: trendingBase,
-    simulcasts: data.simulcasts.media.map(normalizeSummary),
-    topRated: data.topRated.media.map(normalizeSummary),
-    upcoming: data.upcoming.media.map(normalizeSummary),
-    source: 'EnterXEra Live Anime Feed',
-  };
+    onArtworkReady?.(finalTrending);
+    return setClientCached(cacheKey, payload);
+  })().finally(() => inflightRequests.delete(cacheKey));
 
-  setClientCached(cacheKey, payload);
-
-  // Enrich trending hero artwork/clearlogos via server TMDB/AniZip endpoint in background
-  if (trendingBase.length > 0) {
-    fetch('/api/enrich/artwork', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        items: trendingBase.map((item) => ({
-          id: item.id,
-          title: item.title,
-          format: item.format,
-          romajiTitle: item.romajiTitle,
-        })),
-      }),
-    })
-      .then(async (res) => {
-        if (!res.ok) return;
-        const json = (await res.json()) as {
-          artwork?: Record<
-            string,
-            {
-              titleLogo: string | null;
-              heroBackdrop: string | null;
-              bannerSrcSet: string | null;
-              heroPoster: string | null;
-            }
-          >;
-        };
-        if (!json.artwork) return;
-        const enrichedTrending = trendingBase.map((item) => {
-          const art = json.artwork?.[String(item.id)];
-          if (!art) return item;
-          return {
-            ...item,
-            titleLogo: art.titleLogo ?? item.titleLogo ?? null,
-            bannerImage: art.heroBackdrop || item.bannerImage,
-            bannerSrcSet: art.bannerSrcSet ?? item.bannerSrcSet ?? null,
-            heroPoster: art.heroPoster || item.coverImage,
-          };
-        });
-        setClientCached(cacheKey, { ...payload, trending: enrichedTrending });
-        onArtworkReady?.(enrichedTrending);
-      })
-      .catch(() => {
-        // Non-fatal: AniList banner/cover already renders cleanly
-      });
-  }
-
-  return payload;
+  inflightRequests.set(cacheKey, promise);
+  return promise;
 }
 
 export async function fetchScheduleFromBrowser(): Promise<AiringScheduleItem[]> {
@@ -756,260 +766,266 @@ export async function fetchAnimeDetailFromBrowser(
   const cached = getClientCached<AnimeDetail>(cacheKey);
   if (cached) return cached;
 
-  const query = `
-    query AnimeDetail($id: Int!) {
-      Media(id: $id, type: ANIME, isAdult: false) {
-        ${SUMMARY_FIELDS}
-        tags {
-          name
-          rank
-          isMediaSpoiler
-        }
-        trailer {
-          id
-          site
-          thumbnail
-        }
-        staff(perPage: 12, sort: RELEVANCE) {
-          edges {
-            role
-            node {
-              id
-              name {
-                full
-                native
+  const existing = inflightRequests.get(cacheKey);
+  if (existing) return existing as Promise<AnimeDetail>;
+
+  const promise = (async (): Promise<AnimeDetail> => {
+    const query = `
+      query AnimeDetail($id: Int!) {
+        Media(id: $id, type: ANIME, isAdult: false) {
+          ${SUMMARY_FIELDS}
+          tags {
+            name
+            rank
+            isMediaSpoiler
+          }
+          trailer {
+            id
+            site
+            thumbnail
+          }
+          staff(perPage: 12, sort: RELEVANCE) {
+            edges {
+              role
+              node {
+                id
+                name {
+                  full
+                  native
+                }
               }
             }
           }
-        }
-        characters(perPage: 12, sort: ROLE) {
-          edges {
-            role
-            node {
-              id
-              name {
-                full
-                native
+          characters(perPage: 12, sort: ROLE) {
+            edges {
+              role
+              node {
+                id
+                name {
+                  full
+                  native
+                }
+                image {
+                  medium
+                }
               }
-              image {
-                medium
-              }
-            }
-            voiceActors(language: JAPANESE, sort: RELEVANCE) {
-              id
-              name {
-                full
-                native
-              }
-              image {
-                medium
-              }
-            }
-          }
-        }
-        relations {
-          edges {
-            relationType
-            node {
-              id
-              type
-              isAdult
-              title {
-                english
-                romaji
-              }
-              format
-              episodes
-              coverImage {
-                large
+              voiceActors(language: JAPANESE, sort: RELEVANCE) {
+                id
+                name {
+                  full
+                  native
+                }
+                image {
+                  medium
+                }
               }
             }
           }
-        }
-        streamingEpisodes {
-          title
-          thumbnail
-          url
-          site
-        }
-        externalLinks {
-          id
-          url
-          site
-          type
-          language
-          color
-          icon
-        }
-        recommendations(perPage: 12, sort: RATING_DESC) {
-          nodes {
-            mediaRecommendation {
-              ${SUMMARY_FIELDS}
+          relations {
+            edges {
+              relationType
+              node {
+                id
+                type
+                isAdult
+                title {
+                  english
+                  romaji
+                }
+                format
+                episodes
+                coverImage {
+                  large
+                }
+              }
+            }
+          }
+          streamingEpisodes {
+            title
+            thumbnail
+            url
+            site
+          }
+          externalLinks {
+            id
+            url
+            site
+            type
+            language
+            color
+            icon
+          }
+          recommendations(perPage: 12, sort: RATING_DESC) {
+            nodes {
+              mediaRecommendation {
+                ${SUMMARY_FIELDS}
+              }
             }
           }
         }
       }
-    }
-  `;
+    `;
 
-  interface RawDetailNode extends RawMediaNode {
-    tags?: Array<{ name: string; rank: number; isMediaSpoiler: boolean }>;
-    trailer?: { id: string; site: string; thumbnail: string | null } | null;
-    staff?: {
-      edges?: Array<{
-        role: string;
-        node: { id: number; name: { full: string; native: string | null } };
-      }>;
-    };
-    characters?: {
-      edges?: Array<{
-        role: string;
-        node: {
-          id: number;
-          name: { full: string; native: string | null };
-          image?: { medium: string | null };
-        };
-        voiceActors?: Array<{
-          id: number;
-          name: { full: string; native: string | null };
-          image?: { medium: string | null };
+    interface RawDetailNode extends RawMediaNode {
+      tags?: Array<{ name: string; rank: number; isMediaSpoiler: boolean }>;
+      trailer?: { id: string; site: string; thumbnail: string | null } | null;
+      staff?: {
+        edges?: Array<{
+          role: string;
+          node: { id: number; name: { full: string; native: string | null } };
         }>;
-      }>;
-    };
-    relations?: {
-      edges?: Array<{
-        relationType: string;
-        node: {
-          id: number;
-          type: string;
-          isAdult: boolean;
-          title: { english: string | null; romaji: string };
-          format: string | null;
-          episodes: number | null;
-          coverImage?: { large: string | null };
-        };
-      }>;
-    };
-    streamingEpisodes?: Array<{
-      title: string;
-      thumbnail: string | null;
-      url: string;
-      site: string;
-    }>;
-    externalLinks?: RawExternalLinkData[];
-    recommendations?: {
-      nodes?: Array<{
-        mediaRecommendation: RawMediaNode | null;
-      }>;
-    };
-  }
-
-  const data = await queryAniListBrowser<{ Media: RawDetailNode | null }>(query, { id: mediaId });
-  if (!data.Media) {
-    throw new Error('Anime series not found');
-  }
-
-  const m = data.Media;
-  const base = normalizeSummary(m);
-
-  const detail: AnimeDetail = {
-    ...base,
-    titleLogo: null,
-    bannerSrcSet: null,
-    heroPoster: base.coverImage,
-    tags: (m.tags ?? [])
-      .filter((t) => !t.isMediaSpoiler)
-      .slice(0, 8)
-      .map((t) => ({ name: t.name, rank: t.rank })),
-    trailer: m.trailer ?? null,
-    staff: (m.staff?.edges ?? []).map((edge) => ({
-      id: edge.node.id,
-      role: edge.role,
-      name: edge.node.name.full,
-      nativeName: edge.node.name.native ?? null,
-    })),
-    characters: (m.characters?.edges ?? []).map((edge) => {
-      const va = edge.voiceActors?.[0];
-      return {
-        characterId: edge.node.id,
-        characterName: edge.node.name.full,
-        characterNative: edge.node.name.native ?? null,
-        characterImage: edge.node.image?.medium ?? null,
-        role: edge.role,
-        voiceActorName: va?.name.full ?? null,
-        voiceActorNative: va?.name.native ?? null,
-        voiceActorImage: va?.image?.medium ?? null,
       };
-    }),
-    relations: (m.relations?.edges ?? [])
-      .filter((edge) => edge.node.type === 'ANIME' && !edge.node.isAdult)
-      .slice(0, 12)
-      .map((edge) => ({
+      characters?: {
+        edges?: Array<{
+          role: string;
+          node: {
+            id: number;
+            name: { full: string; native: string | null };
+            image?: { medium: string | null };
+          };
+          voiceActors?: Array<{
+            id: number;
+            name: { full: string; native: string | null };
+            image?: { medium: string | null };
+          }>;
+        }>;
+      };
+      relations?: {
+        edges?: Array<{
+          relationType: string;
+          node: {
+            id: number;
+            type: string;
+            isAdult: boolean;
+            title: { english: string | null; romaji: string };
+            format: string | null;
+            episodes: number | null;
+            coverImage?: { large: string | null };
+          };
+        }>;
+      };
+      streamingEpisodes?: Array<{
+        title: string;
+        thumbnail: string | null;
+        url: string;
+        site: string;
+      }>;
+      externalLinks?: RawExternalLinkData[];
+      recommendations?: {
+        nodes?: Array<{
+          mediaRecommendation: RawMediaNode | null;
+        }>;
+      };
+    }
+
+    const data = await queryAniListBrowser<{ Media: RawDetailNode | null }>(query, { id: mediaId });
+    if (!data.Media) {
+      throw new Error('Anime series not found');
+    }
+
+    const m = data.Media;
+    const base = normalizeSummary(m);
+
+    const detail: AnimeDetail = {
+      ...base,
+      titleLogo: null,
+      bannerSrcSet: null,
+      heroPoster: base.coverImage,
+      tags: (m.tags ?? [])
+        .filter((t) => !t.isMediaSpoiler)
+        .slice(0, 8)
+        .map((t) => ({ name: t.name, rank: t.rank })),
+      trailer: m.trailer ?? null,
+      staff: (m.staff?.edges ?? []).map((edge) => ({
         id: edge.node.id,
-        relationType: edge.relationType.replace(/_/g, ' '),
-        title: edge.node.title.english || edge.node.title.romaji,
-        format: edge.node.format ?? null,
-        episodes: edge.node.episodes ?? null,
-        coverImage: edge.node.coverImage?.large ?? null,
+        role: edge.role,
+        name: edge.node.name.full,
+        nativeName: edge.node.name.native ?? null,
       })),
-    streamingEpisodes: m.streamingEpisodes ?? [],
-    streamingProviders: [],
-    recommendations: (m.recommendations?.nodes ?? [])
-      .map((n) => n.mediaRecommendation)
-      .filter((rec): rec is RawMediaNode => Boolean(rec))
-      .map(normalizeSummary),
-  };
-
-  detail.editorialSynopsis = buildEditorialSynopsis(detail);
-
-  // Enrich TMDB/AniZip artwork + YouTube/free streaming providers via server endpoint (no AniList call on server!)
-  const enrichPromise = fetch('/api/enrich/detail', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      id: m.id,
-      title: base.title,
-      romajiTitle: base.romajiTitle,
-      format: base.format,
-      duration: base.duration,
-      episodes: base.episodes,
+      characters: (m.characters?.edges ?? []).map((edge) => {
+        const va = edge.voiceActors?.[0];
+        return {
+          characterId: edge.node.id,
+          characterName: edge.node.name.full,
+          characterNative: edge.node.name.native ?? null,
+          characterImage: edge.node.image?.medium ?? null,
+          role: edge.role,
+          voiceActorName: va?.name.full ?? null,
+          voiceActorNative: va?.name.native ?? null,
+          voiceActorImage: va?.image?.medium ?? null,
+        };
+      }),
+      relations: (m.relations?.edges ?? [])
+        .filter((edge) => edge.node.type === 'ANIME' && !edge.node.isAdult)
+        .slice(0, 12)
+        .map((edge) => ({
+          id: edge.node.id,
+          relationType: edge.relationType.replace(/_/g, ' '),
+          title: edge.node.title.english || edge.node.title.romaji,
+          format: edge.node.format ?? null,
+          episodes: edge.node.episodes ?? null,
+          coverImage: edge.node.coverImage?.large ?? null,
+        })),
       streamingEpisodes: m.streamingEpisodes ?? [],
-      externalLinks: m.externalLinks ?? [],
-    }),
-  })
-    .then(async (res) => {
-      if (!res.ok) return null;
-      const enriched = (await res.json()) as {
-        titleLogo: string | null;
-        heroBackdrop: string | null;
-        bannerSrcSet: string | null;
-        heroPoster: string | null;
-        streamingProviders: StreamingProviderItem[];
-        streamingEpisodes: StreamingEpisodeItem[];
-      };
-      const merged: AnimeDetail = {
-        ...detail,
-        titleLogo: enriched.titleLogo ?? null,
-        bannerImage: enriched.heroBackdrop || detail.bannerImage,
-        bannerSrcSet: enriched.bannerSrcSet ?? null,
-        heroPoster: enriched.heroPoster || detail.coverImage,
-        streamingProviders: enriched.streamingProviders,
-        streamingEpisodes: enriched.streamingEpisodes,
-      };
-      setClientCached(cacheKey, merged);
-      onEnriched?.(merged);
-      return merged;
-    })
-    .catch(() => null);
+      streamingProviders: [],
+      recommendations: (m.recommendations?.nodes ?? [])
+        .map((n) => n.mediaRecommendation)
+        .filter((rec): rec is RawMediaNode => Boolean(rec))
+        .map(normalizeSummary),
+    };
 
-  // Wait up to a brief moment for enrichment OR return immediately if callbacks handle progressive update
-  if (onEnriched) {
-    void enrichPromise;
-    return detail;
-  }
+    detail.editorialSynopsis = buildEditorialSynopsis(detail);
 
-  const enriched = await enrichPromise;
-  return enriched ?? detail;
+    // Always wait for TMDB/AniZip artwork + providers before ending loading skeleton
+    // so fallback text titles & basic covers only appear when real artwork isn't available.
+    try {
+      const res = await fetch('/api/enrich/detail', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(7500),
+        body: JSON.stringify({
+          id: m.id,
+          title: base.title,
+          romajiTitle: base.romajiTitle,
+          format: base.format,
+          duration: base.duration,
+          episodes: base.episodes,
+          streamingEpisodes: m.streamingEpisodes ?? [],
+          externalLinks: m.externalLinks ?? [],
+        }),
+      });
+      if (res.ok) {
+        const enriched = (await res.json()) as {
+          titleLogo: string | null;
+          heroBackdrop: string | null;
+          bannerSrcSet: string | null;
+          heroPoster: string | null;
+          streamingProviders: StreamingProviderItem[];
+          streamingEpisodes: StreamingEpisodeItem[];
+        };
+        const merged: AnimeDetail = {
+          ...detail,
+          titleLogo: enriched.titleLogo ?? null,
+          bannerImage: enriched.heroBackdrop || detail.bannerImage,
+          bannerSrcSet: enriched.bannerSrcSet ?? null,
+          heroPoster: enriched.heroPoster || detail.coverImage,
+          streamingProviders: enriched.streamingProviders,
+          streamingEpisodes: enriched.streamingEpisodes,
+        };
+        setClientCached(cacheKey, merged);
+        onEnriched?.(merged);
+        return merged;
+      }
+    } catch {
+      // Non-fatal fallback: use base AniList detail when enrichment fails or times out
+    }
+
+    onEnriched?.(detail);
+    return setClientCached(cacheKey, detail, 60 * 1000);
+  })().finally(() => inflightRequests.delete(cacheKey));
+
+  inflightRequests.set(cacheKey, promise);
+  return promise;
 }
 
 export async function fetchSeasonEpisodesFromBrowser(
@@ -1412,14 +1428,17 @@ export async function fetchReleasesViaBrowserAniList(
       : null;
   });
 
+  let finalItems = items;
+
   if (enrichPayload.some(Boolean)) {
-    fetch('/api/enrich/release-episodes', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ requests: enrichPayload }),
-    })
-      .then(async (res) => {
-        if (!res.ok) return;
+    try {
+      const res = await fetch('/api/enrich/release-episodes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(7500),
+        body: JSON.stringify({ requests: enrichPayload }),
+      });
+      if (res.ok) {
         const json = (await res.json()) as {
           enrichments?: Array<{
             episodeTitle: string | null;
@@ -1427,28 +1446,30 @@ export async function fetchReleasesViaBrowserAniList(
             isEpisodeStill: boolean;
           }>;
         };
-        if (!json.enrichments) return;
-        const enrichedItems = items.map((it, idx) => {
-          const ep = json.enrichments?.[idx];
-          if (!ep) return it;
-          return {
-            ...it,
-            episodeTitle: ep.episodeTitle ?? it.episodeTitle,
-            episodeThumbnail: ep.episodeThumbnail ?? it.episodeThumbnail,
-            isEpisodeStill: ep.isEpisodeStill,
-          };
-        });
-        onEpisodeStillsReady?.({
-          ...initialResponse,
-          items: enrichedItems,
-        });
-      })
-      .catch(() => {
-        // Non-fatal: release cards already show anime artwork
-      });
+        if (json.enrichments) {
+          finalItems = items.map((it, idx) => {
+            const ep = json.enrichments?.[idx];
+            if (!ep) return it;
+            return {
+              ...it,
+              episodeTitle: ep.episodeTitle ?? it.episodeTitle,
+              episodeThumbnail: ep.episodeThumbnail ?? it.episodeThumbnail,
+              isEpisodeStill: ep.isEpisodeStill,
+            };
+          });
+        }
+      }
+    } catch {
+      // Non-fatal fallback: show series banner/cover only when episode enrichment fails or times out
+    }
   }
 
-  return initialResponse;
+  const finalResponse: NewReleasesResponse = {
+    ...initialResponse,
+    items: finalItems,
+  };
+  onEpisodeStillsReady?.(finalResponse);
+  return finalResponse;
 }
 
 export async function fetchRegionStatus(): Promise<RegionStatusResponse> {

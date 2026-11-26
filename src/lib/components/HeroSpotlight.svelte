@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Bookmark, Check, ChevronLeft, ChevronRight, Play } from 'lucide-svelte';
   import { fade, fly } from 'svelte/transition';
+  import { watchImg } from '../utils/imgAction';
   import { splitTitleSeasonPart } from '../utils/titleLogo';
   import type { AnimeSummary } from '../../types/anilist';
 
@@ -16,7 +17,11 @@
 
   let activeIndex = $state(0);
   let imageFailed = $state<Record<number, boolean>>({});
+  let imageLoaded = $state<Record<number, boolean>>({});
   let logoFailed = $state<Record<number, boolean>>({});
+  let logoLoaded = $state<Record<number, boolean>>({});
+  let thumbFailed = $state<Record<number, boolean>>({});
+  let thumbLoaded = $state<Record<number, boolean>>({});
 
   let heroWorks = $derived(featuredWorks.slice(0, 10));
   let currentWork = $derived(heroWorks[activeIndex] ?? heroWorks[0]);
@@ -90,7 +95,7 @@
 </script>
 
 <section id="top" class="relative w-full overflow-hidden bg-[#040814]">
-  {#if loading && featuredWorks.length === 0}
+  {#if loading || featuredWorks.length === 0}
     <div class="relative flex min-h-[620px] w-full items-end bg-[#081024] px-6 pt-28 pb-14 lg:min-h-[680px] lg:px-10">
       <div class="mx-auto w-full max-w-[1440px] space-y-4">
         <div class="h-4 w-48 animate-pulse rounded bg-sky-300/15"></div>
@@ -102,14 +107,23 @@
   {:else if currentWork}
     <div class="relative min-h-[620px] w-full lg:min-h-[680px]">
       {#key currentWork.id}
+        {@const bannerSrc = currentWork.bannerImage || currentWork.heroPoster || currentWork.coverImage}
         <div
           in:fade={{ duration: 480 }}
           out:fade={{ duration: 280 }}
-          class="absolute inset-0 overflow-hidden"
+          class="absolute inset-0 overflow-hidden bg-[#040814]"
         >
-          {#if !imageFailed[currentWork.id] && (currentWork.bannerImage || currentWork.heroPoster || currentWork.coverImage)}
+          {#if !imageFailed[currentWork.id] && bannerSrc}
+            {#if !imageLoaded[currentWork.id]}
+              <div class="absolute inset-0 animate-pulse bg-[#081228]"></div>
+            {/if}
             <img
-              src={currentWork.bannerImage || currentWork.heroPoster || currentWork.coverImage || ''}
+              use:watchImg={{
+                src: bannerSrc,
+                onLoad: () => (imageLoaded[currentWork.id] = true),
+                onError: () => (imageFailed[currentWork.id] = true),
+              }}
+              src={bannerSrc}
               srcset={currentWork.bannerImage && currentWork.bannerSrcSet ? currentWork.bannerSrcSet : undefined}
               sizes="100vw"
               fetchpriority={activeIndex === 0 ? 'high' : 'auto'}
@@ -117,8 +131,7 @@
               alt={`${currentWork.title} banner`}
               decoding="async"
               referrerpolicy="no-referrer"
-              onerror={() => (imageFailed[currentWork.id] = true)}
-              class="animate-ken-burns gpu-layer h-full w-full object-cover object-center"
+              class="animate-ken-burns gpu-layer h-full w-full object-cover object-center transition-opacity duration-300 {imageLoaded[currentWork.id] ? 'opacity-100' : 'opacity-0'}"
             />
           {:else}
             <div
@@ -161,13 +174,22 @@
               {#if currentWork.titleLogo && !logoFailed[currentWork.id]}
                 <div in:fly={{ y: 16, duration: 360, delay: 90 }} class="mt-4">
                   <h1 class="sr-only">{currentWork.title}</h1>
-                  <img
-                    src={currentWork.titleLogo}
-                    alt={`${currentWork.title} official English title logo`}
-                    referrerpolicy="no-referrer"
-                    onerror={() => (logoFailed[currentWork.id] = true)}
-                    class="exe-carved-logo gpu-layer max-h-28 w-auto max-w-[300px] object-contain object-left sm:max-h-36 sm:max-w-[440px]"
-                  />
+                  <div class="relative min-h-[64px]">
+                    {#if !logoLoaded[currentWork.id]}
+                      <div class="h-16 w-64 max-w-full animate-pulse rounded-xl bg-sky-300/15 sm:h-24 sm:w-80"></div>
+                    {/if}
+                    <img
+                      use:watchImg={{
+                        src: currentWork.titleLogo,
+                        onLoad: () => (logoLoaded[currentWork.id] = true),
+                        onError: () => (logoFailed[currentWork.id] = true),
+                      }}
+                      src={currentWork.titleLogo}
+                      alt=""
+                      referrerpolicy="no-referrer"
+                      class="exe-carved-logo gpu-layer max-h-28 w-auto max-w-[300px] object-contain object-left transition-opacity duration-200 sm:max-h-36 sm:max-w-[440px] {logoLoaded[currentWork.id] ? 'opacity-100' : 'absolute inset-0 opacity-0'}"
+                    />
+                  </div>
                   {#if titleParts?.seasonPart}
                     <div class="mt-2.5 flex items-center gap-2.5">
                       <span
@@ -281,6 +303,7 @@
 
             <div class="flex w-full items-center gap-2 overflow-x-auto pb-1 lg:grid lg:w-auto lg:grid-cols-5 lg:gap-2 lg:overflow-visible lg:pb-0">
               {#each heroWorks as slide, idx (slide.id)}
+                {@const thumbSrc = slide.heroPoster || slide.coverImage}
                 <button
                   type="button"
                   onclick={() => (activeIndex = idx)}
@@ -290,16 +313,31 @@
                     ? 'scale-105 opacity-100 shadow-[0_8px_24px_rgba(14,165,233,0.45)] ring-2 ring-[#22D3EE]'
                     : 'opacity-55 hover:opacity-90'}"
                 >
-                  <div class="aspect-[3/4] w-full bg-[#0A1428]">
-                    {#if slide.heroPoster || slide.coverImage}
+                  <div class="relative aspect-[3/4] w-full bg-[#0A1428]">
+                    {#if thumbSrc && !thumbFailed[slide.id]}
+                      {#if !thumbLoaded[slide.id]}
+                        <div class="absolute inset-0 animate-pulse bg-sky-300/15"></div>
+                      {/if}
                       <img
-                        src={slide.heroPoster || slide.coverImage || ''}
-                        alt={slide.title}
+                        use:watchImg={{
+                          src: thumbSrc,
+                          onLoad: () => (thumbLoaded[slide.id] = true),
+                          onError: () => (thumbFailed[slide.id] = true),
+                        }}
+                        src={thumbSrc}
+                        alt=""
                         loading="eager"
                         decoding="async"
                         referrerpolicy="no-referrer"
-                        class="h-full w-full object-cover"
+                        class="h-full w-full object-cover transition-opacity duration-200 {thumbLoaded[slide.id] ? 'opacity-100' : 'opacity-0'}"
                       />
+                    {:else}
+                      <div
+                        class="flex h-full w-full items-center justify-center p-1 text-center text-[9px] font-bold text-white/80"
+                        style={`background: linear-gradient(155deg, ${slide.coverColor || '#1D4ED8'}, #060E20);`}
+                      >
+                        #{idx + 1}
+                      </div>
                     {/if}
                   </div>
                   {#if idx === activeIndex}

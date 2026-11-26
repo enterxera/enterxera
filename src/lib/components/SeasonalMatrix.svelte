@@ -18,6 +18,7 @@
   } from 'lucide-svelte';
   import { fade } from 'svelte/transition';
   import { reveal } from '../actions/reveal';
+  import { watchImg } from '../utils/imgAction';
   import {
     formatRelativeElapsed,
     getBrowserLocale,
@@ -60,6 +61,7 @@
   let streamFilter = $state<string>('all');
   let viewMode = $state<'grouped' | 'timeline'>('grouped');
   let imageErrors = $state<Record<string, boolean>>({});
+  let imageLoaded = $state<Record<string, boolean>>({});
   let nowMs = $state(Date.now());
 
   $effect(() => {
@@ -683,14 +685,21 @@
                       class="relative h-36 w-24 shrink-0 overflow-hidden rounded-xl border border-sky-300/15 bg-[#040814]"
                     >
                       {#if entry.coverImage && !imageErrors[entry.id]}
+                        {#if !imageLoaded[entry.id]}
+                          <div class="absolute inset-0 animate-pulse bg-sky-300/10"></div>
+                        {/if}
                         <img
+                          use:watchImg={{
+                            src: entry.coverImage,
+                            onLoad: () => (imageLoaded[entry.id] = true),
+                            onError: () => (imageErrors[entry.id] = true),
+                          }}
                           src={entry.coverImage}
-                          alt={entry.title}
+                          alt=""
                           loading="lazy"
                           decoding="async"
                           referrerpolicy="no-referrer"
-                          onerror={() => (imageErrors[entry.id] = true)}
-                          class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                          class="h-full w-full object-cover transition-[transform,opacity] duration-300 group-hover:scale-105 {imageLoaded[entry.id] ? 'opacity-100' : 'opacity-0'}"
                         />
                       {:else}
                         <div class="flex h-full w-full items-center justify-center bg-slate-900">

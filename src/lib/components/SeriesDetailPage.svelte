@@ -23,6 +23,7 @@
     fetchSeasonEpisodesFromBrowser,
     fetchWatchOrderFromBrowser,
   } from '../anilistClient';
+  import { watchImg } from '../utils/imgAction';
   import { splitTitleSeasonPart } from '../utils/titleLogo';
   import CountdownClock from './CountdownClock.svelte';
   import WatchOrderSection from './WatchOrderSection.svelte';
@@ -77,8 +78,11 @@
   let seasonEpisodesError = $state<string | null>(null);
   let copiedShare = $state(false);
   let bannerFailed = $state(false);
+  let bannerLoaded = $state(false);
   let posterFailed = $state(false);
+  let posterLoaded = $state(false);
   let logoFailed = $state(false);
+  let logoLoaded = $state(false);
   let personalNote = $state('');
   let noteSaved = $state(false);
   let seasonRequestSeq = 0;
@@ -170,6 +174,7 @@
     let cancelled = false;
 
     seasonRequestSeq += 1;
+    detail = null;
     loading = true;
     errorMsg = null;
     showTrailer = false;
@@ -181,8 +186,11 @@
     loadingSeasonEpisodes = false;
     seasonEpisodesError = null;
     bannerFailed = false;
+    bannerLoaded = false;
     posterFailed = false;
+    posterLoaded = false;
     logoFailed = false;
+    logoLoaded = false;
     personalNote = loadNoteForId(id);
     noteSaved = false;
 
@@ -197,12 +205,7 @@
       window.scrollTo(0, 0);
     }
 
-    fetchAnimeDetailFromBrowser(id, (enriched) => {
-      if (!cancelled && detail?.id === id) {
-        detail = enriched;
-        onDetailLoaded?.(enriched);
-      }
-    })
+    fetchAnimeDetailFromBrowser(id)
       .then((data) => {
         if (!cancelled) {
           detail = data;
@@ -571,11 +574,21 @@
           </div>
         </div>
       {:else}
+        {@const detailBannerSrc = detail.bannerImage || detail.heroPoster || detail.coverImage}
+        {@const detailPosterSrc = detail.heroPoster || detail.coverImage}
         <div class="relative min-h-[560px] w-full lg:min-h-[640px]">
           <!-- Crisp GPU-composited hero backdrop -->
-          {#if !bannerFailed && (detail.bannerImage || detail.heroPoster || detail.coverImage)}
+          {#if !bannerFailed && detailBannerSrc}
+            {#if !bannerLoaded}
+              <div class="absolute inset-0 animate-pulse bg-[#081228]"></div>
+            {/if}
             <img
-              src={detail.bannerImage || detail.heroPoster || detail.coverImage || ''}
+              use:watchImg={{
+                src: detailBannerSrc,
+                onLoad: () => (bannerLoaded = true),
+                onError: () => (bannerFailed = true),
+              }}
+              src={detailBannerSrc}
               srcset={detail.bannerImage && detail.bannerSrcSet ? detail.bannerSrcSet : undefined}
               sizes="100vw"
               fetchpriority="high"
@@ -583,8 +596,7 @@
               alt={`${detail.title} hero backdrop`}
               decoding="async"
               referrerpolicy="no-referrer"
-              onerror={() => (bannerFailed = true)}
-              class="animate-ken-burns gpu-layer absolute inset-0 h-full w-full object-cover object-center opacity-55"
+              class="animate-ken-burns gpu-layer absolute inset-0 h-full w-full object-cover object-center transition-opacity duration-300 {bannerLoaded ? 'opacity-55' : 'opacity-0'}"
             />
           {:else}
             <div
@@ -637,15 +649,22 @@
               <!-- Floating Crisp Poster -->
               <div class="flex items-end gap-5 lg:block lg:shrink-0">
                 <div class="relative aspect-[2/3] w-28 shrink-0 overflow-hidden rounded-2xl border border-sky-300/25 bg-[#08132B] shadow-[0_24px_60px_rgba(2,10,30,0.9)] sm:w-36 lg:w-56">
-                  {#if !posterFailed && (detail.heroPoster || detail.coverImage)}
+                  {#if !posterFailed && detailPosterSrc}
+                    {#if !posterLoaded}
+                      <div class="absolute inset-0 animate-pulse bg-sky-300/12"></div>
+                    {/if}
                     <img
-                      src={detail.heroPoster || detail.coverImage || ''}
-                      alt={detail.title}
+                      use:watchImg={{
+                        src: detailPosterSrc,
+                        onLoad: () => (posterLoaded = true),
+                        onError: () => (posterFailed = true),
+                      }}
+                      src={detailPosterSrc}
+                      alt=""
                       loading="eager"
                       decoding="async"
                       referrerpolicy="no-referrer"
-                      onerror={() => (posterFailed = true)}
-                      class="h-full w-full object-cover"
+                      class="h-full w-full object-cover transition-opacity duration-200 {posterLoaded ? 'opacity-100' : 'opacity-0'}"
                     />
                   {:else}
                     <div
@@ -664,13 +683,22 @@
                   </div>
                   {#if detail.titleLogo && !logoFailed}
                     <h1 class="sr-only">{detail.title}</h1>
-                    <img
-                      src={detail.titleLogo}
-                      alt={`${detail.title} official English title logo`}
-                      referrerpolicy="no-referrer"
-                      onerror={() => (logoFailed = true)}
-                      class="exe-carved-logo gpu-layer mt-2 max-h-20 w-auto max-w-[220px] object-contain object-left sm:max-h-24 sm:max-w-[280px]"
-                    />
+                    <div class="relative mt-2 min-h-[48px]">
+                      {#if !logoLoaded}
+                        <div class="h-12 w-48 max-w-full animate-pulse rounded-lg bg-sky-300/15"></div>
+                      {/if}
+                      <img
+                        use:watchImg={{
+                          src: detail.titleLogo,
+                          onLoad: () => (logoLoaded = true),
+                          onError: () => (logoFailed = true),
+                        }}
+                        src={detail.titleLogo}
+                        alt=""
+                        referrerpolicy="no-referrer"
+                        class="exe-carved-logo gpu-layer max-h-20 w-auto max-w-[220px] object-contain object-left transition-opacity duration-200 sm:max-h-24 sm:max-w-[280px] {logoLoaded ? 'opacity-100' : 'absolute inset-0 opacity-0'}"
+                      />
+                    </div>
                     {#if titleParts?.seasonPart}
                       <div class="mt-1.5 flex items-center gap-2">
                         <span
@@ -716,13 +744,22 @@
                   {#if detail.titleLogo && !logoFailed}
                     <div in:fly={{ y: 14, duration: 300 }} class="mt-3">
                       <h1 class="sr-only">{detail.title}</h1>
-                      <img
-                        src={detail.titleLogo}
-                        alt={`${detail.title} official English title logo`}
-                        referrerpolicy="no-referrer"
-                        onerror={() => (logoFailed = true)}
-                        class="exe-carved-logo gpu-layer max-h-28 w-auto max-w-[440px] object-contain object-left"
-                      />
+                      <div class="relative min-h-[56px]">
+                        {#if !logoLoaded}
+                          <div class="h-14 w-72 max-w-full animate-pulse rounded-xl bg-sky-300/15"></div>
+                        {/if}
+                        <img
+                          use:watchImg={{
+                            src: detail.titleLogo,
+                            onLoad: () => (logoLoaded = true),
+                            onError: () => (logoFailed = true),
+                          }}
+                          src={detail.titleLogo}
+                          alt=""
+                          referrerpolicy="no-referrer"
+                          class="exe-carved-logo gpu-layer max-h-28 w-auto max-w-[440px] object-contain object-left transition-opacity duration-200 {logoLoaded ? 'opacity-100' : 'absolute inset-0 opacity-0'}"
+                        />
+                      </div>
                       {#if titleParts?.seasonPart}
                         <div class="mt-2.5 flex items-center gap-2.5">
                           <span

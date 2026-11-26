@@ -2,6 +2,7 @@
   import { Bookmark, Check, LayoutGrid, List, Play, Search, X } from 'lucide-svelte';
   import { reveal } from '../actions/reveal';
   import { fetchCatalogFromBrowser } from '../anilistClient';
+  import { watchImg } from '../utils/imgAction';
   import type { AnimeSummary } from '../../types/anilist';
 
   interface Props {
@@ -76,6 +77,7 @@
   let loadingMore = $state(false);
   let errorMsg = $state<string | null>(null);
   let imageErrors = $state<Record<number, boolean>>({});
+  let imageLoaded = $state<Record<number, boolean>>({});
 
   let spotlightWork = $derived(
     initialWorks.find((w) => w.bannerImage) ?? initialWorks[0]
@@ -427,14 +429,21 @@
                 class="block h-full w-full text-left"
               >
                 {#if !imageErrors[work.id] && work.coverImage}
+                  {#if !imageLoaded[work.id]}
+                    <div class="absolute inset-0 animate-pulse bg-sky-300/10"></div>
+                  {/if}
                   <img
+                    use:watchImg={{
+                      src: work.coverImage,
+                      onLoad: () => (imageLoaded[work.id] = true),
+                      onError: () => (imageErrors[work.id] = true),
+                    }}
                     src={work.coverImage}
-                    alt={`${work.title} poster`}
+                    alt=""
                     loading="lazy"
                     decoding="async"
                     referrerpolicy="no-referrer"
-                    onerror={() => (imageErrors[work.id] = true)}
-                    class="h-full w-full object-cover object-center transition-transform duration-300 ease-out group-hover:scale-105"
+                    class="h-full w-full object-cover object-center transition-[transform,opacity] duration-300 ease-out group-hover:scale-105 {imageLoaded[work.id] ? 'opacity-100' : 'opacity-0'}"
                   />
                 {:else}
                   <div

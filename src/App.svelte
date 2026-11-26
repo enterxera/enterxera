@@ -293,9 +293,7 @@
     void loadCalendar(calendarAirType, false);
 
     try {
-      const home = await fetchHomeFeedFromBrowser((enrichedTrending) => {
-        trending = enrichedTrending;
-      });
+      const home = await fetchHomeFeedFromBrowser();
 
       trending = home.trending;
       simulcasts = home.simulcasts;

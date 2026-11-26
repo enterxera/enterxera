@@ -11,6 +11,7 @@
   } from 'lucide-svelte';
   import { reveal } from '../actions/reveal';
   import { fetchReleasesViaBrowserAniList } from '../anilistClient';
+  import { watchImg } from '../utils/imgAction';
   import {
     formatExactLocalReleaseTime,
     formatRelativeElapsed,
@@ -38,6 +39,7 @@
   let searchFilter = $state('');
   let visibleCount = $state(12);
   let imageErrors = $state<Record<string, boolean>>({});
+  let imageLoaded = $state<Record<string, boolean>>({});
 
   let nowMs = $state(Date.now());
   const tzInfo = getBrowserTimeZoneInfo();
@@ -308,14 +310,21 @@
                 : 'cursor-default'}"
             >
               {#if thumbUrl && !imageErrors[item.id]}
+                {#if !imageLoaded[item.id]}
+                  <div class="absolute inset-0 animate-pulse bg-sky-300/10"></div>
+                {/if}
                 <img
+                  use:watchImg={{
+                    src: thumbUrl,
+                    onLoad: () => (imageLoaded[item.id] = true),
+                    onError: () => (imageErrors[item.id] = true),
+                  }}
                   src={thumbUrl}
-                  alt={`${item.mainSeriesTitle} ${item.episodeLabel ?? ''}`}
+                  alt=""
                   loading="lazy"
                   decoding="async"
                   referrerpolicy="no-referrer"
-                  onerror={() => (imageErrors[item.id] = true)}
-                  class="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                  class="h-full w-full object-cover transition-[transform,opacity] duration-500 group-hover:scale-105 {imageLoaded[item.id] ? 'opacity-100' : 'opacity-0'}"
                 />
               {:else}
                 <div

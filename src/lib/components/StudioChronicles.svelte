@@ -2,6 +2,7 @@
   import { ArrowRight, ExternalLink, Loader2, Search, X } from 'lucide-svelte';
   import { fade } from 'svelte/transition';
   import { reveal } from '../actions/reveal';
+  import { watchImg } from '../utils/imgAction';
   import type { AniListStudioItem } from '../../types/anilist';
 
   interface Props {
@@ -30,6 +31,7 @@
 
   let selectedStudioId = $state<number>(0);
   let logoErrors = $state<Record<number, boolean>>({});
+  let logoLoaded = $state<Record<number, boolean>>({});
   let spotlightEl: HTMLDivElement | undefined = $state();
 
   $effect(() => {
@@ -149,13 +151,20 @@
               <div class="flex flex-wrap items-center justify-between gap-4 border-b border-sky-300/12 pb-6">
                 <div class="flex flex-wrap items-center gap-4">
                   <!-- Prominent Official Studio PNG Logo Plaque -->
-                  <div class="flex h-16 max-w-[190px] min-w-[104px] items-center justify-center overflow-hidden rounded-xl bg-white/95 px-4 py-2 shadow-[0_8px_24px_rgba(2,6,23,0.55)] ring-1 ring-sky-200/40">
+                  <div class="relative flex h-16 max-w-[190px] min-w-[104px] items-center justify-center overflow-hidden rounded-xl bg-white/95 px-4 py-2 shadow-[0_8px_24px_rgba(2,6,23,0.55)] ring-1 ring-sky-200/40">
                     {#if activeStudio.logoUrl && !logoErrors[activeStudio.id]}
+                      {#if !logoLoaded[activeStudio.id]}
+                        <div class="h-8 w-24 animate-pulse rounded bg-slate-200"></div>
+                      {/if}
                       <img
+                        use:watchImg={{
+                          src: activeStudio.logoUrl,
+                          onLoad: () => (logoLoaded[activeStudio.id] = true),
+                          onError: () => (logoErrors[activeStudio.id] = true),
+                        }}
                         src={activeStudio.logoUrl}
-                        alt={`${activeStudio.name} official logo`}
-                        onerror={() => (logoErrors[activeStudio.id] = true)}
-                        class="max-h-12 max-w-[160px] object-contain"
+                        alt=""
+                        class="max-h-12 max-w-[160px] object-contain transition-opacity duration-200 {logoLoaded[activeStudio.id] ? 'opacity-100' : 'absolute opacity-0'}"
                       />
                     {:else}
                       <span class="font-display text-lg font-extrabold tracking-tight text-slate-900">
@@ -280,15 +289,22 @@
                 : 'border-sky-300/12 bg-[#09152E]/75 text-slate-200 hover:border-sky-300/30 hover:bg-[#0D1B36]/90 hover:text-white'}"
             >
               <!-- Official Studio Logo PNG Plaque -->
-              <div class="flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white/95 p-1.5 shadow-[0_4px_14px_rgba(2,6,23,0.45)] ring-1 ring-sky-200/30">
+              <div class="relative flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white/95 p-1.5 shadow-[0_4px_14px_rgba(2,6,23,0.45)] ring-1 ring-sky-200/30">
                 {#if studio.logoUrl && !logoErrors[studio.id]}
+                  {#if !logoLoaded[studio.id]}
+                    <div class="h-6 w-11 animate-pulse rounded bg-slate-200"></div>
+                  {/if}
                   <img
+                    use:watchImg={{
+                      src: studio.logoUrl,
+                      onLoad: () => (logoLoaded[studio.id] = true),
+                      onError: () => (logoErrors[studio.id] = true),
+                    }}
                     src={studio.logoUrl}
-                    alt={`${studio.name} official logo`}
+                    alt=""
                     loading="lazy"
                     decoding="async"
-                    onerror={() => (logoErrors[studio.id] = true)}
-                    class="max-h-full max-w-full object-contain"
+                    class="max-h-full max-w-full object-contain transition-opacity duration-200 {logoLoaded[studio.id] ? 'opacity-100' : 'absolute opacity-0'}"
                   />
                 {:else}
                   <span class="font-display text-xs font-extrabold text-slate-900">
