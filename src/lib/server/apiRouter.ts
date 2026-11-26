@@ -2764,7 +2764,12 @@ export async function handleApiRequest(
             );
           }
 
-          targetUrl.searchParams.set('c', category);
+          // Google Apps Script reserves ?c= internally and returns HTTP 400 if present.
+          // The proxy script defaults missing category to '1_2'; pass 'cat' if customized.
+          targetUrl.searchParams.delete('c');
+          if (category !== '1_2') {
+            targetUrl.searchParams.set('cat', category);
+          }
           targetUrl.searchParams.set('f', filter);
           if (uploader) targetUrl.searchParams.set('u', uploader);
           if (includeFormatJson) {

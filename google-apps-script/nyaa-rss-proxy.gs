@@ -11,7 +11,10 @@
  *    and set it as NYAA_APPS_SCRIPT_URL in Cloudflare Dashboard Variables & Secrets.
  */
 function doGet(e) {
-  var category = e && e.parameter && e.parameter.c ? e.parameter.c : '1_2';
+  var category =
+    e && e.parameter && (e.parameter.cat || e.parameter.c)
+      ? e.parameter.cat || e.parameter.c
+      : '1_2';
   var filter = e && e.parameter && e.parameter.f ? e.parameter.f : '0';
   var user = e && e.parameter && e.parameter.u ? '&u=' + encodeURIComponent(e.parameter.u) : '';
   var query = e && e.parameter && e.parameter.q ? '&q=' + encodeURIComponent(e.parameter.q) : '';
