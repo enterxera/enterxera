@@ -25,9 +25,9 @@
       href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
+    %sveltekit.head%
   </head>
-  <body class="bg-[#040814] text-slate-50 antialiased selection:bg-[#0EA5E9] selection:text-white">
-    <div id="app"></div>
-    <script type="module" src="/src/main.ts"></script>
+  <body data-sveltekit-preload-data="hover" class="bg-[#040814] text-slate-50 antialiased selection:bg-[#0EA5E9] selection:text-white">
+    <div style="display: contents">%sveltekit.body%</div>
   </body>
 </html>

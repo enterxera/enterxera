@@ -1,23 +1,24 @@
-# Deploying EnterXEra Anime to Cloudflare Pages (100% Free Tier)
+# Deploying EnterXEra Anime (SvelteKit) to Cloudflare (Free Tier)
 
-All `/api/*` endpoints run directly inside Cloudflare Pages Functions (`functions/api/[[path]].ts` -> `src/lib/server/apiRouter.ts`), so no external Node server or paid Cloud Run instance is required.
+This project uses **SvelteKit 3** with `@sveltejs/adapter-cloudflare` (`v9`), which deploys as a **Cloudflare Worker with Static Assets** (`npm run build` generates `.svelte-kit/cloudflare/client` + `.svelte-kit/cloudflare/worker` and configures `.wrangler/deploy/config.json`).
 
-## Option A: GitHub Integration (Recommended)
+> **Important:** Do **not** use legacy Cloudflare Pages (`CF_PAGES`), because `@sveltejs/adapter-cloudflare` v9 targets **Cloudflare Workers (with Static Assets)** on the same Free Tier (100,000 Worker requests/day + unlimited free static asset requests).
+
+## Option A: GitHub Integration (Recommended — Free Tier)
 1. Push this repository to GitHub.
-2. Open **Cloudflare Dashboard -> Workers & Pages -> Create -> Pages -> Connect to Git**.
-3. Configure build settings:
-   - **Framework preset**: `Vite` (or `None`)
-   - **Build command**: `npm install && npm run build`
-   - **Build output directory**: `dist`
-4. Optional Environment Variables (**Settings -> Environment variables**):
+2. Open **Cloudflare Dashboard -> Compute & AI -> Workers & Pages -> Create -> Workers -> Import a repository** (Connect GitHub).
+3. Configure build & deploy commands:
+   - **Build command**: `npm run build`
+   - **Deploy command**: `npx wrangler deploy`
+4. Optional Environment Variables / Secrets (**Settings -> Variables and Secrets**):
    - `TMDB_READ_ACCESS_TOKEN` or `TMDB_API_KEY` *(for Global Search & TMDB artwork)*
    - `NYAA_APPS_SCRIPT_URL` *(optional Google Apps Script relay URL)*
-   - `PUBLIC_SITE_URL` *(your custom `.pages.dev` or domain URL)*
+   - `PUBLIC_SITE_URL` *(your custom `.workers.dev` or custom domain URL)*
 5. Click **Save and Deploy**.
 
 ## Option B: Direct CLI Deploy (`wrangler`)
 ```bash
 npm install
 npm run build
-npx wrangler pages deploy dist --project-name enterxera-anime
+npx wrangler deploy
 ```

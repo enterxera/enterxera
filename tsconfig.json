@@ -1,22 +1,11 @@
 {
+  "extends": "$app/tsconfig",
+  "include": ["src", "vite.config.ts"],
+  "exclude": ["src/service-worker"],
   "compilerOptions": {
-    "target": "ES2022",
-    "module": "ESNext",
-    "types": ["vite/client", "node"],
-    "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "skipLibCheck": true,
-    "moduleResolution": "bundler",
-    "isolatedModules": true,
-    "moduleDetection": "force",
     "allowJs": true,
     "checkJs": false,
-    "verbatimModuleSyntax": true,
-    "paths": {
-      "@/*": ["./*"]
-    },
     "allowImportingTsExtensions": true,
     "noEmit": true
-  },
-  "include": ["src/**/*.ts", "src/**/*.svelte", "server.ts"],
-  "exclude": ["dist", "node_modules", "backend-rust"]
+  }
 }

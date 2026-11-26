@@ -1,43 +1,60 @@
-import { svelte } from '@sveltejs/vite-plugin-svelte';
+import adapter from '@sveltejs/adapter-cloudflare';
+import { sveltekit } from '@sveltejs/kit/vite';
+import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import tailwindcss from '@tailwindcss/vite';
-import fs from 'fs';
-import path from 'path';
-import { defineConfig } from 'vite';
+import path from 'node:path';
+import { defineConfig, type Plugin } from 'vite';
+
+function patchSvelteKitFetcher(): Plugin {
+  return {
+    name: 'patch-sveltekit-getter-fetch',
+    enforce: 'pre',
+    transform(code, id) {
+      const cleanId = id.split('?')[0].replaceAll('\\', '/');
+      if (!cleanId.endsWith('/@sveltejs/kit/src/runtime/client/fetcher.js')) {
+        return null;
+      }
+      if (!code.includes('window.fetch = (input, init) => {')) {
+        return null;
+      }
+      const patched = code
+        .replace(
+          'const native_fetch = window.fetch;',
+          `const native_fetch = window.fetch;
+function __safeSetWindowFetch(fn) {
+  try {
+    const desc = Object.getOwnPropertyDescriptor(window, 'fetch');
+    if (desc && !desc.writable && !desc.set) return;
+    window.fetch = fn;
+  } catch {}
+}`
+        )
+        .replaceAll('window.fetch = (input, init) => {', '__safeSetWindowFetch((input, init) => {')
+        .replace(/return native_fetch\(input, init\);(\r?\n\t)\};/g, 'return native_fetch(input, init);$1});');
+      return { code: patched, map: null };
+    },
+  };
+}
 
 export default defineConfig(() => {
   return {
     plugins: [
-      svelte(),
+      patchSvelteKitFetcher(),
+      sveltekit({
+        adapter: adapter(),
+        preprocess: vitePreprocess(),
+      }),
       tailwindcss(),
-      // Copies src/assets into dist/ so root-relative URLs like
-      // "/src/assets/images/..." still resolve in production & Cloudflare Pages builds.
-      {
-        name: 'copy-unbundled-src-assets',
-        apply: 'build',
-        closeBundle(error?: Error): void {
-          if (error) {
-            return;
-          }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
-          const distAssets = path.resolve(distDir, 'src/assets');
-          if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
-            fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });
-          }
-        },
-      },
     ],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     server: {
       host: '0.0.0.0',
       port: 3000,
-      allowedHosts: true,
-      // HMR is disabled in AI Studio via DISABLE_HMR env var.
-      // Do not modify—file watching is disabled to prevent flickering during agent edits.
+      allowedHosts: true as const,
       hmr: process.env.DISABLE_HMR !== 'true',
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
     },
