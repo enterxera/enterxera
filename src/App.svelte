@@ -19,7 +19,7 @@
     removeCloudWatchlistEntry,
     subscribeCloudWatchlist,
     upsertCloudWatchlistEntry,
-  } from './lib/firebase';
+  } from './lib/communityStore';
   import {
     fetchCalendarFromAnimeSchedule,
     fetchHomeFeedFromBrowser,

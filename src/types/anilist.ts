@@ -463,7 +463,9 @@ export interface IndependentAnimeEntry {
   studios: string[];
   genres: string[];
   coverImage: string;
+  coverImageR2Key?: string;
   bannerImage: string;
+  bannerImageR2Key?: string;
   officialSiteUrl: string;
   trailerYoutubeId: string;
   editorialSynopsis: string;
@@ -489,7 +491,9 @@ export interface CatalogSubmissionItem {
   studios: string[];
   genres: string[];
   coverImage: string;
+  coverImageR2Key?: string;
   bannerImage: string;
+  bannerImageR2Key?: string;
   officialSiteUrl: string;
   trailerYoutubeId: string;
   editorialSynopsis: string;

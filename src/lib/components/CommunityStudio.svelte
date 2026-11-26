@@ -24,7 +24,7 @@
     subscribeAllSubmissionsAdmin,
     subscribeIndependentCatalog,
     subscribeUserSubmissions,
-  } from '../firebase';
+  } from '../communityStore';
   import { authStore } from '../stores/authStore.svelte';
   import type {
     AniListFormat,
@@ -292,7 +292,7 @@
           EnterXEra Community &amp; Catalog Studio
         </h1>
         <p class="mt-1 max-w-2xl text-sm text-slate-300/70">
-          Browse verified independent anime dossiers hosted directly in our Firestore catalog, contribute original editorial synopses with Wikidata CC0 auto-fill, and sync across devices.
+          Browse verified independent anime dossiers in our community archive catalog, contribute original editorial synopses with Wikidata CC0 auto-fill, and build the index.
         </p>
       </div>
 

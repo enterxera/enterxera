@@ -20,6 +20,8 @@ function resolveRuntimeEnv(platform: App.Platform | undefined): ApiEnv {
     TMDB_API_KEY: pickEnv(platform, 'TMDB_API_KEY'),
     TMDB_READ_ACCESS_TOKEN: pickEnv(platform, 'TMDB_READ_ACCESS_TOKEN'),
     PUBLIC_SITE_URL: pickEnv(platform, 'PUBLIC_SITE_URL'),
+    DB: platform?.env?.DB,
+    MEDIA_BUCKET: platform?.env?.MEDIA_BUCKET,
   };
 }
 
@@ -61,4 +63,5 @@ async function safeHandle(event: Parameters<RequestHandler>[0]): Promise<Respons
 
 export const GET: RequestHandler = safeHandle;
 export const POST: RequestHandler = safeHandle;
+export const DELETE: RequestHandler = safeHandle;
 export const OPTIONS: RequestHandler = safeHandle;

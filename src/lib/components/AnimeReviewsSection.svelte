@@ -11,7 +11,7 @@
     deleteAnimeReview,
     saveAnimeReview,
     subscribeAnimeReviews,
-  } from '../firebase';
+  } from '../communityStore';
   import { authStore } from '../stores/authStore.svelte';
   import type { AnimeReviewItem } from '../../types/anilist';
 

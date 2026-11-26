@@ -36,7 +36,7 @@
   import WhereToWatchSection from './WhereToWatchSection.svelte';
   import YouTubeRegionPlayer from './YouTubeRegionPlayer.svelte';
   import { authStore } from '../stores/authStore.svelte';
-  import { loadCloudSeriesNote, saveCloudSeriesNote } from '../firebase';
+  import { loadCloudSeriesNote, saveCloudSeriesNote } from '../communityStore';
   import type {
     AnimeDetail,
     AnimeSummary,

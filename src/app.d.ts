@@ -1,9 +1,13 @@
 import type { ApiEnv } from './lib/server/apiRouter';
+import type { D1DatabaseLike, R2BucketLike } from './lib/server/cfTypes';
 
 declare global {
   namespace App {
     interface Platform {
-      env?: ApiEnv;
+      env?: ApiEnv & {
+        DB?: D1DatabaseLike;
+        MEDIA_BUCKET?: R2BucketLike;
+      };
       ctx?: {
         waitUntil: (promise: Promise<unknown>) => void;
       };

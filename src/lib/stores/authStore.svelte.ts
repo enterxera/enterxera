@@ -1,4 +1,4 @@
-import { ADMIN_EMAIL, syncUserProfileDocuments } from '../firebase';
+import { ADMIN_EMAIL } from '../communityStore';
 import {
   initGoogleAuthService,
   signOutGoogleUser,
@@ -15,22 +15,10 @@ class AuthStore {
 
   constructor() {
     if (typeof window !== 'undefined') {
-      initGoogleAuthService(async (nextUser) => {
+      initGoogleAuthService((nextUser) => {
         this.user = nextUser;
         if (nextUser) {
           this.isAdmin = nextUser.email.toLowerCase() === ADMIN_EMAIL.toLowerCase();
-          try {
-            await syncUserProfileDocuments({
-              uid: nextUser.uid,
-              displayName: nextUser.displayName,
-              email: nextUser.email,
-              photoURL: nextUser.photoURL,
-              emailVerified: true,
-              isAnonymous: false,
-            } as unknown as import('firebase/auth').User);
-          } catch {
-            // Ignore offline errors
-          }
         } else {
           this.isAdmin = false;
         }
@@ -42,7 +30,7 @@ class AuthStore {
         if (!this.authReady) {
           this.authReady = true;
         }
-      }, 1500);
+      }, 1000);
     }
   }
 

@@ -29,6 +29,29 @@ import {
   type RawExternalLink,
 } from './streamingProviders';
 import { normalizeStreamingUrl } from '../shared/streamingHelpers';
+import type { D1DatabaseLike, R2BucketLike } from './cfTypes';
+import { verifyFirebaseBearerToken } from './firebaseToken';
+import {
+  createOrSyncSubmission,
+  deleteCatalogEntry,
+  deleteMediaFromR2,
+  deleteReviewInD1,
+  fetchRemoteImageForR2,
+  getCatalogEntry,
+  getMediaFromR2,
+  getStorageStatus,
+  listCatalogEntries,
+  listReviewsForAnime,
+  listSubmissions,
+  moderateD1Submission,
+  normalizeEntryInput,
+  putMediaInR2,
+  sanitizeR2Key,
+  slugifyCatalogId,
+  saveCatalogEntry,
+  upsertReviewInD1,
+  validateUploadMime,
+} from './storage';
 
 export interface ApiEnv {
   ANIMESCHEDULE_API_TOKEN?: string;
@@ -36,6 +59,8 @@ export interface ApiEnv {
   TMDB_API_KEY?: string;
   TMDB_READ_ACCESS_TOKEN?: string;
   PUBLIC_SITE_URL?: string;
+  DB?: D1DatabaseLike;
+  MEDIA_BUCKET?: R2BucketLike;
 }
 
 const MAL_API_BASE = 'https://api.myanimelist.net/v2';
@@ -333,12 +358,28 @@ function jsonResponse(
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type',
+      'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
       ...cacheDefaults,
       ...extraHeaders,
     },
   });
+}
+
+function privateJsonResponse(
+  data: unknown,
+  status = 200,
+  requestOrigin?: string | null
+): Response {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  };
+  if (requestOrigin && /^https?:\/\//i.test(requestOrigin)) {
+    headers['Access-Control-Allow-Origin'] = requestOrigin;
+    headers['Vary'] = 'Origin';
+  }
+  return new Response(JSON.stringify(data), { status, headers });
 }
 
 interface AniZipEnrichment {
@@ -3560,14 +3601,16 @@ async function handleApiRequestInner(
   waitUntil?: WaitUntilFn
 ): Promise<Response> {
   if (request.method === 'OPTIONS') {
-    return new Response(null, {
-      status: 204,
-      headers: {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Range',
-      },
-    });
+    const reqOrigin = request.headers.get('origin');
+    const headers: Record<string, string> = {
+      'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization, Range',
+    };
+    if (reqOrigin && /^https?:\/\//i.test(reqOrigin)) {
+      headers['Access-Control-Allow-Origin'] = reqOrigin;
+      headers['Vary'] = 'Origin';
+    }
+    return new Response(null, { status: 204, headers });
   }
 
   const url = new URL(request.url);
@@ -4919,6 +4962,447 @@ async function handleApiRequestInner(
         502,
         { 'Cache-Control': 'no-store' }
       );
+    }
+  }
+
+  // GET /api/storage/status (D1 & R2 backend status)
+  if (pathname === '/api/storage/status' && request.method === 'GET') {
+    try {
+      const status = await getStorageStatus(env);
+      return jsonResponse(status, 200, { 'Cache-Control': 'no-store' });
+    } catch (err) {
+      return jsonResponse(
+        { error: err instanceof Error ? err.message : 'Failed to inspect D1/R2 storage' },
+        500,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+  }
+
+  // GET /api/catalog/export.json (Full independent D1 catalog JSON export)
+  if (pathname === '/api/catalog/export.json' && request.method === 'GET') {
+    const items = await listCatalogEntries(env, { limit: 200 });
+    return jsonResponse(
+      {
+        schema: 'enterxera-independent-catalog/v1',
+        exportedAt: new Date().toISOString(),
+        license: 'Metadata facts sourced from Wikidata CC0; editorial synopses © EnterXEra Contributors',
+        count: items.length,
+        items,
+      },
+      200,
+      { 'Cache-Control': 'public, max-age=60' }
+    );
+  }
+
+  // GET /api/catalog & POST /api/catalog (Independent Anime Metadata Archive in D1)
+  if (pathname === '/api/catalog' && request.method === 'GET') {
+    const q = (params.get('q') ?? '').trim();
+    const format = (params.get('format') ?? '').trim();
+    const yearParam = Number(params.get('year'));
+    const limitParam = Number(params.get('limit'));
+    const items = await listCatalogEntries(env, {
+      q,
+      format,
+      year: Number.isInteger(yearParam) ? yearParam : undefined,
+      limit: Number.isFinite(limitParam) && limitParam > 0 ? limitParam : 100,
+    });
+    return jsonResponse(
+      {
+        backend: env.DB ? 'cloudflare-d1' : 'node-local-d1',
+        count: items.length,
+        items,
+      },
+      200,
+      { 'Cache-Control': 'no-store' }
+    );
+  }
+
+  if (pathname === '/api/catalog' && request.method === 'POST') {
+    const reqOrigin = request.headers.get('origin');
+    const authUser = await verifyFirebaseBearerToken(request);
+    if (!authUser || !authUser.emailVerified) {
+      return privateJsonResponse({ error: 'Verified sign-in required.' }, 401, reqOrigin);
+    }
+    if (!authUser.isAdmin) {
+      return privateJsonResponse(
+        { error: 'Admin privileges required for direct catalog publishing.' },
+        403,
+        reqOrigin
+      );
+    }
+
+    let rawBody: Record<string, unknown>;
+    try {
+      rawBody = (await request.json()) as Record<string, unknown>;
+    } catch {
+      return privateJsonResponse({ error: 'Invalid JSON payload.' }, 400, reqOrigin);
+    }
+
+    try {
+      const normalized = normalizeEntryInput(rawBody);
+      const existingId =
+        typeof rawBody.id === 'string' && /^[a-z0-9_-]{1,128}$/.test(rawBody.id.trim())
+          ? rawBody.id.trim()
+          : '';
+      const entryId = existingId || slugifyCatalogId(normalized.title, normalized.malId);
+      const now = Date.now();
+      const saved = await saveCatalogEntry(env, {
+        id: entryId,
+        slug: entryId,
+        ...normalized,
+        submittedByUid: authUser.uid,
+        approvedByUid: authUser.uid,
+        createdAtMs: now,
+        updatedAtMs: now,
+      });
+      return privateJsonResponse({ ok: true, item: saved }, 200, reqOrigin);
+    } catch (err) {
+      return privateJsonResponse(
+        { error: err instanceof Error ? err.message : 'Unable to save catalog entry.' },
+        400,
+        reqOrigin
+      );
+    }
+  }
+
+  // GET /api/catalog/:id & DELETE /api/catalog/:id
+  const catalogItemMatch = pathname.match(/^\/api\/catalog\/([a-zA-Z0-9_-]{1,128})$/);
+  if (catalogItemMatch) {
+    const idOrSlug = catalogItemMatch[1];
+    if (request.method === 'GET') {
+      const item = await getCatalogEntry(env, idOrSlug);
+      if (!item) {
+        return jsonResponse({ error: 'Catalog entry not found' }, 404, { 'Cache-Control': 'no-store' });
+      }
+      return jsonResponse({ item }, 200, { 'Cache-Control': 'no-store' });
+    }
+    if (request.method === 'DELETE') {
+      const reqOrigin = request.headers.get('origin');
+      const authUser = await verifyFirebaseBearerToken(request);
+      if (!authUser || !authUser.emailVerified) {
+        return privateJsonResponse({ error: 'Verified sign-in required.' }, 401, reqOrigin);
+      }
+      if (!authUser.isAdmin) {
+        return privateJsonResponse({ error: 'Admin privileges required.' }, 403, reqOrigin);
+      }
+      const deleted = await deleteCatalogEntry(env, idOrSlug);
+      return privateJsonResponse({ ok: true, deleted }, 200, reqOrigin);
+    }
+  }
+
+  // GET /api/submissions & POST /api/submissions (D1 Moderation Queue)
+  if (pathname === '/api/submissions' && request.method === 'GET') {
+    const reqOrigin = request.headers.get('origin');
+    const authUser = await verifyFirebaseBearerToken(request);
+    if (!authUser || !authUser.emailVerified) {
+      return privateJsonResponse({ error: 'Verified sign-in required.' }, 401, reqOrigin);
+    }
+    const scopeAll = params.get('scope') === 'all' && authUser.isAdmin;
+    const items = await listSubmissions(env, {
+      uid: authUser.uid,
+      isAdmin: scopeAll,
+    });
+    return privateJsonResponse({ items }, 200, reqOrigin);
+  }
+
+  if (pathname === '/api/submissions' && request.method === 'POST') {
+    const reqOrigin = request.headers.get('origin');
+    const authUser = await verifyFirebaseBearerToken(request);
+    if (!authUser || !authUser.emailVerified) {
+      return privateJsonResponse({ error: 'Verified sign-in required.' }, 401, reqOrigin);
+    }
+
+    let rawBody: Record<string, unknown>;
+    try {
+      rawBody = (await request.json()) as Record<string, unknown>;
+    } catch {
+      return privateJsonResponse({ error: 'Invalid JSON payload.' }, 400, reqOrigin);
+    }
+
+    try {
+      const normalized = normalizeEntryInput(rawBody);
+      const subId =
+        typeof rawBody.id === 'string' && /^sub_[a-zA-Z0-9_-]{4,80}$/.test(rawBody.id.trim())
+          ? rawBody.id.trim()
+          : `sub_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const targetEntryId =
+        typeof rawBody.targetEntryId === 'string'
+          ? rawBody.targetEntryId.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128)
+          : '';
+      const now = Date.now();
+      const saved = await createOrSyncSubmission(env, {
+        id: subId,
+        targetEntryId,
+        ...normalized,
+        submitterUid: authUser.uid,
+        submitterName: authUser.displayName || 'Member',
+        moderationStatus: 'pending',
+        moderationNote: '',
+        createdAtMs: now,
+        updatedAtMs: now,
+      });
+      return privateJsonResponse({ ok: true, item: saved }, 201, reqOrigin);
+    } catch (err) {
+      return privateJsonResponse(
+        { error: err instanceof Error ? err.message : 'Unable to save submission.' },
+        400,
+        reqOrigin
+      );
+    }
+  }
+
+  // POST /api/submissions/:id/moderate
+  const moderateMatch = pathname.match(/^\/api\/submissions\/([a-zA-Z0-9_-]{1,128})\/moderate$/);
+  if (moderateMatch && request.method === 'POST') {
+    const reqOrigin = request.headers.get('origin');
+    const authUser = await verifyFirebaseBearerToken(request);
+    if (!authUser || !authUser.emailVerified) {
+      return privateJsonResponse({ error: 'Verified sign-in required.' }, 401, reqOrigin);
+    }
+    if (!authUser.isAdmin) {
+      return privateJsonResponse({ error: 'Admin privileges required.' }, 403, reqOrigin);
+    }
+
+    let rawBody: Record<string, unknown>;
+    try {
+      rawBody = (await request.json()) as Record<string, unknown>;
+    } catch {
+      return privateJsonResponse({ error: 'Invalid JSON payload.' }, 400, reqOrigin);
+    }
+
+    const decision = rawBody.decision === 'rejected' ? 'rejected' : 'approved';
+    const note = typeof rawBody.note === 'string' ? rawBody.note : '';
+    const fallbackSub =
+      rawBody.submission && typeof rawBody.submission === 'object'
+        ? (rawBody.submission as Parameters<typeof moderateD1Submission>[5])
+        : undefined;
+
+    const result = await moderateD1Submission(
+      env,
+      moderateMatch[1],
+      authUser.uid,
+      decision,
+      note,
+      fallbackSub
+    );
+    if (!result) {
+      return privateJsonResponse({ error: 'Submission not found in D1.' }, 404, reqOrigin);
+    }
+    return privateJsonResponse({ ok: true, ...result }, 200, reqOrigin);
+  }
+
+  // GET /api/reviews?animeId=..., POST /api/reviews, DELETE /api/reviews/:id
+  if (pathname === '/api/reviews' && request.method === 'GET') {
+    const animeId = Number(params.get('animeId'));
+    if (!Number.isInteger(animeId) || animeId <= 0) {
+      return jsonResponse({ items: [] }, 200, { 'Cache-Control': 'no-store' });
+    }
+    const items = await listReviewsForAnime(env, animeId);
+    return jsonResponse({ items }, 200, { 'Cache-Control': 'no-store' });
+  }
+
+  if (pathname === '/api/reviews' && request.method === 'POST') {
+    const reqOrigin = request.headers.get('origin');
+    const authUser = await verifyFirebaseBearerToken(request);
+    if (!authUser || !authUser.emailVerified) {
+      return privateJsonResponse({ error: 'Verified sign-in required.' }, 401, reqOrigin);
+    }
+
+    let rawBody: Record<string, unknown>;
+    try {
+      rawBody = (await request.json()) as Record<string, unknown>;
+    } catch {
+      return privateJsonResponse({ error: 'Invalid JSON payload.' }, 400, reqOrigin);
+    }
+
+    const animeId = Math.trunc(Number(rawBody.animeId));
+    const rating = Math.max(1, Math.min(10, Math.round(Number(rawBody.rating) || 0)));
+    const title = typeof rawBody.title === 'string' ? rawBody.title.trim().slice(0, 140) : '';
+    const body = typeof rawBody.body === 'string' ? rawBody.body.trim().slice(0, 3000) : '';
+
+    if (!Number.isInteger(animeId) || animeId <= 0) {
+      return privateJsonResponse({ error: 'Valid anime ID required.' }, 400, reqOrigin);
+    }
+    if (title.length < 3 || body.length < 20) {
+      return privateJsonResponse(
+        { error: 'Headline (min 3 chars) and review body (min 20 chars) are required.' },
+        400,
+        reqOrigin
+      );
+    }
+
+    const now = Date.now();
+    const saved = await upsertReviewInD1(env, {
+      id: `${animeId}_${authUser.uid}`,
+      animeId,
+      authorUid: authUser.uid,
+      authorName: authUser.displayName,
+      authorPhoto: authUser.photoURL,
+      rating,
+      title,
+      body,
+      createdAtMs: now,
+      updatedAtMs: now,
+    });
+    return privateJsonResponse({ ok: true, item: saved }, 200, reqOrigin);
+  }
+
+  const reviewDeleteMatch = pathname.match(/^\/api\/reviews\/([a-zA-Z0-9_-]{1,128})$/);
+  if (reviewDeleteMatch && request.method === 'DELETE') {
+    const reqOrigin = request.headers.get('origin');
+    const authUser = await verifyFirebaseBearerToken(request);
+    if (!authUser || !authUser.emailVerified) {
+      return privateJsonResponse({ error: 'Verified sign-in required.' }, 401, reqOrigin);
+    }
+    const reviewId = reviewDeleteMatch[1];
+    const endsWithUid = reviewId.endsWith(`_${authUser.uid}`);
+    if (!endsWithUid && !authUser.isAdmin) {
+      return privateJsonResponse({ error: 'Forbidden.' }, 403, reqOrigin);
+    }
+    await deleteReviewInD1(env, reviewId);
+    return privateJsonResponse({ ok: true }, 200, reqOrigin);
+  }
+
+  // POST /api/media/upload (Store uploaded image OR ingest remote HTTPS image into R2 + index in D1)
+  if (pathname === '/api/media/upload' && request.method === 'POST') {
+    const reqOrigin = request.headers.get('origin');
+    const authUser = await verifyFirebaseBearerToken(request);
+    if (!authUser || !authUser.emailVerified) {
+      return privateJsonResponse({ error: 'Verified sign-in required to upload media to R2.' }, 401, reqOrigin);
+    }
+
+    const contentTypeHeader = (request.headers.get('content-type') || '').toLowerCase();
+
+    try {
+      let assetKind: 'poster' | 'banner' | 'avatar' = 'poster';
+      let slugPart = 'anime';
+      let entryId = '';
+      let sourceUrl = '';
+      let contentType = 'image/webp';
+      let ext = 'webp';
+      let bytes: Uint8Array;
+
+      if (contentTypeHeader.includes('multipart/form-data')) {
+        const form = await request.formData();
+        const fileVal = form.get('file');
+        const kindVal = String(form.get('kind') ?? 'poster').toLowerCase();
+        assetKind = kindVal === 'banner' ? 'banner' : kindVal === 'avatar' ? 'avatar' : 'poster';
+        slugPart = String(form.get('slug') ?? 'anime')
+          .toLowerCase()
+          .replace(/[^a-z0-9-]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 60) || 'anime';
+        entryId = String(form.get('entryId') ?? '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+
+        if (!fileVal || typeof fileVal === 'string') {
+          return privateJsonResponse({ error: 'Image file field is required.' }, 400, reqOrigin);
+        }
+
+        const fileObj = fileVal as File;
+        ext = validateUploadMime(fileObj.type || '', fileObj.size || 0);
+        contentType = fileObj.type.toLowerCase() === 'image/jpg' ? 'image/jpeg' : fileObj.type.toLowerCase();
+        bytes = new Uint8Array(await fileObj.arrayBuffer());
+      } else {
+        const rawBody = (await request.json()) as Record<string, unknown>;
+        const kindVal = String(rawBody.kind ?? 'poster').toLowerCase();
+        assetKind = kindVal === 'banner' ? 'banner' : kindVal === 'avatar' ? 'avatar' : 'poster';
+        slugPart = String(rawBody.slug ?? 'anime')
+          .toLowerCase()
+          .replace(/[^a-z0-9-]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 60) || 'anime';
+        entryId = String(rawBody.entryId ?? '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+        sourceUrl = typeof rawBody.sourceUrl === 'string' ? rawBody.sourceUrl.trim() : '';
+        if (!sourceUrl) {
+          return privateJsonResponse({ error: 'Provide either a multipart file or sourceUrl.' }, 400, reqOrigin);
+        }
+        const remote = await fetchRemoteImageForR2(sourceUrl);
+        contentType = remote.contentType;
+        ext = remote.ext;
+        bytes = remote.bytes;
+      }
+
+      const folder = assetKind === 'banner' ? 'banners' : assetKind === 'avatar' ? 'avatars' : 'posters';
+      const uniqueId = crypto.randomUUID().slice(0, 8);
+      const r2Key = `${folder}/${slugPart}-${uniqueId}.${ext}`;
+
+      const record = await putMediaInR2(env, {
+        key: r2Key,
+        bytes,
+        contentType,
+        assetKind,
+        entryId,
+        uploadedByUid: authUser.uid,
+        sourceUrl,
+      });
+
+      return privateJsonResponse(
+        {
+          ok: true,
+          key: record.r2Key,
+          url: `/api/media/${record.r2Key}`,
+          contentType: record.contentType,
+          size: record.sizeBytes,
+          r2Backend: env.MEDIA_BUCKET ? 'cloudflare-r2' : 'node-local-r2',
+        },
+        201,
+        reqOrigin
+      );
+    } catch (err) {
+      return privateJsonResponse(
+        { error: err instanceof Error ? err.message : 'R2 media upload failed.' },
+        400,
+        reqOrigin
+      );
+    }
+  }
+
+  // GET /api/media/* & DELETE /api/media/* (Serve or delete R2 object)
+  if (pathname.startsWith('/api/media/')) {
+    const rawKey = pathname.slice('/api/media/'.length);
+    const cleanKey = sanitizeR2Key(rawKey);
+    if (!cleanKey) {
+      return new Response(null, { status: 400 });
+    }
+
+    if (request.method === 'GET') {
+      const obj = await getMediaFromR2(env, cleanKey);
+      if (!obj) {
+        return new Response(null, { status: 404, headers: { 'Cache-Control': 'no-store' } });
+      }
+      const resHeaders: Record<string, string> = {
+        'Content-Type': obj.contentType,
+        'Content-Length': String(obj.bytes.byteLength),
+        'Cache-Control': 'public, max-age=31536000, immutable',
+        'X-Content-Type-Options': 'nosniff',
+        'Access-Control-Allow-Origin': '*',
+      };
+      if (obj.etag) {
+        resHeaders['ETag'] = obj.etag;
+      }
+      return new Response(obj.bytes.slice().buffer, {
+        status: 200,
+        headers: resHeaders,
+      });
+    }
+
+    if (request.method === 'DELETE') {
+      const reqOrigin = request.headers.get('origin');
+      const authUser = await verifyFirebaseBearerToken(request);
+      if (!authUser || !authUser.emailVerified) {
+        return privateJsonResponse({ error: 'Verified sign-in required.' }, 401, reqOrigin);
+      }
+      try {
+        const deleted = await deleteMediaFromR2(env, cleanKey, authUser.uid, authUser.isAdmin);
+        return privateJsonResponse({ ok: true, deleted }, 200, reqOrigin);
+      } catch (err) {
+        return privateJsonResponse(
+          { error: err instanceof Error ? err.message : 'Unable to delete media.' },
+          403,
+          reqOrigin
+        );
+      }
     }
   }
 

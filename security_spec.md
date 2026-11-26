@@ -1,7 +1,7 @@
 # Firestore Security Specification (Phase 0)
 
 ## 1. Data Invariants
-1. **PII Isolation**: User email addresses reside exclusively in `/users/{userId}/private/info` and are readable only by the owning user or verified admin (`masterdushangana@gmail.com`). Public `/users/{userId}` holds only `displayName` and `photoURL`.
+1. **PII Isolation**: User email addresses reside exclusively in `/users/{userId}/private/info` and are readable only by the owning user or verified admin (`masterdushangana@gmail.com`, `clixarenaofficial@gmail.com`). Public `/users/{userId}` holds only `displayName` and `photoURL`.
 2. **Self-Assigned Role Prevention**: Standard users creating `/users/{userId}` can set `role` ONLY to `'member'` and cannot self-upgrade to `'moderator'` or `'admin'`.
 3. **One Review Per User Per Anime**: Review document IDs must strictly equal `string(animeId) + '_' + request.auth.uid`, with `authorUid == request.auth.uid` and `rating` bounded between `1` and `10`.
 4. **Moderation Pipeline Integrity**: Community submissions in `/submissions/{submissionId}` can be created only by verified users with `moderationStatus == 'pending'`, `submitterUid == request.auth.uid`, and `moderationNote == ''`. Only verified admins can transition `moderationStatus` to `'approved'` or `'rejected'`, and terminal states cannot be edited by non-admins.

@@ -47,6 +47,7 @@ export default defineConfig(async () => {
     : nodeAdapter();
 
   return {
+    envPrefix: ['VITE_', 'PUBLIC_'],
     plugins: [
       patchSvelteKitFetcher(),
       sveltekit({

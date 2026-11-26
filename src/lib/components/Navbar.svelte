@@ -201,6 +201,11 @@
             <LogIn class="h-4 w-4 text-[#38BDF8]" />
             <span class="hidden sm:inline">Sign In</span>
           </button>
+          {#if authStore.authError}
+            <div class="absolute right-0 z-50 mt-2 w-72 rounded-xl border border-rose-400/35 bg-[#08132B]/96 px-3 py-2 text-[11px] font-medium text-rose-200 shadow-2xl backdrop-blur-xl">
+              {authStore.authError}
+            </div>
+          {/if}
         {/if}
       </div>
     </div>
