@@ -1363,9 +1363,15 @@
                   role="dialog"
                   aria-modal="true"
                   aria-label="Switch season"
+                  tabindex="-1"
                   class="fixed inset-0 z-[95] flex items-end bg-[#02050E]/82 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:hidden"
                   onclick={(e) => {
                     if (e.target === mobileSeasonSheetEl) {
+                      seasonMenuOpen = false;
+                    }
+                  }}
+                  onkeydown={(e) => {
+                    if (e.key === 'Escape') {
                       seasonMenuOpen = false;
                     }
                   }}

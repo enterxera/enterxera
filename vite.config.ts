@@ -1,4 +1,5 @@
-import adapter from '@sveltejs/adapter-node';
+import cloudflareAdapter from '@sveltejs/adapter-cloudflare';
+import nodeAdapter from '@sveltejs/adapter-node';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import tailwindcss from '@tailwindcss/vite';
@@ -37,11 +38,14 @@ function __safeSetWindowFetch(fn) {
 }
 
 export default defineConfig(() => {
+  const adapter =
+    process.env.SVELTE_ADAPTER === 'node' ? nodeAdapter() : cloudflareAdapter();
+
   return {
     plugins: [
       patchSvelteKitFetcher(),
       sveltekit({
-        adapter: adapter(),
+        adapter,
         preprocess: vitePreprocess(),
       }),
       tailwindcss(),
