@@ -3511,32 +3511,68 @@ export async function handleApiRequest(
           coverImage: string | null;
           resolvedSeasonNum: number;
           episodeNumber: number | null;
-          streamingEpisodes: Array<{ title: string; thumbnail: string | null }>;
+          streamingEpisodes?: Array<{ title: string; thumbnail: string | null }>;
         } | null>;
       };
 
-      const requests = Array.isArray(body.requests) ? body.requests.slice(0, 75) : [];
+      const requests = Array.isArray(body?.requests) ? body.requests.slice(0, 75) : [];
       const enrichedSeriesBudget = new Set<number>();
+      const MAX_UNCACHED_SERIES_PER_REQ = 6;
+      const CONCURRENCY = 3;
 
-      const enrichments = await Promise.all(
-        requests.map(async (item) => {
-          if (!item) {
-            return { episodeTitle: null, episodeThumbnail: null, isEpisodeStill: false };
-          }
-          const alreadyCached = Boolean(
-            getCached(`anizip_mal_ep_map_v3:${item.animeId}`) ||
-              getCached(`rel_ep_still_v2:${item.animeId}:${item.episodeNumber ?? 0}`)
-          );
-          let allowFetch = alreadyCached;
-          if (!allowFetch && enrichedSeriesBudget.size < 30) {
-            enrichedSeriesBudget.add(item.animeId);
-            allowFetch = true;
-          } else if (enrichedSeriesBudget.has(item.animeId)) {
-            allowFetch = true;
-          }
-          return resolveEpisodeStillAndTitle(env, item, item.episodeNumber, allowFetch, waitUntil);
-        })
-      );
+      const enrichments: Array<{
+        episodeTitle: string | null;
+        episodeThumbnail: string | null;
+        isEpisodeStill: boolean;
+      }> = new Array(requests.length);
+
+      const workItems = requests.map((item, idx) => {
+        if (!item || !Number.isFinite(item.animeId)) {
+          return { idx, item: null, allowFetch: false };
+        }
+        const alreadyCached = Boolean(
+          getCached(`anizip_mal_ep_map_v3:${item.animeId}`) ||
+            getCached(`rel_ep_still_v2:${item.animeId}:${item.episodeNumber ?? 0}`)
+        );
+        let allowFetch = alreadyCached;
+        if (!allowFetch && enrichedSeriesBudget.size < MAX_UNCACHED_SERIES_PER_REQ) {
+          enrichedSeriesBudget.add(item.animeId);
+          allowFetch = true;
+        } else if (enrichedSeriesBudget.has(item.animeId)) {
+          allowFetch = true;
+        }
+        return {
+          idx,
+          item: {
+            ...item,
+            streamingEpisodes: Array.isArray(item.streamingEpisodes) ? item.streamingEpisodes : [],
+          },
+          allowFetch,
+        };
+      });
+
+      for (let i = 0; i < workItems.length; i += CONCURRENCY) {
+        const slice = workItems.slice(i, i + CONCURRENCY);
+        await Promise.all(
+          slice.map(async ({ idx, item, allowFetch }) => {
+            if (!item) {
+              enrichments[idx] = { episodeTitle: null, episodeThumbnail: null, isEpisodeStill: false };
+              return;
+            }
+            try {
+              enrichments[idx] = await resolveEpisodeStillAndTitle(
+                env,
+                item,
+                item.episodeNumber,
+                allowFetch,
+                waitUntil
+              );
+            } catch {
+              enrichments[idx] = { episodeTitle: null, episodeThumbnail: null, isEpisodeStill: false };
+            }
+          })
+        );
+      }
 
       return jsonResponse({ enrichments });
     } catch {

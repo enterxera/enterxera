@@ -35,29 +35,32 @@ function resolveWaitUntil(
   };
 }
 
-export const GET: RequestHandler = async (event) => {
-  const platform = (event as { platform?: App.Platform }).platform;
-  return handleApiRequest(
-    event.request,
-    resolveRuntimeEnv(platform),
-    resolveWaitUntil(platform)
-  );
-};
+async function safeHandleApi(event: Parameters<RequestHandler>[0]): Promise<Response> {
+  try {
+    const platform = (event as { platform?: App.Platform }).platform;
+    return await handleApiRequest(
+      event.request,
+      resolveRuntimeEnv(platform),
+      resolveWaitUntil(platform)
+    );
+  } catch (err) {
+    return new Response(
+      JSON.stringify({
+        error: err instanceof Error ? err.message : 'Unexpected API error',
+      }),
+      {
+        status: 502,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+        },
+      }
+    );
+  }
+}
 
-export const POST: RequestHandler = async (event) => {
-  const platform = (event as { platform?: App.Platform }).platform;
-  return handleApiRequest(
-    event.request,
-    resolveRuntimeEnv(platform),
-    resolveWaitUntil(platform)
-  );
-};
+export const GET: RequestHandler = async (event) => safeHandleApi(event);
 
-export const OPTIONS: RequestHandler = async (event) => {
-  const platform = (event as { platform?: App.Platform }).platform;
-  return handleApiRequest(
-    event.request,
-    resolveRuntimeEnv(platform),
-    resolveWaitUntil(platform)
-  );
-};
+export const POST: RequestHandler = async (event) => safeHandleApi(event);
+
+export const OPTIONS: RequestHandler = async (event) => safeHandleApi(event);

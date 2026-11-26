@@ -2151,36 +2151,58 @@ export async function fetchReleasesViaBrowser(
   let finalItems = items;
 
   if (enrichPayload.some(Boolean)) {
-    try {
-      const res = await fetch('/api/enrich/release-episodes', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(getAdaptiveTimeoutMs(20000)),
-        body: JSON.stringify({ requests: enrichPayload }),
-      });
-      if (res.ok) {
-        const json = (await res.json()) as {
-          enrichments?: Array<{
-            episodeTitle: string | null;
-            episodeThumbnail: string | null;
-            isEpisodeStill: boolean;
-          }>;
-        };
-        if (json.enrichments) {
-          finalItems = items.map((it, idx) => {
-            const ep = json.enrichments?.[idx];
-            if (!ep) return it;
-            return {
-              ...it,
-              episodeTitle: ep.episodeTitle ?? it.episodeTitle,
-              episodeThumbnail: ep.episodeThumbnail ?? null,
-              isEpisodeStill: Boolean(ep.isEpisodeStill && ep.episodeThumbnail),
-            };
-          });
+    const BATCH_SIZE = 6;
+    const validIndices = enrichPayload
+      .map((payload, idx) => (payload ? idx : -1))
+      .filter((idx) => idx >= 0);
+
+    for (let start = 0; start < validIndices.length; start += BATCH_SIZE) {
+      const batchIndices = validIndices.slice(start, start + BATCH_SIZE);
+      const batchRequests = batchIndices.map((idx) => enrichPayload[idx]);
+      try {
+        const res = await fetch('/api/enrich/release-episodes', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: AbortSignal.timeout(getAdaptiveTimeoutMs(20000)),
+          body: JSON.stringify({ requests: batchRequests }),
+        });
+        if (res.ok) {
+          const json = (await res.json()) as {
+            enrichments?: Array<{
+              episodeTitle: string | null;
+              episodeThumbnail: string | null;
+              isEpisodeStill: boolean;
+            }>;
+          };
+          if (json.enrichments) {
+            let changed = false;
+            finalItems = finalItems.map((it, idx) => {
+              const batchPos = batchIndices.indexOf(idx);
+              if (batchPos === -1) return it;
+              const ep = json.enrichments?.[batchPos];
+              if (!ep) return it;
+              changed = true;
+              return {
+                ...it,
+                episodeTitle: ep.episodeTitle ?? it.episodeTitle,
+                episodeThumbnail: ep.episodeThumbnail ?? it.episodeThumbnail ?? null,
+                isEpisodeStill: Boolean(
+                  (ep.isEpisodeStill && ep.episodeThumbnail) ||
+                    (it.isEpisodeStill && it.episodeThumbnail)
+                ),
+              };
+            });
+            if (changed) {
+              onEpisodeStillsReady?.({
+                ...initialResponse,
+                items: finalItems,
+              });
+            }
+          }
         }
+      } catch {
+        // Non-fatal fallback: preserves strictly null (or verified SWR) TMDB episode stills
       }
-    } catch {
-      // Non-fatal fallback: preserves strictly null (or verified SWR) TMDB episode stills
     }
   }
 
