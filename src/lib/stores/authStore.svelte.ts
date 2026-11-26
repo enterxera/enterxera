@@ -1,14 +1,13 @@
-import { onAuthStateChanged, type User } from 'firebase/auth';
+import { ADMIN_EMAIL, syncUserProfileDocuments } from '../firebase';
 import {
-  auth,
-  checkIsAdminUser,
-  signInWithGoogle,
-  signOutUser,
-  syncUserProfileDocuments,
-} from '../firebase';
+  initGoogleAuthService,
+  signOutGoogleUser,
+  triggerGoogleSignInPrompt,
+  type GoogleAuthUser,
+} from '../googleAuth';
 
 class AuthStore {
-  user = $state<User | null>(null);
+  user = $state<GoogleAuthUser | null>(null);
   authReady = $state(false);
   isAdmin = $state(false);
   signingIn = $state(false);
@@ -16,18 +15,34 @@ class AuthStore {
 
   constructor() {
     if (typeof window !== 'undefined') {
-      onAuthStateChanged(auth, async (nextUser) => {
+      initGoogleAuthService(async (nextUser) => {
         this.user = nextUser;
         if (nextUser) {
-          this.isAdmin = await checkIsAdminUser(nextUser);
-          void syncUserProfileDocuments(nextUser).catch(() => {
-            // Logged internally via handleFirestoreError
-          });
+          this.isAdmin = nextUser.email.toLowerCase() === ADMIN_EMAIL.toLowerCase();
+          try {
+            await syncUserProfileDocuments({
+              uid: nextUser.uid,
+              displayName: nextUser.displayName,
+              email: nextUser.email,
+              photoURL: nextUser.photoURL,
+              emailVerified: true,
+              isAnonymous: false,
+            } as unknown as import('firebase/auth').User);
+          } catch {
+            // Ignore offline errors
+          }
         } else {
           this.isAdmin = false;
         }
         this.authReady = true;
       });
+
+      // Fallback authReady if Google script takes time or client ID is missing
+      setTimeout(() => {
+        if (!this.authReady) {
+          this.authReady = true;
+        }
+      }, 1500);
     }
   }
 
@@ -36,12 +51,9 @@ class AuthStore {
     this.signingIn = true;
     this.authError = null;
     try {
-      await signInWithGoogle();
+      triggerGoogleSignInPrompt();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to complete Google sign-in';
-      if (!/popup-closed-by-user|cancelled-popup-request/i.test(msg)) {
-        this.authError = msg;
-      }
+      this.authError = err instanceof Error ? err.message : 'Unable to complete Google sign-in';
     } finally {
       this.signingIn = false;
     }
@@ -49,7 +61,9 @@ class AuthStore {
 
   async signOut() {
     this.authError = null;
-    await signOutUser();
+    signOutGoogleUser();
+    this.user = null;
+    this.isAdmin = false;
   }
 }
 
