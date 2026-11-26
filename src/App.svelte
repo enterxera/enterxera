@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { ArrowRight, Building2, CalendarDays, Compass, Radio } from 'lucide-svelte';
   import AnimeCardShelf from './lib/components/AnimeCardShelf.svelte';
   import BrandLogo from './lib/components/BrandLogo.svelte';
@@ -18,8 +18,14 @@
     fetchStudiosFromBrowser,
     resolveAniListIdByTitle,
   } from './lib/anilistClient';
+  import {
+    DEFAULT_OG_IMAGE,
+    VIEW_SEO,
+    type AnimePageSeo,
+  } from './lib/shared/seo';
   import type {
     AniListStudioItem,
+    AnimeDetail,
     AnimeScheduleCalendarItem,
     AnimeSummary,
     AppView,
@@ -27,6 +33,20 @@
     WatchStatus,
     WatchlistEntry,
   } from './types/anilist';
+
+  interface Props {
+    initialView?: AppView;
+    initialAnimeId?: number | null;
+    initialAnimeSeo?: AnimePageSeo | null;
+    siteOrigin?: string;
+  }
+
+  let {
+    initialView = 'home',
+    initialAnimeId = null,
+    initialAnimeSeo = null,
+    siteOrigin = 'https://enterxera.xyz',
+  }: Props = $props();
 
   const WATCHLIST_KEY = 'enterxera_watchlist_v1';
   const VALID_VIEWS: AppView[] = [
@@ -42,7 +62,7 @@
     'contact',
   ];
 
-  let activeView = $state<AppView>('home');
+  let activeView = $state<AppView>(untrack(() => initialView));
   let trending = $state<AnimeSummary[]>([]);
   let simulcasts = $state<AnimeSummary[]>([]);
   let topRated = $state<AnimeSummary[]>([]);
@@ -67,14 +87,20 @@
   let loadingSchedule = $state(true);
   let apiError = $state<string | null>(null);
 
-  let selectedAnimeId = $state<number | null>(null);
+  let selectedAnimeId = $state<number | null>(untrack(() => initialAnimeId));
+  let activeAnimeDetailSeo = $state<AnimePageSeo | null>(untrack(() => initialAnimeSeo));
   let watchlistOpen = $state(false);
   let footerGenre = $state<string | null>(null);
   let globalSearchQuery = $state<string | null>(null);
   let watchlist = $state<WatchlistEntry[]>([]);
 
   function readAnimeIdFromUrl(): number | null {
-    if (typeof window === 'undefined') return null;
+    if (typeof window === 'undefined') return initialAnimeId;
+    const pathMatch = window.location.pathname.match(/^\/anime\/(\d+)\/?$/);
+    if (pathMatch) {
+      const parsed = Number(pathMatch[1]);
+      if (Number.isInteger(parsed) && parsed > 0) return parsed;
+    }
     const raw = new URLSearchParams(window.location.search).get('anime');
     if (!raw) return null;
     const parsed = Number(raw);
@@ -82,35 +108,70 @@
   }
 
   function readViewFromUrl(): AppView {
-    if (typeof window === 'undefined') return 'home';
+    if (typeof window === 'undefined') return initialView;
+    const slug = window.location.pathname.replace(/^\/+|\/+$/g, '').toLowerCase() as AppView;
+    if (slug && VALID_VIEWS.includes(slug)) {
+      return slug;
+    }
     const raw = new URLSearchParams(window.location.search).get('view') as AppView | null;
     return raw && VALID_VIEWS.includes(raw) ? raw : 'home';
   }
 
-  function syncUrl(view: AppView, animeId: number | null) {
+  function buildPathForState(view: AppView, animeId: number | null): string {
+    if (animeId !== null) return `/anime/${animeId}`;
+    return view === 'home' ? '/' : `/${view}`;
+  }
+
+  function syncUrl(view: AppView, animeId: number | null, replace = false) {
     if (typeof window === 'undefined') return;
-    const url = new URL(window.location.href);
-    if (view === 'home') {
-      url.searchParams.delete('view');
-    } else {
-      url.searchParams.set('view', view);
+    const nextPath = buildPathForState(view, animeId);
+    if (window.location.pathname !== nextPath || window.location.search) {
+      if (replace) {
+        window.history.replaceState({ view, animeId }, '', nextPath);
+      } else {
+        window.history.pushState({ view, animeId }, '', nextPath);
+      }
     }
-    if (animeId !== null) {
-      url.searchParams.set('anime', String(animeId));
-    } else {
-      url.searchParams.delete('anime');
-    }
-    window.history.pushState({ view, animeId }, '', url.pathname + url.search);
   }
 
   function openAnimeDetail(id: number) {
     selectedAnimeId = id;
+    if (activeAnimeDetailSeo?.animeId !== id) {
+      const known =
+        trending.find((w) => w.id === id) ??
+        simulcasts.find((w) => w.id === id) ??
+        topRated.find((w) => w.id === id);
+      activeAnimeDetailSeo = known
+        ? {
+            animeId: id,
+            title: `${known.title} | EnterXEra Anime`,
+            description: (known.description || `Episode guide, watch order, and studio credits for ${known.title} on EnterXEra Anime.`).slice(0, 165),
+            image: known.bannerImage || known.coverImage || null,
+            path: `/anime/${id}`,
+          }
+        : null;
+    }
     syncUrl(activeView, id);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
+  function handleDetailLoaded(detail: AnimeDetail) {
+    activeAnimeDetailSeo = {
+      animeId: detail.id,
+      title: `${detail.title} | EnterXEra Anime`,
+      description: (
+        detail.editorialSynopsis?.summary ||
+        detail.description ||
+        `Full episode guide, franchise watch order, and studio metadata for ${detail.title}.`
+      ).slice(0, 165),
+      image: detail.bannerImage || detail.heroPoster || detail.coverImage || null,
+      path: `/anime/${detail.id}`,
+    };
+  }
+
   function closeAnimeDetail() {
     selectedAnimeId = null;
+    activeAnimeDetailSeo = null;
     syncUrl(activeView, null);
   }
 
@@ -258,12 +319,20 @@
       watchlist = [];
     }
 
-    activeView = readViewFromUrl();
-    selectedAnimeId = readAnimeIdFromUrl();
+    const urlView = readViewFromUrl();
+    const urlAnimeId = readAnimeIdFromUrl();
+    activeView = urlView;
+    selectedAnimeId = urlAnimeId;
+    if (window.location.search) {
+      syncUrl(urlView, urlAnimeId, true);
+    }
 
     const handlePopState = () => {
       activeView = readViewFromUrl();
       selectedAnimeId = readAnimeIdFromUrl();
+      if (selectedAnimeId === null) {
+        activeAnimeDetailSeo = null;
+      }
     };
     window.addEventListener('popstate', handlePopState);
 
@@ -344,7 +413,51 @@
     globalSearchQuery = query;
     await navigateToView('browse');
   }
+  let resolvedSeo = $derived.by(() => {
+    const origin = (
+      typeof window !== 'undefined' ? window.location.origin : siteOrigin
+    ).replace(/\/+$/, '');
+
+    if (selectedAnimeId !== null) {
+      if (activeAnimeDetailSeo && activeAnimeDetailSeo.animeId === selectedAnimeId) {
+        return {
+          title: activeAnimeDetailSeo.title,
+          description: activeAnimeDetailSeo.description,
+          canonical: `${origin}${activeAnimeDetailSeo.path}`,
+          image: activeAnimeDetailSeo.image || `${origin}${DEFAULT_OG_IMAGE}`,
+        };
+      }
+      return {
+        title: `Anime #${selectedAnimeId} — Episode Guide & Watch Order | EnterXEra Anime`,
+        description:
+          'Explore episode guides, studio credits, local airing countdowns, and franchise watch order on EnterXEra Anime.',
+        canonical: `${origin}/anime/${selectedAnimeId}`,
+        image: `${origin}${DEFAULT_OG_IMAGE}`,
+      };
+    }
+
+    const viewMeta = VIEW_SEO[activeView] ?? VIEW_SEO.home;
+    return {
+      title: viewMeta.title,
+      description: viewMeta.description,
+      canonical: `${origin}${viewMeta.path}`,
+      image: `${origin}${DEFAULT_OG_IMAGE}`,
+    };
+  });
 </script>
+
+<svelte:head>
+  <title>{resolvedSeo.title}</title>
+  <meta name="description" content={resolvedSeo.description} />
+  <link rel="canonical" href={resolvedSeo.canonical} />
+  <meta property="og:title" content={resolvedSeo.title} />
+  <meta property="og:description" content={resolvedSeo.description} />
+  <meta property="og:url" content={resolvedSeo.canonical} />
+  <meta property="og:image" content={resolvedSeo.image} />
+  <meta name="twitter:title" content={resolvedSeo.title} />
+  <meta name="twitter:description" content={resolvedSeo.description} />
+  <meta name="twitter:image" content={resolvedSeo.image} />
+</svelte:head>
 
 <div class="relative min-h-screen overflow-x-hidden bg-[#040814] text-slate-50">
   <!-- Zero-Blur GPU-Friendly Sapphire & Cyan Ambient Backdrop -->
@@ -385,6 +498,7 @@
           {watchlistIds}
           onBack={closeAnimeDetail}
           onSelectAnimeId={openAnimeDetail}
+          onDetailLoaded={handleDetailLoaded}
           onSetWatchStatus={setWatchStatusForWork}
           onToggleWatchlist={toggleWatchlist}
         />

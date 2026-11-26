@@ -15,17 +15,27 @@ function resolveRuntimeEnv(platform: App.Platform | undefined): ApiEnv {
   };
 }
 
+function resolveWaitUntil(
+  platform: App.Platform | undefined
+): ((promise: Promise<unknown>) => void) | undefined {
+  const ctx = platform?.ctx;
+  if (ctx && typeof ctx.waitUntil === 'function') {
+    return (promise: Promise<unknown>) => ctx.waitUntil(promise);
+  }
+  return undefined;
+}
+
 export const GET: RequestHandler = async (event) => {
   const platform = (event as { platform?: App.Platform }).platform;
-  return handleApiRequest(event.request, resolveRuntimeEnv(platform));
+  return handleApiRequest(event.request, resolveRuntimeEnv(platform), resolveWaitUntil(platform));
 };
 
 export const POST: RequestHandler = async (event) => {
   const platform = (event as { platform?: App.Platform }).platform;
-  return handleApiRequest(event.request, resolveRuntimeEnv(platform));
+  return handleApiRequest(event.request, resolveRuntimeEnv(platform), resolveWaitUntil(platform));
 };
 
 export const OPTIONS: RequestHandler = async (event) => {
   const platform = (event as { platform?: App.Platform }).platform;
-  return handleApiRequest(event.request, resolveRuntimeEnv(platform));
+  return handleApiRequest(event.request, resolveRuntimeEnv(platform), resolveWaitUntil(platform));
 };

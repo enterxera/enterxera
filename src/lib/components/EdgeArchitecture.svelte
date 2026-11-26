@@ -10,11 +10,10 @@
   let { open, onClose }: Props = $props();
 
   const ENDPOINTS = [
-    { label: 'Home Feed (Trending & Top)', path: '/api/home' },
-    { label: 'Live AniList Search', path: '/api/anime?q=frieren&sort=SCORE_DESC' },
-    { label: 'Single AniList Dossier', path: '/api/anime/154587' },
-    { label: 'Weekly Airing Schedule', path: '/api/schedule' },
-    { label: 'Top Animation Studios', path: '/api/studios' },
+    { label: 'Service Health & Mode', path: '/api/health' },
+    { label: 'AnimeSchedule Sub Calendar', path: '/api/calendar?airType=sub' },
+    { label: 'Live Nyaa Releases Feed', path: '/api/releases?c=1_2&f=0&u=Erai-raws&limit=15' },
+    { label: 'Global Search (TMDB / Fallback)', path: '/api/search?q=frieren' },
   ] as const;
 
   const RUST_SNIPPET = `#[event(fetch)]
@@ -34,17 +33,14 @@ pub async fn main(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         .await
 }`;
 
-  const WRANGLER_SNIPPET = `# Root Cloudflare Pages configuration (wrangler.toml)
-name = "enterxera-anime"
+  const WRANGLER_SNIPPET = `# Root Cloudflare Workers configuration (wrangler.toml)
+name = "enterxera"
 compatibility_date = "2026-03-01"
-pages_build_output_dir = "dist"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
 
-[[services]]
-binding = "ANIME_API"
-service = "enterxera-anime-api"
-
-# Deploy Rust Worker: cd backend-rust && npx wrangler deploy
-# Deploy Svelte Pages: npm run build && npx wrangler pages deploy dist`;
+# SvelteKit @sveltejs/adapter-cloudflare generates .wrangler/deploy/config.json automatically
+# Build & Deploy: npm run build && npx wrangler deploy`;
 
   let selectedPath = $state<string>(ENDPOINTS[0].path);
   let activeTab = $state<'live' | 'rust' | 'cloudflare'>('live');

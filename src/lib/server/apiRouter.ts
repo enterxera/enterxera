@@ -58,6 +58,104 @@ function setCached<T>(key: string, value: T, ttlMs = CACHE_TTL_MS): T {
   return value;
 }
 
+type WaitUntilFn = (promise: Promise<unknown>) => void;
+
+function getEdgeCache(): Cache | null {
+  try {
+    const cfCaches = (globalThis as unknown as { caches?: { default?: Cache } }).caches;
+    return cfCaches?.default ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function edgeCacheUrl(key: string): string {
+  return `https://edge-cache.enterxera.internal/${encodeURIComponent(key)}`;
+}
+
+async function getEdgeCachedJson<T>(key: string): Promise<T | null> {
+  const cache = getEdgeCache();
+  if (!cache) return null;
+  try {
+    const match = await cache.match(edgeCacheUrl(key));
+    if (!match) return null;
+    return (await match.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+async function setEdgeCachedJson(
+  key: string,
+  value: unknown,
+  ttlSec: number,
+  waitUntil?: WaitUntilFn
+): Promise<void> {
+  const cache = getEdgeCache();
+  if (!cache) return;
+  try {
+    const res = new Response(JSON.stringify(value), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': `public, max-age=${Math.max(10, Math.floor(ttlSec))}`,
+      },
+    });
+    const putPromise = cache.put(edgeCacheUrl(key), res).catch(() => undefined);
+    if (waitUntil) {
+      waitUntil(putPromise);
+    } else {
+      await putPromise;
+    }
+  } catch {
+    // Ignore edge cache write failures
+  }
+}
+
+async function getEdgeCachedBinary(
+  key: string
+): Promise<{ contentType: string; data: ArrayBuffer } | null> {
+  const cache = getEdgeCache();
+  if (!cache) return null;
+  try {
+    const match = await cache.match(edgeCacheUrl(key));
+    if (!match) return null;
+    const contentType = match.headers.get('Content-Type') || 'image/png';
+    const data = await match.arrayBuffer();
+    return { contentType, data };
+  } catch {
+    return null;
+  }
+}
+
+async function setEdgeCachedBinary(
+  key: string,
+  contentType: string,
+  data: ArrayBuffer,
+  ttlSec: number,
+  waitUntil?: WaitUntilFn
+): Promise<void> {
+  const cache = getEdgeCache();
+  if (!cache) return;
+  try {
+    const res = new Response(data.slice(0), {
+      status: 200,
+      headers: {
+        'Content-Type': contentType,
+        'Cache-Control': `public, max-age=${Math.max(60, Math.floor(ttlSec))}`,
+      },
+    });
+    const putPromise = cache.put(edgeCacheUrl(key), res).catch(() => undefined);
+    if (waitUntil) {
+      waitUntil(putPromise);
+    } else {
+      await putPromise;
+    }
+  } catch {
+    // Ignore edge cache write failures
+  }
+}
+
 function jsonResponse(
   data: unknown,
   status = 200,
@@ -1392,11 +1490,19 @@ function combineDubAnchorIso(dubPremierIso: string, subTimeIso: string): string 
   return combined.toISOString();
 }
 
-async function fetchAnimeScheduleOngoingRaw(forceRefresh = false): Promise<RawAnimeScheduleItem[]> {
+async function fetchAnimeScheduleOngoingRaw(
+  forceRefresh = false,
+  waitUntil?: WaitUntilFn
+): Promise<RawAnimeScheduleItem[]> {
   const rawCacheKey = 'animeschedule_ongoing_raw_v1';
   if (!forceRefresh) {
     const cached = getCached<RawAnimeScheduleItem[]>(rawCacheKey);
     if (cached) return cached;
+    const edgeCached = await getEdgeCachedJson<RawAnimeScheduleItem[]>(rawCacheKey);
+    if (edgeCached && edgeCached.length > 0) {
+      setCached(rawCacheKey, edgeCached, 20 * 60 * 1000);
+      return edgeCached;
+    }
   }
 
   if (inflightOngoingRawPromise) return inflightOngoingRawPromise;
@@ -1433,6 +1539,7 @@ async function fetchAnimeScheduleOngoingRaw(forceRefresh = false): Promise<RawAn
     const result = [...collected.values()];
     if (result.length > 0) {
       setCached(rawCacheKey, result, 20 * 60 * 1000);
+      await setEdgeCachedJson(rawCacheKey, result, 20 * 60, waitUntil);
     }
     return result;
   })();
@@ -1447,7 +1554,8 @@ async function fetchAnimeScheduleOngoingRaw(forceRefresh = false): Promise<RawAn
 async function fetchAnimeScheduleCalendar(
   env: ApiEnv,
   airType: CalendarAirType,
-  forceRefresh = false
+  forceRefresh = false,
+  waitUntil?: WaitUntilFn
 ): Promise<AnimeScheduleCalendarResponse> {
   const inflight = inflightCalendarRequests.get(airType);
   if (inflight) return inflight;
@@ -1521,7 +1629,7 @@ async function fetchAnimeScheduleCalendar(
       }
     }
 
-    const rawItems = await fetchAnimeScheduleOngoingRaw(forceRefresh);
+    const rawItems = await fetchAnimeScheduleOngoingRaw(forceRefresh, waitUntil);
 
     const items: AnimeScheduleCalendarItem[] = [];
     for (const raw of rawItems) {
@@ -1645,22 +1753,22 @@ export function buildRobotsTxt(requestOrigin: string, env: ApiEnv = {}): string 
 
 export function buildSitemapXml(requestOrigin: string, env: ApiEnv = {}): string {
   const baseUrl = env.PUBLIC_SITE_URL?.trim().replace(/\/+$/, '') || requestOrigin;
-  const views = [
+  const routes = [
     '',
-    '?view=releases',
-    '?view=browse',
-    '?view=calendar',
-    '?view=studios',
-    '?view=about',
-    '?view=privacy',
-    '?view=terms',
-    '?view=dmca',
-    '?view=contact',
+    'releases',
+    'browse',
+    'calendar',
+    'studios',
+    'about',
+    'privacy',
+    'terms',
+    'dmca',
+    'contact',
   ];
-  const urls = views
+  const urls = routes
     .map(
-      (suffix) =>
-        `  <url><loc>${baseUrl}/${suffix}</loc><changefreq>${suffix === '' || suffix === '?view=releases' ? 'hourly' : 'weekly'}</changefreq></url>`
+      (slug) =>
+        `  <url><loc>${baseUrl}/${slug}</loc><changefreq>${slug === '' || slug === 'releases' || slug === 'calendar' ? 'hourly' : 'weekly'}</changefreq></url>`
     )
     .join('\n');
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>`;
@@ -1668,7 +1776,8 @@ export function buildSitemapXml(requestOrigin: string, env: ApiEnv = {}): string
 
 export async function handleApiRequest(
   request: Request,
-  env: ApiEnv = {}
+  env: ApiEnv = {},
+  waitUntil?: WaitUntilFn
 ): Promise<Response> {
   if (request.method === 'OPTIONS') {
     return new Response(null, {
@@ -1950,6 +2059,11 @@ export async function handleApiRequest(
     const cacheKey = `global_search_tmdb:${q.toLowerCase()}`;
     const cached = getCached<GlobalSearchResponse>(cacheKey);
     if (cached) return jsonResponse(cached);
+    const edgeCachedSearch = await getEdgeCachedJson<GlobalSearchResponse>(cacheKey);
+    if (edgeCachedSearch) {
+      setCached(cacheKey, edgeCachedSearch, 2 * 60 * 1000);
+      return jsonResponse(edgeCachedSearch);
+    }
 
     interface TmdbMultiSearchItem {
       id: number;
@@ -2045,7 +2159,9 @@ export async function handleApiRequest(
           });
 
           const payload: GlobalSearchResponse = { query: q, source: 'tmdb', items };
-          return jsonResponse(setCached(cacheKey, payload, 2 * 60 * 1000));
+          setCached(cacheKey, payload, 2 * 60 * 1000);
+          await setEdgeCachedJson(cacheKey, payload, 5 * 60, waitUntil);
+          return jsonResponse(payload);
         }
       } catch {
         // Fall through to client AniList search
@@ -2077,15 +2193,24 @@ export async function handleApiRequest(
       if (cached) {
         return jsonResponse(cached);
       }
+      const edgeCached = await getEdgeCachedJson<AnimeScheduleCalendarResponse>(cacheKey);
+      if (edgeCached) {
+        setCached(cacheKey, edgeCached, CALENDAR_TTL_MS);
+        return jsonResponse(edgeCached);
+      }
     }
 
     try {
-      const payload = await fetchAnimeScheduleCalendar(env, airType, forceRefresh);
+      const payload = await fetchAnimeScheduleCalendar(env, airType, forceRefresh, waitUntil);
       setCached(cacheKey, payload, CALENDAR_TTL_MS);
       setCached(staleKey, payload, 12 * 60 * 60 * 1000);
+      await setEdgeCachedJson(cacheKey, payload, 15 * 60, waitUntil);
+      await setEdgeCachedJson(staleKey, payload, 12 * 60 * 60, waitUntil);
       return jsonResponse(payload);
     } catch (err) {
-      const stale = getCached<AnimeScheduleCalendarResponse>(staleKey);
+      const stale =
+        getCached<AnimeScheduleCalendarResponse>(staleKey) ??
+        (await getEdgeCachedJson<AnimeScheduleCalendarResponse>(staleKey));
       if (stale) {
         return jsonResponse(stale);
       }
@@ -2135,6 +2260,13 @@ export async function handleApiRequest(
       const cached = getCached<ParsedNyaaReleasesResponse>(cacheKey);
       if (cached) {
         return jsonResponse(cached, 200, {
+          'Cache-Control': 'no-store, no-cache, must-revalidate',
+        });
+      }
+      const edgeCached = await getEdgeCachedJson<ParsedNyaaReleasesResponse>(cacheKey);
+      if (edgeCached) {
+        setCached(cacheKey, edgeCached, 2 * 60 * 1000);
+        return jsonResponse(edgeCached, 200, {
           'Cache-Control': 'no-store, no-cache, must-revalidate',
         });
       }
@@ -2310,7 +2442,9 @@ export async function handleApiRequest(
         seriesRequests: [...seriesRequestsMap.values()],
       };
 
-      return jsonResponse(setCached(cacheKey, payload, 2 * 60 * 1000), 200, {
+      setCached(cacheKey, payload, 2 * 60 * 1000);
+      await setEdgeCachedJson(cacheKey, payload, 2 * 60, waitUntil);
+      return jsonResponse(payload, 200, {
         'Cache-Control': 'no-store, no-cache, must-revalidate',
       });
     } catch (err) {
@@ -2332,8 +2466,11 @@ export async function handleApiRequest(
 
     const studioName = (params.get('name') ?? '').trim() || undefined;
     const bufferKey = `studio_logo_png_buf:${studioId}`;
-    const cachedBuf = getCached<{ contentType: string; data: ArrayBuffer }>(bufferKey);
+    const cachedBuf =
+      getCached<{ contentType: string; data: ArrayBuffer }>(bufferKey) ??
+      (await getEdgeCachedBinary(bufferKey));
     if (cachedBuf) {
+      setCached(bufferKey, cachedBuf, 24 * 60 * 60 * 1000);
       return new Response(cachedBuf.data, {
         status: 200,
         headers: {
@@ -2360,6 +2497,7 @@ export async function handleApiRequest(
       const contentType = imgRes.headers.get('content-type') || 'image/png';
       const arr = await imgRes.arrayBuffer();
       setCached(bufferKey, { contentType, data: arr }, 24 * 60 * 60 * 1000);
+      await setEdgeCachedBinary(bufferKey, contentType, arr, 24 * 60 * 60, waitUntil);
       return new Response(arr, {
         status: 200,
         headers: {

@@ -83,6 +83,9 @@
                 • <strong class="text-white">TMDB API Attribution:</strong> This product uses the TMDB API for title search assistance and high-resolution artwork discovery, but is not endorsed or certified by TMDB.
               </li>
               <li>
+                • <strong class="text-white">AnimeSchedule API v3:</strong> Weekly subbed, raw, and dubbed broadcast schedules, simulcast timestamps, and streaming platform indicators.
+              </li>
+              <li>
                 • <strong class="text-white">Ani.zip &amp; Verified Feed Sync:</strong> Episode numbering synchronization, broadcast timestamps rendered in your browser's local timezone, and official episode still previews.
               </li>
             </ul>
@@ -106,7 +109,7 @@
           <section>
             <h2 class="font-display text-lg font-bold text-white">1. Information Stored Locally</h2>
             <p class="mt-1.5">
-              EnterXEra Anime does not require user registration or collect personal account databases. Features such as your Watchlist, personal series watch notes, and optional custom RSS connector settings are saved exclusively inside your own browser's <span class="font-mono text-[#38BDF8]">localStorage</span> and never leave your device unless explicitly submitted via a support inquiry.
+              EnterXEra Anime does not require user registration or collect personal account databases. Features such as your Watchlist and personal series watch notes are saved exclusively inside your own browser's <span class="font-mono text-[#38BDF8]">localStorage</span> and never leave your device unless explicitly submitted via a support inquiry.
             </p>
           </section>
 

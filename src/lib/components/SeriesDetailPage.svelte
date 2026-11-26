@@ -40,6 +40,7 @@
     watchlistIds: Set<number>;
     onBack: () => void;
     onSelectAnimeId: (id: number) => void;
+    onDetailLoaded?: (detail: AnimeDetail) => void;
     onSetWatchStatus: (work: AnimeSummary, status: WatchStatus | null) => void;
     onToggleWatchlist: (work: AnimeSummary) => void;
   }
@@ -50,6 +51,7 @@
     watchlistIds,
     onBack,
     onSelectAnimeId,
+    onDetailLoaded,
     onSetWatchStatus,
     onToggleWatchlist,
   }: Props = $props();
@@ -65,7 +67,7 @@
   let activeSubTab = $state<'cast' | 'staff' | 'relations'>('cast');
   let seasonMenuOpen = $state(false);
   let seasonMenuContainer = $state<HTMLDivElement | null>(null);
-  let activeEpisodeSeasonId = $state<number>(animeId);
+  let activeEpisodeSeasonId = $state<number>(0);
   let seasonEpisodesData = $state<SeasonEpisodesResponse | null>(null);
   let loadingSeasonEpisodes = $state(false);
   let seasonEpisodesError = $state<string | null>(null);
@@ -151,12 +153,14 @@
     fetchAnimeDetailFromBrowser(id, (enriched) => {
       if (!cancelled && detail?.id === id) {
         detail = enriched;
+        onDetailLoaded?.(enriched);
       }
     })
       .then((data) => {
         if (!cancelled) {
           detail = data;
           loading = false;
+          onDetailLoaded?.(data);
         }
       })
       .catch((err) => {
@@ -238,7 +242,7 @@
 
   async function copyShareUrl() {
     if (typeof window === 'undefined' || !detail) return;
-    const shareUrl = `${window.location.origin}${window.location.pathname}?anime=${detail.id}`;
+    const shareUrl = `${window.location.origin}/anime/${detail.id}`;
     try {
       await navigator.clipboard.writeText(shareUrl);
       copiedShare = true;

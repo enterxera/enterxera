@@ -50,7 +50,7 @@
   <div class="mx-auto flex max-w-[1440px] items-center justify-between gap-4 px-5 py-3 lg:gap-6 lg:px-10">
     <!-- Zone 1: Custom E-X-E Logo + Wordmark -->
     <a
-      href="?view=home"
+      href="/"
       onclick={(e) => {
         e.preventDefault();
         onNavigateView('home');
@@ -68,7 +68,7 @@
       {#each NAV_TABS as tab (tab.view)}
         {@const isActive = activeView === tab.view}
         <a
-          href="?view={tab.view}"
+          href={tab.view === 'home' ? '/' : `/${tab.view}`}
           aria-current={isActive ? 'page' : undefined}
           onclick={(e) => {
             e.preventDefault();
