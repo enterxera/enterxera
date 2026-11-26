@@ -81,6 +81,7 @@ export interface SeasonEpisodesResponse {
   duration: number | null;
   sourceLabel: string;
   siteUrl: string;
+  streamingProviders?: StreamingProviderItem[];
   episodes: StreamingEpisodeItem[];
 }
 

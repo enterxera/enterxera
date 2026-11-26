@@ -22,6 +22,7 @@ import {
   resolveStreamingProviders,
   type RawExternalLink,
 } from './streamingProviders';
+import { normalizeStreamingUrl } from '../shared/streamingHelpers';
 
 export interface ApiEnv {
   ANIMESCHEDULE_API_TOKEN?: string;
@@ -1833,11 +1834,12 @@ function resolveAccurateEpisodes(
       const matched =
         (key ? alByTitle.get(key) : undefined) ??
         (epNum !== Number.MAX_SAFE_INTEGER ? alByNum.get(epNum) : alByNum.get(idx + 1));
+      const resolvedUrl = matched?.url ? normalizeStreamingUrl(matched.url) : epItem.url;
       return {
         title: epItem.title,
         // Strictly 100% TMDB still thumbnail — never inherit AniList/Crunchyroll/AniZip thumbnails
         thumbnail: epItem.thumbnail ?? null,
-        url: matched?.url || epItem.url,
+        url: resolvedUrl,
         site: matched?.site || epItem.site,
         overview: epItem.overview,
         runtime: epItem.runtime || defaultDuration,
@@ -1856,8 +1858,9 @@ function resolveAccurateEpisodes(
   if (normalizedAl.length > 0 && statusHint !== 'NOT_YET_RELEASED') {
     return {
       // Keep streaming titles/URLs only; do not display non-TMDB episode thumbnails
-      episodes: normalizedAl.map(({ epNum: _epNum, titleKey: _titleKey, ...rest }) => ({
+      episodes: normalizedAl.map(({ epNum: _epNum, titleKey: _titleKey, url, ...rest }) => ({
         ...rest,
+        url: normalizeStreamingUrl(url),
         thumbnail: null,
       })),
       sourceLabel: `Episode Metadata (${normalizedAl[0].site})`,
@@ -3483,6 +3486,7 @@ export async function handleApiRequest(
         duration: body.duration ?? null,
         sourceLabel: resolved.sourceLabel,
         siteUrl: body.siteUrl ?? `https://myanimelist.net/anime/${malId}`,
+        streamingProviders: seasonProviders,
         episodes: episodesWithInSite,
       };
 

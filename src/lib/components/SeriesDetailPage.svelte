@@ -23,6 +23,10 @@
     fetchSeasonEpisodesFromBrowser,
     fetchWatchOrderFromBrowser,
   } from '../anilistClient';
+  import {
+    isGuidePlaceholderEpisode,
+    pickPrimaryWatchProvider,
+  } from '../shared/streamingHelpers';
   import { watchImg } from '../utils/imgAction';
   import { splitTitleSeasonPart } from '../utils/titleLogo';
   import CountdownClock from './CountdownClock.svelte';
@@ -243,6 +247,11 @@
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
+  function scrollToWhereToWatch() {
+    const el = document.getElementById('detail-where-to-watch');
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
   function watchFreePlaylist(providerId: string) {
     activeEpisodeIndex = null;
     activeEmbedId = providerId;
@@ -254,6 +263,20 @@
     (detail?.streamingProviders ?? []).find(
       (p) => p.accessTier === 'free' && !p.isTrailerOnly && Boolean(p.embedUrl)
     ) ?? null
+  );
+
+  let primaryWatchProvider = $derived(
+    pickPrimaryWatchProvider(detail?.streamingProviders ?? [])
+  );
+
+  let activeStreamingProviders = $derived(
+    activeEpisodeSeasonId === detail?.id
+      ? (detail?.streamingProviders ?? [])
+      : (seasonEpisodesData?.streamingProviders ?? detail?.streamingProviders ?? [])
+  );
+
+  let activeDirectPlatforms = $derived(
+    activeStreamingProviders.filter((p) => !p.isTrailerOnly)
   );
 
   function scrollToWatchOrder() {
@@ -879,7 +902,7 @@
                   </div>
                 {/if}
 
-                <!-- Primary Crunchyroll Action Row -->
+                <!-- Primary Action Row -->
                 <div class="mt-6 flex flex-wrap items-center gap-2.5 sm:gap-3">
                   {#if firstPlayableEpisodeIndex >= 0}
                     <button
@@ -903,6 +926,17 @@
                         Watch Free ({primaryFreeStream.youtubeChannelName || 'YouTube'})
                       </span>
                     </button>
+                  {:else if primaryWatchProvider}
+                    <a
+                      href={primaryWatchProvider.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="inline-flex w-full items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] px-5 py-3 text-xs font-bold tracking-wider text-white uppercase shadow-[0_10px_28px_rgba(14,165,233,0.42)] transition-transform duration-150 hover:brightness-110 active:scale-[0.98] sm:w-auto sm:px-6"
+                    >
+                      <Play class="h-4 w-4 shrink-0 fill-white" />
+                      <span class="truncate">Watch on {primaryWatchProvider.displayName}</span>
+                      <ExternalLink class="h-3.5 w-3.5 shrink-0" />
+                    </a>
                   {:else}
                     <button
                       type="button"
@@ -911,6 +945,16 @@
                     >
                       <Play class="h-4 w-4 shrink-0 fill-white" />
                       <span>Episodes &amp; Where to Watch</span>
+                    </button>
+                  {/if}
+
+                  {#if (detail.streamingProviders?.filter((p) => !p.isTrailerOnly).length ?? 0) > 1}
+                    <button
+                      type="button"
+                      onclick={scrollToWhereToWatch}
+                      class="inline-flex items-center gap-2 rounded-xl bg-[#0D1E42]/92 px-4 py-3 text-xs font-bold tracking-wide text-[#38BDF8] uppercase md:bg-[#0D1E42]/85 md:backdrop-blur-xl transition-colors hover:bg-[#163066] hover:text-white sm:px-5"
+                    >
+                      <span>All Platforms ({detail.streamingProviders?.filter((p) => !p.isTrailerOnly).length})</span>
                     </button>
                   {/if}
 
@@ -1194,8 +1238,8 @@
 
     <!-- 2c. OFFICIAL FREE & LICENSED STREAMING PLATFORMS -->
     <WhereToWatchSection
-      providers={detail.streamingProviders ?? []}
-      seriesTitle={detail.title}
+      providers={activeStreamingProviders}
+      seriesTitle={displayedSeasonTitle || detail.title}
       {activeEmbedId}
       onSelectEmbed={(id) => {
         if (id) activeEpisodeIndex = null;
@@ -1501,6 +1545,25 @@
           </div>
         </div>
       {:else if orderedStreamingEpisodes.length > 0}
+        {#if activeDirectPlatforms.length > 0}
+          <div class="mt-4 flex flex-wrap items-center gap-2">
+            <span class="text-[11px] font-bold tracking-wider text-slate-400 uppercase">
+              Official Platforms:
+            </span>
+            {#each activeDirectPlatforms as platform (platform.id)}
+              <a
+                href={platform.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-flex items-center gap-1.5 rounded-xl border border-sky-300/15 bg-[#0D1E42]/80 px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:border-cyan-300/45 hover:bg-[#163066] hover:text-white"
+              >
+                <span>{platform.displayName}</span>
+                <ExternalLink class="h-3 w-3 text-[#38BDF8]" />
+              </a>
+            {/each}
+          </div>
+        {/if}
+
         {#if isPaginatedEpisodes && episodeRangeBatches.length > 1}
           <div class="no-scrollbar mt-5 flex items-center gap-2 overflow-x-auto pb-1">
             {#each episodeRangeBatches as batch (batch.pageIdx)}
@@ -1589,6 +1652,7 @@
                 </div>
               </button>
             {:else}
+              {@const isGuideOnly = isGuidePlaceholderEpisode(ep)}
               <a
                 href={ep.url}
                 target="_blank"
@@ -1629,8 +1693,8 @@
                 <div class="flex flex-1 flex-col justify-between p-4">
                   <div>
                     <div class="flex items-center justify-between gap-2 text-[11px] font-bold text-[#38BDF8] uppercase">
-                      <span>{ep.site}</span>
-                      <span class="font-mono text-slate-400 tabular-nums">E{ep.epNum}</span>
+                      <span class="truncate">{ep.site}</span>
+                      <span class="shrink-0 font-mono text-slate-400 tabular-nums">E{ep.epNum}</span>
                     </div>
                     <h3 class="mt-1.5 line-clamp-2 text-sm font-semibold text-white transition-colors group-hover:text-[#38BDF8]">
                       {ep.title}
@@ -1642,9 +1706,9 @@
                     {/if}
                   </div>
                   <div class="mt-3 flex items-center justify-between text-[11px] text-slate-400">
-                    <span>{ep.site === 'Episode Guide' ? 'Official Guide' : 'Subtitled'}</span>
-                    <span class="inline-flex items-center gap-1 text-[#22D3EE]">
-                      {ep.site === 'Episode Guide' ? 'Details' : 'Watch'}
+                    <span>{isGuideOnly ? 'Official Guide' : 'Official Stream'}</span>
+                    <span class="inline-flex items-center gap-1 font-semibold text-[#22D3EE]">
+                      {isGuideOnly ? 'Details' : 'Watch'}
                       <ExternalLink class="h-3 w-3" />
                     </span>
                   </div>

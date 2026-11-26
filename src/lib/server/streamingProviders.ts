@@ -3,6 +3,15 @@ import type {
   StreamingProviderItem,
   YouTubeEpisodeVideo,
 } from '../../types/anilist';
+import {
+  attachPlatformFallbackToEpisodes,
+  classifyAccessTier,
+  compareStreamingProviders,
+  extractYouTubePlaylistId,
+  extractYouTubeVideoId,
+  formatBaseDisplayName,
+  normalizeStreamingUrl,
+} from '../shared/streamingHelpers';
 
 export interface RawExternalLink {
   id: number;
@@ -40,29 +49,6 @@ const youtubePlaylistFeedCache = new Map<
 const youtubePlaylistLastGood = new Map<string, YouTubePlaylistFeedResult>();
 const inflightFeedRequests = new Map<string, Promise<YouTubePlaylistFeedResult>>();
 
-const FREE_SITES = new Set([
-  'YouTube',
-  'Tubi TV',
-  'Pluto TV',
-  'RetroCrush',
-  'CONtv',
-  'Plex',
-  'Hoopla',
-  'The Roku Channel',
-  'Roku Channel',
-]);
-
-const FREEMIUM_SITES = new Set([
-  'Bilibili TV',
-  'Bilibili',
-  'iQ',
-  'iQIYI',
-  'Crunchyroll',
-  'ABEMA',
-  'TVer',
-  'Aniplus',
-]);
-
 function decodeXmlEntities(raw: string): string {
   return raw
     .replace(/&amp;/g, '&')
@@ -70,19 +56,6 @@ function decodeXmlEntities(raw: string): string {
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&#0*39;|&apos;/g, "'");
-}
-
-function extractYouTubePlaylistId(rawUrl: string): string | null {
-  try {
-    const parsed = new URL(rawUrl);
-    const listId = parsed.searchParams.get('list')?.trim();
-    if (listId && /^[A-Za-z0-9_-]{8,}$/.test(listId)) {
-      return listId;
-    }
-    return null;
-  } catch {
-    return null;
-  }
 }
 
 function isNonEpisodeYouTubeVideo(title: string): boolean {
@@ -315,33 +288,6 @@ export async function fetchYouTubePlaylistFeed(
   return promise;
 }
 
-function classifyAccessTier(site: string): {
-  accessTier: StreamingProviderItem['accessTier'];
-  tierLabel: string;
-} {
-  if (FREE_SITES.has(site)) {
-    if (site === 'Hoopla') {
-      return { accessTier: 'free', tierLabel: 'Free · Library Card' };
-    }
-    if (site === 'YouTube') {
-      return { accessTier: 'free', tierLabel: 'Free · Official YouTube' };
-    }
-    return { accessTier: 'free', tierLabel: 'Free · Ad-Supported' };
-  }
-
-  if (FREEMIUM_SITES.has(site)) {
-    return { accessTier: 'freemium', tierLabel: 'Free Tier / Ads' };
-  }
-
-  return { accessTier: 'subscription', tierLabel: 'Subscription' };
-}
-
-function formatBaseDisplayName(site: string): string {
-  if (site === 'iQ') return 'iQIYI';
-  if (site === 'Bilibili TV') return 'Bilibili';
-  return site;
-}
-
 function scoreYouTubeEnglishPreference(item: StreamingProviderItem): number {
   let score = 0;
   if (item.isTrailerOnly) return -500;
@@ -376,24 +322,21 @@ function scoreYouTubeEnglishPreference(item: StreamingProviderItem): number {
   return score;
 }
 
-const TIER_ORDER: Record<StreamingProviderItem['accessTier'], number> = {
-  free: 0,
-  freemium: 1,
-  subscription: 2,
-};
-
 export async function resolveStreamingProviders(
   rawLinks: RawExternalLink[]
 ): Promise<StreamingProviderItem[]> {
   const streamingLinks = rawLinks.filter(
-    (link) => link.type === 'STREAMING' && typeof link.url === 'string' && link.url.startsWith('http')
+    (link) =>
+      link.type === 'STREAMING' &&
+      typeof link.url === 'string' &&
+      /^https?:\/\//i.test(link.url.trim())
   );
 
   if (streamingLinks.length === 0) return [];
 
   const dedupedByUrl = new Map<string, RawExternalLink>();
   for (const link of streamingLinks) {
-    const cleanUrl = link.url!.trim();
+    const cleanUrl = normalizeStreamingUrl(link.url!);
     if (!dedupedByUrl.has(cleanUrl)) {
       dedupedByUrl.set(cleanUrl, { ...link, url: cleanUrl });
     }
@@ -407,14 +350,19 @@ export async function resolveStreamingProviders(
       const isYouTube = link.site === 'YouTube' || /youtube\.com|youtu\.be/i.test(url);
 
       let youtubePlaylistId: string | null = null;
+      let youtubeVideoId: string | null = null;
       let youtubeChannelName: string | null = null;
       let youtubePlaylistTitle: string | null = null;
       let embedUrl: string | null = null;
       let playlistVideos: YouTubeEpisodeVideo[] = [];
       let isTrailerOnly = false;
+      let isChannelOnly = false;
 
       if (isYouTube) {
         youtubePlaylistId = extractYouTubePlaylistId(url);
+        youtubeVideoId = extractYouTubeVideoId(url);
+        isChannelOnly = !youtubePlaylistId && !youtubeVideoId;
+
         const [oembed, feed] = await Promise.all([
           fetchYouTubeOEmbed(url),
           youtubePlaylistId
@@ -435,7 +383,10 @@ export async function resolveStreamingProviders(
             youtubePlaylistTitle!
           );
 
-        if (
+        if (isChannelOnly) {
+          isTrailerOnly = true;
+          embedUrl = null;
+        } else if (
           (feed.ok && feed.rawEntryCount > 0 && playlistVideos.length === 0) ||
           (titleLooksLikeTrailers && playlistVideos.length === 0)
         ) {
@@ -447,19 +398,25 @@ export async function resolveStreamingProviders(
         } else if (youtubePlaylistId && !feed.ok && !titleLooksLikeTrailers) {
           // Transient RSS rate limit: keep official playlist embed available for Where to Watch
           embedUrl = `https://www.youtube.com/embed/videoseries?list=${encodeURIComponent(youtubePlaylistId)}&autoplay=1&rel=0`;
+        } else if (youtubeVideoId && !titleLooksLikeTrailers) {
+          embedUrl = `https://www.youtube.com/embed/${encodeURIComponent(youtubeVideoId)}?autoplay=1&rel=0`;
         }
       }
 
       const siteName = isYouTube ? 'YouTube' : link.site;
       const baseTier = classifyAccessTier(siteName);
       const accessTier = isTrailerOnly ? 'freemium' : baseTier.accessTier;
-      const tierLabel = isTrailerOnly ? 'Official Trailers / PVs' : baseTier.tierLabel;
+      const tierLabel = isChannelOnly
+        ? 'Official YouTube Channel'
+        : isTrailerOnly
+          ? 'Official Trailers / PVs'
+          : baseTier.tierLabel;
 
       let displayName = formatBaseDisplayName(siteName);
       if (isYouTube && youtubeChannelName) {
         displayName = `${youtubeChannelName} · YouTube`;
       } else if (isYouTube) {
-        displayName = 'YouTube Official';
+        displayName = isChannelOnly ? 'YouTube Official Channel' : 'YouTube Official';
       }
 
       return {
@@ -483,12 +440,10 @@ export async function resolveStreamingProviders(
   );
 
   enriched.sort((a, b) => {
-    const tierDiff = TIER_ORDER[a.accessTier] - TIER_ORDER[b.accessTier];
-    if (tierDiff !== 0) return tierDiff;
-
-    const aYtEmbed = a.embedUrl ? 0 : 1;
-    const bYtEmbed = b.embedUrl ? 0 : 1;
-    if (aYtEmbed !== bYtEmbed) return aYtEmbed - bYtEmbed;
+    const baseDiff = compareStreamingProviders(a, b);
+    if (baseDiff !== 0 && !(a.site === 'YouTube' && b.site === 'YouTube' && !a.isTrailerOnly && !b.isTrailerOnly)) {
+      return baseDiff;
+    }
 
     if (a.site === 'YouTube' && b.site === 'YouTube') {
       const scoreDiff =
@@ -496,7 +451,7 @@ export async function resolveStreamingProviders(
       if (scoreDiff !== 0) return scoreDiff;
     }
 
-    return a.displayName.localeCompare(b.displayName);
+    return baseDiff;
   });
 
   return enriched;
@@ -538,7 +493,9 @@ export function attachInSiteEpisodeStreams(
       (p.playlistVideos?.length ?? 0) > 0
   );
 
-  if (ytCandidates.length === 0) return episodes;
+  if (ytCandidates.length === 0) {
+    return attachPlatformFallbackToEpisodes(episodes, providers);
+  }
 
   // Prefer providers whose playlist title doesn't mismatch Season 2+ with Season 1
   const matchingProviders = ytCandidates.filter((p) => {
@@ -573,7 +530,7 @@ export function attachInSiteEpisodeStreams(
     });
   }
 
-  return episodes.map((ep, idx) => {
+  const withYtStreams = episodes.map((ep, idx) => {
     const epNum = parseEpisodeNumber(ep.title, idx + 1);
     const normEpTitle = normalizeEpisodeTitleForMatch(ep.title);
 
@@ -616,6 +573,7 @@ export function attachInSiteEpisodeStreams(
         return {
           ...ep,
           url: matchedVideo.watchUrl,
+          site: providerLabel,
           inSiteEmbedUrl: matchedVideo.embedUrl,
           inSiteProvider: providerLabel,
         };
@@ -624,4 +582,6 @@ export function attachInSiteEpisodeStreams(
 
     return ep;
   });
+
+  return attachPlatformFallbackToEpisodes(withYtStreams, providers);
 }

@@ -42,6 +42,11 @@ import {
 } from './shared/anilistHelpers';
 import { buildEditorialSynopsis } from './shared/editorialSynopsis';
 import { enrichWatchOrderWithClix, getClixAniToMalMap, loadClixIndex } from './clixIndex';
+import {
+  attachPlatformFallbackToEpisodes,
+  buildBaselineStreamingProviders,
+  normalizeStreamingUrl,
+} from './shared/streamingHelpers';
 import { resolveWatchOrder } from './shared/watchOrder';
 
 interface CacheEntry<T> {
@@ -1264,8 +1269,8 @@ export async function fetchAnimeDetailFromBrowser(
   malId: number,
   onEnriched?: (enriched: AnimeDetail) => void
 ): Promise<AnimeDetail> {
-  const cacheKey = `browser_detail_mal_v2:${malId}`;
-  const swrKey = `detail_mal_v2:${malId}`;
+  const cacheKey = `browser_detail_mal_v3:${malId}`;
+  const swrKey = `detail_mal_v3:${malId}`;
   const cached = getClientCached<AnimeDetail>(cacheKey);
   if (cached) return cached;
 
@@ -1519,12 +1524,16 @@ export async function fetchAnimeDetailFromBrowser(
       recsMap.set(recMalId, normalizeSummary(rec, recMalId));
     }
 
-    const baseStreamingLinks = (m?.streamingEpisodes ?? []).map((ep) => ({
-      title: ep.title,
-      thumbnail: null,
-      url: ep.url,
-      site: ep.site,
-    }));
+    const baselineProviders = buildBaselineStreamingProviders(m?.externalLinks ?? []);
+    const baseStreamingLinks = attachPlatformFallbackToEpisodes(
+      (m?.streamingEpisodes ?? []).map((ep) => ({
+        title: ep.title,
+        thumbnail: null,
+        url: normalizeStreamingUrl(ep.url),
+        site: ep.site,
+      })),
+      baselineProviders
+    );
 
     const detail: AnimeDetail = {
       ...base,
@@ -1557,7 +1566,7 @@ export async function fetchAnimeDetailFromBrowser(
       }),
       relations: [...relationsMap.values()].slice(0, 12),
       streamingEpisodes: baseStreamingLinks,
-      streamingProviders: [],
+      streamingProviders: baselineProviders,
       recommendations: [...recsMap.values()].slice(0, 12),
     };
 
@@ -1629,14 +1638,21 @@ export async function fetchAnimeDetailFromBrowser(
           streamingProviders: StreamingProviderItem[];
           streamingEpisodes: StreamingEpisodeItem[];
         };
+        const resolvedProviders =
+          enriched.streamingProviders.length > 0
+            ? enriched.streamingProviders
+            : detail.streamingProviders ?? [];
         const merged: AnimeDetail = {
           ...detail,
           titleLogo: enriched.titleLogo ?? null,
           bannerImage: enriched.heroBackdrop || detail.bannerImage,
           bannerSrcSet: enriched.bannerSrcSet ?? null,
           heroPoster: enriched.heroPoster || detail.coverImage,
-          streamingProviders: enriched.streamingProviders,
-          streamingEpisodes: enriched.streamingEpisodes,
+          streamingProviders: resolvedProviders,
+          streamingEpisodes: attachPlatformFallbackToEpisodes(
+            enriched.streamingEpisodes,
+            resolvedProviders
+          ),
         };
         setClientCached(cacheKey, merged);
         writeSwrCache(swrKey, merged);
@@ -1658,7 +1674,7 @@ export async function fetchAnimeDetailFromBrowser(
 export async function fetchSeasonEpisodesFromBrowser(
   seasonMalId: number
 ): Promise<SeasonEpisodesResponse> {
-  const cacheKey = `browser_season_eps_mal_v2:${seasonMalId}`;
+  const cacheKey = `browser_season_eps_mal_v3:${seasonMalId}`;
   const cached = getClientCached<SeasonEpisodesResponse>(cacheKey);
   if (cached) return cached;
 
