@@ -5,17 +5,22 @@ import type {
   CalendarAirType,
   GlobalSearchResponse,
   GlobalSearchSuggestion,
-  ParsedNyaaReleaseEntry,
-  ParsedNyaaReleasesResponse,
+  NewReleaseItem,
+  NewReleasesResponse,
   SeasonEpisodesResponse,
   StreamingEpisodeItem,
 } from '../../types/anilist';
 import {
   ANILIST_ENDPOINT,
+  OFFICIAL_RELEASES_QUERY,
+  extractSeriesStructure,
   mapMalFormat,
+  mapOfficialAiringScheduleNodes,
   normalizeMalSummary,
+  normalizeOfficialStreamName,
   parseEpisodeNumberFromTitle,
   type RawMalAnimeNode,
+  type RawOfficialAiringScheduleNode,
 } from '../shared/anilistHelpers';
 import {
   attachInSiteEpisodeStreams,
@@ -29,7 +34,6 @@ export interface ApiEnv {
   MAL_CLIENT_ID?: string;
   TMDB_API_KEY?: string;
   TMDB_READ_ACCESS_TOKEN?: string;
-  NYAA_APPS_SCRIPT_URL?: string;
   PUBLIC_SITE_URL?: string;
 }
 
@@ -2251,224 +2255,6 @@ function resolveAccurateEpisodes(
   };
 }
 
-interface RawNyaaFeedEntry {
-  title: string;
-  link: string;
-  guid: string;
-  pubDate: string;
-  seeders: number;
-  leechers: number;
-  downloads: number;
-  infoHash: string;
-  category: string;
-  size: string;
-  trusted: boolean;
-  remake: boolean;
-}
-
-function decodeNyaaXmlEntities(raw: string): string {
-  return raw
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-    .replace(/&amp;/g, '&')
-    .replace(/&quot;/g, '"')
-    .replace(/&#0*39;|&apos;/g, "'")
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .trim();
-}
-
-function extractXmlTag(block: string, tag: string): string {
-  const escaped = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const match = block.match(new RegExp(`<${escaped}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${escaped}>`, 'i'));
-  return match ? decodeNyaaXmlEntities(match[1]) : '';
-}
-
-function parseNyaaRssXml(xml: string, maxItems = 75): RawNyaaFeedEntry[] {
-  const items: RawNyaaFeedEntry[] = [];
-  const itemMatches = xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi);
-  for (const m of itemMatches) {
-    const block = m[1];
-    const title = extractXmlTag(block, 'title');
-    if (!title) continue;
-    items.push({
-      title,
-      link: extractXmlTag(block, 'link'),
-      guid: extractXmlTag(block, 'guid'),
-      pubDate: extractXmlTag(block, 'pubDate'),
-      seeders: Number(extractXmlTag(block, 'nyaa:seeders')) || 0,
-      leechers: Number(extractXmlTag(block, 'nyaa:leechers')) || 0,
-      downloads: Number(extractXmlTag(block, 'nyaa:downloads')) || 0,
-      infoHash: extractXmlTag(block, 'nyaa:infoHash'),
-      category: extractXmlTag(block, 'nyaa:category') || 'Anime - English-translated',
-      size: extractXmlTag(block, 'nyaa:size') || '—',
-      trusted: extractXmlTag(block, 'nyaa:trusted').toLowerCase() === 'yes',
-      remake: extractXmlTag(block, 'nyaa:remake').toLowerCase() === 'yes',
-    });
-    if (items.length >= maxItems) break;
-  }
-  return items;
-}
-
-function validateAppsScriptUrl(raw: string): string | null {
-  try {
-    const cleaned = raw.trim().replace(/^["']+|["']+$/g, '').trim();
-    const u = new URL(cleaned);
-    if (u.protocol !== 'https:') return null;
-    const host = u.hostname.toLowerCase();
-    if (
-      host === 'localhost' ||
-      host.startsWith('127.') ||
-      host.startsWith('10.') ||
-      host.startsWith('192.168.') ||
-      host === '0.0.0.0' ||
-      host.endsWith('.internal') ||
-      host.endsWith('.local')
-    ) {
-      return null;
-    }
-    return u.toString();
-  } catch {
-    return null;
-  }
-}
-
-function parseNyaaReleaseTitle(rawTitle: string) {
-  let working = rawTitle.trim();
-
-  let releaseGroup: string | null = null;
-  const groupMatch = working.match(/^\[([^\]]{1,36})\]\s*/);
-  if (groupMatch) {
-    releaseGroup = groupMatch[1].trim();
-    working = working.slice(groupMatch[0].length).trim();
-  }
-
-  const resMatch = rawTitle.match(/\b(2160p|4K|1080p|720p|480p)\b/i);
-  const resolution = resMatch ? resMatch[1].toUpperCase().replace('P', 'p') : null;
-
-  let videoCodec: string | null = null;
-  if (/\b(HEVC|x265|H\.?265)\b/i.test(rawTitle)) videoCodec = 'HEVC';
-  else if (/\b(AV1)\b/i.test(rawTitle)) videoCodec = 'AV1';
-  else if (/\b(H\.?264|x264|AVC)\b/i.test(rawTitle)) videoCodec = 'H264';
-
-  let audioType: 'English Dub' | 'Dual Audio' | 'Multi-Sub' | 'Sub' | null = null;
-  if (/\b(English\s*Dub|ENG\s*Dub)\b/i.test(rawTitle)) audioType = 'English Dub';
-  else if (/\b(Dual[\s._-]*Audio)\b/i.test(rawTitle)) audioType = 'Dual Audio';
-  else if (/\b(M-?SUB|Multi[\s._-]*Sub(?:s|title)?)\b/i.test(rawTitle)) audioType = 'Multi-Sub';
-  else audioType = 'Sub';
-
-  let sourceTag: string | null = null;
-  if (/\bCR\b/i.test(rawTitle)) sourceTag = 'Crunchyroll';
-  else if (/\bHIDIVE\b/i.test(rawTitle)) sourceTag = 'HIDIVE';
-  else if (/\b(NF|Netflix)\b/i.test(rawTitle)) sourceTag = 'Netflix';
-  else if (/\b(AMZN|Amazon)\b/i.test(rawTitle)) sourceTag = 'Prime Video';
-  else if (/\bWETV\b/i.test(rawTitle)) sourceTag = 'WeTV';
-  else if (/\b(BD|Blu-?Ray|BDRip)\b/i.test(rawTitle)) sourceTag = 'Blu-ray';
-  else if (/\bWEB-?DL|WEBRip\b/i.test(rawTitle)) sourceTag = 'WEB-DL';
-
-  working = working
-    .replace(/\.(mkv|mp4|avi)$/i, '')
-    .replace(/\[[^\]]*\]/g, ' ')
-    .replace(
-      /\((?:[^)]*(?:1080p|720p|480p|2160p|HEVC|x265|x264|AAC|WEB|BD|Batch|Dub|Sub|;|\|)[^)]*)\)/gi,
-      ' '
-    )
-    .replace(
-      /\((?:JA|CA|JP|EN|US|FR|DE|ES|PT|IT|KR|CN|TW|END|FINAL|Uncensored|REPACK|v\d+)\)/gi,
-      ' '
-    )
-    .replace(/\s+/g, ' ')
-    .trim();
-
-  let seasonNumber: number | null = null;
-  let partNumber: number | null = null;
-  let episodeNumber: number | null = null;
-  let episodeLabel: string | null = null;
-
-  const sxeMatch = working.match(
-    /\s*[-–]?\s*S(\d{1,2})E(\d{1,4})(?:\s*[-–~]\s*E?(\d{1,4}))?(?:v\d+)?\b/i
-  );
-  if (sxeMatch && sxeMatch.index !== undefined) {
-    seasonNumber = Number(sxeMatch[1]);
-    episodeNumber = Number(sxeMatch[2]);
-    episodeLabel = sxeMatch[3]
-      ? `EP ${sxeMatch[2].padStart(2, '0')}–${sxeMatch[3].padStart(2, '0')}`
-      : `EP ${sxeMatch[2].padStart(2, '0')}`;
-    working = working.slice(0, sxeMatch.index).trim();
-  } else if (/\b(Batch|Complete)\b/i.test(rawTitle)) {
-    episodeLabel = 'Batch';
-  } else {
-    const dashEpMatch = working.match(
-      /\s+[-–]\s+(\d{1,4}(?:\.\d)?)(?:v\d+)?(?:\s+(?:END|FINAL))?(?:\s|$)/i
-    );
-    if (dashEpMatch && dashEpMatch.index !== undefined) {
-      episodeNumber = Number(dashEpMatch[1]);
-      const epNum = dashEpMatch[1].includes('.')
-        ? dashEpMatch[1]
-        : dashEpMatch[1].padStart(2, '0');
-      episodeLabel = `EP ${epNum}`;
-      working = working.slice(0, dashEpMatch.index).trim();
-    } else {
-      const trailingEp = working.match(/\s+(?:Ep(?:isode)?\.?\s*)(\d{1,4}(?:\.\d)?)(?:v\d+)?$/i);
-      if (trailingEp && trailingEp.index !== undefined) {
-        episodeNumber = Number(trailingEp[1]);
-        const epNum = trailingEp[1].includes('.')
-          ? trailingEp[1]
-          : trailingEp[1].padStart(2, '0');
-        episodeLabel = `EP ${epNum}`;
-        working = working.slice(0, trailingEp.index).trim();
-      }
-    }
-  }
-
-  const ROMAN_NUM: Record<string, number> = { II: 2, III: 3, IV: 4, V: 5 };
-  const ORD_NUM: Record<string, number> = {
-    '1st': 1,
-    '2nd': 2,
-    '3rd': 3,
-    '4th': 4,
-    '5th': 5,
-    '6th': 6,
-  };
-
-  if (seasonNumber === null) {
-    const explicitS = working.match(/\b(?:Season\s*(\d+)|(\d+)(?:st|nd|rd|th)\s+Season)\b/i);
-    if (explicitS) {
-      seasonNumber = Number(explicitS[1] || explicitS[2]);
-    } else {
-      const trailingRoman = working.match(/\s+(II|III|IV|V)$/);
-      if (trailingRoman) {
-        seasonNumber = ROMAN_NUM[trailingRoman[1]] ?? null;
-      }
-    }
-  }
-
-  const explicitPart = working.match(
-    /\b(?:(?:Part|Cour)\s*(\d+|II|III|IV)|(\d+(?:st|nd|rd|th))\s+(?:Part|Cour))\b/i
-  );
-  if (explicitPart) {
-    const rawP = explicitPart[1] || explicitPart[2];
-    partNumber =
-      ORD_NUM[rawP.toLowerCase()] ?? ROMAN_NUM[rawP.toUpperCase()] ?? (Number(rawP) || null);
-  }
-
-  const yearMatch = working.match(/\((20\d{2}|19\d{2})\)/);
-  const yearHint = yearMatch ? Number(yearMatch[1]) : null;
-  const animeTitle = working.replace(/[-–:\s]+$/, '').trim() || rawTitle;
-
-  return {
-    animeTitle,
-    releaseGroup,
-    seasonNumber,
-    partNumber,
-    yearHint,
-    episodeNumber,
-    episodeLabel,
-    resolution,
-    videoCodec,
-    audioType,
-    sourceTag,
-  };
-}
 
 interface AniZipEpisodeMapRecord {
   tmdbId: string | number | null;
@@ -3394,91 +3180,124 @@ export function buildSitemapXml(requestOrigin: string, env: ApiEnv = {}): string
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>`;
 }
 
-const RELEASES_ANILIST_FALLBACK_QUERY = `
-query ($start: Int, $end: Int) {
-  Page(page: 1, perPage: 36) {
-    airingSchedules(airingAt_greater: $start, airingAt_lesser: $end, sort: TIME_DESC) {
-      airingAt
-      episode
-      media {
-        idMal
-        isAdult
-        format
-        title {
-          romaji
-          english
-        }
+async function fetchOfficialEpisodeReleases(
+  env: ApiEnv,
+  limit: number,
+  forceRefresh = false,
+  waitUntil?: WaitUntilFn
+): Promise<NewReleasesResponse> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const perPage = Math.min(50, Math.max(24, limit));
+
+  try {
+    const res = await fetch(ANILIST_ENDPOINT, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        query: OFFICIAL_RELEASES_QUERY,
+        variables: {
+          pastStart: nowSec - 7 * 24 * 3600,
+          now: nowSec,
+          futureEnd: nowSec + 7 * 24 * 3600,
+          perPage,
+        },
+      }),
+      signal: AbortSignal.timeout(7500),
+    });
+
+    if (res.ok) {
+      const json = (await res.json()) as {
+        data?: {
+          aired?: { airingSchedules?: RawOfficialAiringScheduleNode[] };
+          upcoming?: { airingSchedules?: RawOfficialAiringScheduleNode[] };
+        };
+      };
+      const airedRows = json.data?.aired?.airingSchedules ?? [];
+      const upcomingRows = json.data?.upcoming?.airingSchedules ?? [];
+
+      const items = mapOfficialAiringScheduleNodes(airedRows, { isUpcoming: false }).slice(0, limit);
+      const upcomingItems = mapOfficialAiringScheduleNodes(upcomingRows, { isUpcoming: true });
+
+      if (items.length > 0 || upcomingItems.length > 0) {
+        return {
+          via: 'anilist-airing',
+          totalFetched: items.length + upcomingItems.length,
+          updatedAt: new Date().toISOString(),
+          items,
+          upcomingItems,
+        };
       }
     }
+  } catch {
+    // Fall through to official AnimeSchedule API v3 timetable/ongoing feed
   }
-}
-`;
 
-async function fetchAniListRecentAiringFallback(limit: number): Promise<RawNyaaFeedEntry[]> {
-  const nowSec = Math.floor(Date.now() / 1000);
-  const res = await fetch(ANILIST_ENDPOINT, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-    },
-    body: JSON.stringify({
-      query: RELEASES_ANILIST_FALLBACK_QUERY,
-      variables: {
-        start: nowSec - 72 * 3600,
-        end: nowSec,
-      },
-    }),
-    signal: AbortSignal.timeout(6500),
-  });
-  if (!res.ok) {
-    throw new Error(`AniList airing fallback returned HTTP ${res.status}`);
-  }
-  const json = (await res.json()) as {
-    data?: {
-      Page?: {
-        airingSchedules?: Array<{
-          airingAt?: number;
-          episode?: number;
-          media?: {
-            idMal?: number | null;
-            isAdult?: boolean | null;
-            format?: string | null;
-            title?: { romaji?: string | null; english?: string | null } | null;
-          } | null;
-        }>;
-      };
+  const cal = await fetchAnimeScheduleCalendar(env, 'sub', forceRefresh, waitUntil);
+  const airedItems: NewReleaseItem[] = [];
+  const upcomingItems: NewReleaseItem[] = [];
+
+  for (const entry of cal.items) {
+    const struct = extractSeriesStructure(entry.title, entry.romajiTitle, null, null);
+    const epNum = Math.max(1, Number(entry.episode) || 1);
+    const epPadded = String(epNum).padStart(2, '0');
+    const publishedAt = entry.airingAt * 1000;
+    const streamSet = new Set<string>();
+    for (const s of entry.streams) {
+      const norm = normalizeOfficialStreamName(s);
+      if (norm) streamSet.add(norm);
+    }
+
+    const releaseItem: NewReleaseItem = {
+      id: `${entry.hasAired ? 'aired' : 'upcoming'}:as:${entry.id}:${epNum}`,
+      animeTitle: entry.title,
+      mainSeriesTitle: struct.mainSeriesTitle,
+      seasonNumber: struct.resolvedSeasonNum,
+      partNumber: null,
+      seasonLabel: struct.seasonLabel,
+      partLabel: struct.partLabel,
+      episodeNumber: epNum,
+      totalEpisodes: entry.totalEpisodes ?? null,
+      episodeLabel: `EP ${epPadded}`,
+      episodeTitle: entry.hasAired ? null : 'Scheduled Broadcast',
+      episodeThumbnail: entry.coverImage,
+      isEpisodeStill: false,
+      thumbnailSource: entry.coverImage ? 'series-art' : null,
+      isUpcoming: !entry.hasAired,
+      isPremiere: epNum === 1,
+      isFinale: Boolean(entry.totalEpisodes && epNum === entry.totalEpisodes),
+      airingAt: entry.airingAt,
+      format: entry.format || 'TV',
+      duration: entry.lengthMin ?? null,
+      streams: [...streamSet].slice(0, 5),
+      broadcastSource: 'animeschedule',
+      pubDate: new Date(publishedAt).toUTCString(),
+      publishedAt,
+      category: entry.format || 'TV',
+      anime: null,
     };
-  };
-  const rows = json.data?.Page?.airingSchedules ?? [];
-  const entries: RawNyaaFeedEntry[] = [];
-  for (const row of rows) {
-    const media = row.media;
-    if (!media || media.isAdult) continue;
-    const titleBase = (media.title?.english || media.title?.romaji || '').trim();
-    if (!titleBase) continue;
-    const epNum = Math.max(1, Number(row.episode) || 1);
-    const epStr = String(epNum).padStart(2, '0');
-    const airedAtMs = (Number(row.airingAt) || nowSec) * 1000;
-    const malLink = media.idMal ? `https://myanimelist.net/anime/${media.idMal}` : '';
-    entries.push({
-      title: `[SubsPlease] ${titleBase} - ${epStr} (1080p) [WEB-DL].mkv`,
-      link: malLink,
-      guid: `al-airing:${media.idMal ?? titleBase}:${epStr}:${airedAtMs}`,
-      pubDate: new Date(airedAtMs).toUTCString(),
-      seeders: 0,
-      leechers: 0,
-      downloads: 0,
-      infoHash: '',
-      category: 'Anime - English-translated',
-      size: '1080p',
-      trusted: true,
-      remake: false,
-    });
-    if (entries.length >= limit) break;
+
+    if (entry.hasAired) {
+      airedItems.push(releaseItem);
+    } else {
+      upcomingItems.push(releaseItem);
+    }
   }
-  return entries;
+
+  airedItems.sort((a, b) => b.publishedAt - a.publishedAt);
+  upcomingItems.sort((a, b) => a.publishedAt - b.publishedAt);
+
+  return {
+    via: 'animeschedule',
+    totalFetched: airedItems.length + upcomingItems.length,
+    updatedAt: cal.updatedAt,
+    items: airedItems.slice(0, limit),
+    upcomingItems,
+  };
 }
+
 
 export async function handleApiRequest(
   request: Request,
@@ -3659,13 +3478,360 @@ async function handleApiRequestInner(
         status: 'operational',
         envConfigured: {
           malClientId: hasMalClientId,
-          nyaaAppsScript: Boolean(validateAppsScriptUrl(env.NYAA_APPS_SCRIPT_URL ?? '')),
           animeScheduleToken: Boolean(env.ANIMESCHEDULE_API_TOKEN?.trim()),
           tmdb: Boolean(env.TMDB_READ_ACCESS_TOKEN?.trim() || env.TMDB_API_KEY?.trim()),
         },
         timestamp: new Date().toISOString(),
       },
       200,
+      { 'Cache-Control': 'no-store' }
+    );
+  }
+
+  // POST /api/legal/dmca (Statutory 17 U.S.C. § 512(c)(3) & § 512(g) Notice Filing & Validation)
+  if (pathname === '/api/legal/dmca' && request.method === 'POST') {
+    const clientIp = (
+      request.headers.get('cf-connecting-ip') ||
+      request.headers.get('x-forwarded-for')?.split(',')[0] ||
+      request.headers.get('x-real-ip') ||
+      'unknown'
+    ).trim();
+    const rateKey = `legal_rate:dmca:${clientIp}`;
+    const recentRate = getCached<{ count: number; resetAt: number }>(rateKey);
+    const nowMs = Date.now();
+    if (recentRate && recentRate.resetAt > nowMs && recentRate.count >= 6) {
+      return jsonResponse(
+        {
+          error:
+            'Too many compliance submissions from this network. Please wait a few minutes or email dmca@enterxera.xyz directly.',
+        },
+        429,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
+    let rawBody: Record<string, unknown>;
+    try {
+      rawBody = (await request.json()) as Record<string, unknown>;
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON request payload' }, 400, {
+        'Cache-Control': 'no-store',
+      });
+    }
+
+    const cleanText = (val: unknown, maxLen: number): string =>
+      typeof val === 'string'
+        ? val.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '').trim().slice(0, maxLen)
+        : '';
+
+    const honeypot = cleanText(rawBody.website, 100);
+    if (honeypot) {
+      return jsonResponse({ error: 'Invalid form submission' }, 400, {
+        'Cache-Control': 'no-store',
+      });
+    }
+
+    const requestType =
+      rawBody.requestType === 'counter-notice' ? 'counter-notice' : 'takedown';
+    const claimantName = cleanText(rawBody.claimantName, 120);
+    const organization = cleanText(rawBody.organization, 120);
+    const email = cleanText(rawBody.email, 160);
+    const workTitle = cleanText(rawBody.workTitle, 200);
+    const workReferenceUrl = cleanText(rawBody.workReferenceUrl, 500);
+    const description = cleanText(rawBody.description, 3000);
+    const electronicSignature = cleanText(rawBody.electronicSignature, 120);
+    const goodFaithConsent = rawBody.goodFaithConsent === true;
+    const perjuryConsent = rawBody.perjuryConsent === true;
+
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+    if (claimantName.length < 2) {
+      return jsonResponse(
+        { error: 'Full legal name (at least 2 characters) is required.', field: 'claimantName' },
+        400,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+    if (!emailRegex.test(email)) {
+      return jsonResponse(
+        { error: 'Please provide a valid contact email address.', field: 'email' },
+        400,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+    if (workTitle.length < 2) {
+      return jsonResponse(
+        {
+          error: 'Please identify the copyrighted work or title involved.',
+          field: 'workTitle',
+        },
+        400,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
+    const isSafeHttpUrl = (candidate: string): boolean => {
+      if (/^\/anime\/\d+(?:[/?#].*)?$/i.test(candidate)) return true;
+      try {
+        const parsed = new URL(candidate);
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+      } catch {
+        return false;
+      }
+    };
+
+    if (workReferenceUrl && !isSafeHttpUrl(workReferenceUrl)) {
+      return jsonResponse(
+        {
+          error: 'Authorized original reference URL must start with http:// or https://.',
+          field: 'workReferenceUrl',
+        },
+        400,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
+    const rawUrls = Array.isArray(rawBody.infringingUrls) ? rawBody.infringingUrls : [];
+    const infringingUrls = rawUrls
+      .map((u) => cleanText(u, 500))
+      .filter(Boolean)
+      .slice(0, 15);
+
+    if (infringingUrls.length === 0 || infringingUrls.some((u) => !isSafeHttpUrl(u))) {
+      return jsonResponse(
+        {
+          error:
+            'Provide at least one valid EnterXEra URL (http(s)://... or /anime/<id>) to locate the material.',
+          field: 'infringingUrls',
+        },
+        400,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
+    if (description.length < 15) {
+      return jsonResponse(
+        {
+          error: 'Please describe the specific metadata, thumbnail, or link at issue (min 15 characters).',
+          field: 'description',
+        },
+        400,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
+    if (!goodFaithConsent || !perjuryConsent) {
+      return jsonResponse(
+        {
+          error:
+            'Both statutory good-faith and accuracy under penalty of perjury declarations are required under 17 U.S.C. § 512.',
+          field: 'consents',
+        },
+        400,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
+    if (electronicSignature.length < 2) {
+      return jsonResponse(
+        {
+          error: 'Please type your full legal name as your electronic signature.',
+          field: 'electronicSignature',
+        },
+        400,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
+    setCached(
+      rateKey,
+      {
+        count: (recentRate && recentRate.resetAt > nowMs ? recentRate.count : 0) + 1,
+        resetAt:
+          recentRate && recentRate.resetAt > nowMs
+            ? recentRate.resetAt
+            : nowMs + 10 * 60 * 1000,
+      },
+      10 * 60 * 1000
+    );
+
+    const submittedAt = new Date().toISOString();
+    const dateStamp = submittedAt.slice(0, 10).replace(/-/g, '');
+    const uniqueSuffix = crypto.randomUUID().slice(0, 6).toUpperCase();
+    const referenceId = `${requestType === 'counter-notice' ? 'DMCA-CN' : 'DMCA'}-${dateStamp}-${uniqueSuffix}`;
+
+    const formattedNotice = [
+      `ENTERXERA ANIME — ${requestType === 'counter-notice' ? 'DMCA COUNTER-NOTIFICATION (17 U.S.C. § 512(g))' : 'DMCA TAKEDOWN NOTICE (17 U.S.C. § 512(c)(3))'}`,
+      `Reference ID: ${referenceId}`,
+      `Submitted (UTC): ${submittedAt}`,
+      `Designated Agent: EnterXEra Compliance Desk <dmca@enterxera.xyz>`,
+      ``,
+      `1. CLAIMANT / SUBMITTER DETAILS`,
+      `Legal Name: ${claimantName}`,
+      `Organization / Rights Holder: ${organization || 'Individual Rights Holder'}`,
+      `Contact Email: ${email}`,
+      ``,
+      `2. COPYRIGHTED WORK IDENTIFICATION`,
+      `Work Title: ${workTitle}`,
+      `Authorized Reference URL: ${workReferenceUrl || 'Not specified'}`,
+      ``,
+      `3. MATERIAL REQUESTED FOR ${requestType === 'counter-notice' ? 'RESTORATION' : 'REMOVAL'}`,
+      ...infringingUrls.map((u, idx) => `   ${idx + 1}. ${u}`),
+      ``,
+      `4. BASIS OF CLAIM / STATEMENT`,
+      description,
+      ``,
+      `5. STATUTORY DECLARATIONS & ELECTRONIC SIGNATURE`,
+      requestType === 'counter-notice'
+        ? `[CONFIRMED] I swear, under penalty of perjury, that I have a good faith belief the material was removed or disabled as a result of mistake or misidentification, and I consent to the jurisdiction of the applicable federal court.`
+        : `[CONFIRMED] I have a good faith belief that use of the material in the manner complained of is not authorized by the copyright owner, its agent, or the law.`,
+      `[CONFIRMED] The information in this notification is accurate, and under penalty of perjury, I am the owner or authorized to act on behalf of the owner of an exclusive right that is allegedly infringed.`,
+      `Electronic Signature: /s/ ${electronicSignature}`,
+    ].join('\n');
+
+    return jsonResponse(
+      {
+        ok: true,
+        referenceId,
+        requestType,
+        submittedAt,
+        claimantName,
+        workTitle,
+        infringingUrls,
+        formattedNotice,
+      },
+      201,
+      { 'Cache-Control': 'no-store' }
+    );
+  }
+
+  // POST /api/legal/contact (Validated Support, Metadata Correction & Privacy Request Endpoint)
+  if (pathname === '/api/legal/contact' && request.method === 'POST') {
+    const clientIp = (
+      request.headers.get('cf-connecting-ip') ||
+      request.headers.get('x-forwarded-for')?.split(',')[0] ||
+      request.headers.get('x-real-ip') ||
+      'unknown'
+    ).trim();
+    const rateKey = `legal_rate:contact:${clientIp}`;
+    const recentRate = getCached<{ count: number; resetAt: number }>(rateKey);
+    const nowMs = Date.now();
+    if (recentRate && recentRate.resetAt > nowMs && recentRate.count >= 8) {
+      return jsonResponse(
+        {
+          error:
+            'Rate limit reached for support submissions. Please wait a few minutes or email contact@enterxera.xyz.',
+        },
+        429,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
+    let rawBody: Record<string, unknown>;
+    try {
+      rawBody = (await request.json()) as Record<string, unknown>;
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON request payload' }, 400, {
+        'Cache-Control': 'no-store',
+      });
+    }
+
+    const cleanText = (val: unknown, maxLen: number): string =>
+      typeof val === 'string'
+        ? val.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '').trim().slice(0, maxLen)
+        : '';
+
+    if (cleanText(rawBody.website, 100)) {
+      return jsonResponse({ error: 'Invalid form submission' }, 400, {
+        'Cache-Control': 'no-store',
+      });
+    }
+
+    const ALLOWED_TOPICS = new Set([
+      'General Feedback',
+      'Metadata Correction',
+      'Copyright / DMCA',
+      'Privacy / Data Request',
+      'Advertising / Partnership',
+    ]);
+
+    const name = cleanText(rawBody.name, 100);
+    const email = cleanText(rawBody.email, 160);
+    const rawTopic = cleanText(rawBody.topic, 80);
+    const topic = ALLOWED_TOPICS.has(rawTopic) ? rawTopic : 'General Feedback';
+    const seriesRef = cleanText(rawBody.seriesRef, 200);
+    const message = cleanText(rawBody.message, 3000);
+    const privacyAck = rawBody.privacyAck === true;
+
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+    if (name.length < 2) {
+      return jsonResponse(
+        { error: 'Please enter your name (at least 2 characters).', field: 'name' },
+        400,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+    if (!emailRegex.test(email)) {
+      return jsonResponse(
+        { error: 'Please provide a valid reply email address.', field: 'email' },
+        400,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+    if (message.length < 10) {
+      return jsonResponse(
+        { error: 'Message must be at least 10 characters long.', field: 'message' },
+        400,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+    if (!privacyAck) {
+      return jsonResponse(
+        { error: 'Please acknowledge the Privacy Policy before submitting.', field: 'privacyAck' },
+        400,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
+    setCached(
+      rateKey,
+      {
+        count: (recentRate && recentRate.resetAt > nowMs ? recentRate.count : 0) + 1,
+        resetAt:
+          recentRate && recentRate.resetAt > nowMs
+            ? recentRate.resetAt
+            : nowMs + 10 * 60 * 1000,
+      },
+      10 * 60 * 1000
+    );
+
+    const submittedAt = new Date().toISOString();
+    const dateStamp = submittedAt.slice(0, 10).replace(/-/g, '');
+    const uniqueSuffix = crypto.randomUUID().slice(0, 6).toUpperCase();
+    const referenceId = `SUP-${dateStamp}-${uniqueSuffix}`;
+
+    const formattedReceipt = [
+      `ENTERXERA ANIME — SUPPORT & COMPLIANCE TICKET`,
+      `Ticket Reference: ${referenceId}`,
+      `Submitted (UTC): ${submittedAt}`,
+      `Topic: ${topic}`,
+      `Sender: ${name} <${email}>`,
+      seriesRef ? `Series / MAL Reference: ${seriesRef}` : '',
+      ``,
+      `Message:`,
+      message,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    return jsonResponse(
+      {
+        ok: true,
+        referenceId,
+        topic,
+        submittedAt,
+        formattedReceipt,
+      },
+      201,
       { 'Cache-Control': 'no-store' }
     );
   }
@@ -4425,382 +4591,53 @@ async function handleApiRequestInner(
     }
   }
 
-  // /api/releases (Fetches & parses Nyaa RSS / Cloudflare-configured NYAA_APPS_SCRIPT_URL; browser resolves AniList metadata from user IP)
+  // /api/releases (Official aired & upcoming anime episode broadcasts from AniList AiringSchedules & AnimeSchedule API v3)
   if (pathname === '/api/releases') {
-    const rawCat = (params.get('c') ?? '').trim();
-    const category = /^\d+_\d+$/.test(rawCat) ? rawCat : '1_2';
-    const rawFilter = (params.get('f') ?? '').trim();
-    const filter = /^[012]$/.test(rawFilter) ? rawFilter : '0';
-    const rawUploaderParam = params.get('u');
-    const rawUploader = rawUploaderParam !== null ? rawUploaderParam.trim() : undefined;
-
-    let uploader: string | null = 'Erai-raws';
-    if (rawUploader !== undefined) {
-      if (rawUploader === '' || rawUploader.toLowerCase() === 'all') {
-        uploader = null;
-      } else if (/^[a-zA-Z0-9._-]{1,40}$/.test(rawUploader)) {
-        uploader = rawUploader;
-      } else {
-        return jsonResponse({ error: 'Invalid uploader handle' }, 400, {
-          'Cache-Control': 'no-store',
-        });
-      }
-    }
-
     const parsedLimit = Number(params.get('limit'));
     const limit =
       Number.isFinite(parsedLimit) && parsedLimit > 0
-        ? Math.min(75, Math.max(1, Math.trunc(parsedLimit)))
-        : 75;
+        ? Math.min(60, Math.max(1, Math.trunc(parsedLimit)))
+        : 48;
     const forceRefresh = params.get('refresh') === '1';
 
-    // NYAA_APPS_SCRIPT_URL is configured via Cloudflare Dashboard / server env ONLY
-    const envScriptRaw = env.NYAA_APPS_SCRIPT_URL?.trim() || '';
-    const activeScriptUrl = envScriptRaw ? validateAppsScriptUrl(envScriptRaw) : null;
+    const cacheKey = `official_releases_v1:${limit}`;
+    const staleKey = `official_releases_stale_v1:${limit}`;
 
-    const cacheKey = `nyaa_parsed_v2:${activeScriptUrl ? 'env' : 'direct'}:${uploader ?? 'all'}:${category}:${filter}:${limit}`;
-    const staleKey = `nyaa_stale_v2:${uploader ?? 'all'}:${category}:${filter}:${limit}`;
     if (!forceRefresh) {
-      const cached = getCached<ParsedNyaaReleasesResponse>(cacheKey);
+      const cached = getCached<NewReleasesResponse>(cacheKey);
       if (cached) {
-        return jsonResponse(cached, 200, edgeCacheHeaders(45, 120, 300));
+        return jsonResponse(cached, 200, edgeCacheHeaders(60, 180, 300));
       }
-      const edgeCached = await getEdgeCachedJson<ParsedNyaaReleasesResponse>(cacheKey);
+      const edgeCached = await getEdgeCachedJson<NewReleasesResponse>(cacheKey);
       if (edgeCached) {
-        setCached(cacheKey, edgeCached, 2 * 60 * 1000);
-        return jsonResponse(edgeCached, 200, edgeCacheHeaders(45, 120, 300));
+        setCached(cacheKey, edgeCached, 3 * 60 * 1000);
+        return jsonResponse(edgeCached, 200, edgeCacheHeaders(60, 180, 300));
       }
     }
 
-    let relayError: string | null = null;
-    let directError: string | null = null;
-
-    const parseRelayBody = (bodyText: string): RawNyaaFeedEntry[] => {
-      const trimmedBody = bodyText.trim();
-      if (trimmedBody.startsWith('{') || trimmedBody.startsWith('[')) {
-        const parsedJson = JSON.parse(trimmedBody) as
-          | { error?: string; items?: Partial<RawNyaaFeedEntry>[] }
-          | Partial<RawNyaaFeedEntry>[];
-        if (!Array.isArray(parsedJson) && parsedJson.error) {
-          throw new Error(parsedJson.error);
-        }
-        const list = Array.isArray(parsedJson) ? parsedJson : parsedJson.items ?? [];
-        return list
-          .filter((item): item is Partial<RawNyaaFeedEntry> & { title: string } =>
-            Boolean(item && typeof item.title === 'string' && item.title.trim())
-          )
-          .slice(0, limit)
-          .map((item) => ({
-            title: item.title.trim(),
-            link: String(item.link || ''),
-            guid: String(item.guid || item.link || ''),
-            pubDate: String(item.pubDate || ''),
-            seeders: Number(item.seeders) || 0,
-            leechers: Number(item.leechers) || 0,
-            downloads: Number(item.downloads) || 0,
-            infoHash: String(item.infoHash || ''),
-            category: String(item.category || 'Anime - English-translated'),
-            size: String(item.size || '—'),
-            trusted: Boolean(item.trusted),
-            remake: Boolean(item.remake),
-          }));
-      }
-      if (
-        trimmedBody.toLowerCase().startsWith('<!doctype') ||
-        trimmedBody.toLowerCase().startsWith('<html')
-      ) {
-        const titleMatch = trimmedBody.match(/<title[^>]*>([^<]+)<\/title>/i);
-        const htmlTitle = titleMatch ? titleMatch[1].trim() : 'HTML page';
-        throw new Error(
-          `Apps Script relay returned HTML ("${htmlTitle}") instead of RSS/JSON. Check that Web App deployment is active and access is set to "Anyone".`
-        );
-      }
-      const xmlItems = parseNyaaRssXml(bodyText, limit);
-      if (xmlItems.length === 0 && !/<rss\b|<channel\b/i.test(trimmedBody)) {
-        throw new Error('Apps Script relay returned an empty or unrecognized response.');
-      }
-      return xmlItems;
-    };
-
     try {
-      let rawEntries: RawNyaaFeedEntry[] = [];
-      let via: 'apps-script' | 'nyaa-direct' = 'nyaa-direct';
-
-      if (activeScriptUrl) {
-        const attemptRelay = async (includeFormatJson: boolean): Promise<RawNyaaFeedEntry[]> => {
-          const targetUrl = new URL(activeScriptUrl);
-          if (/\/dev$/i.test(targetUrl.pathname)) {
-            throw new Error(
-              'NYAA_APPS_SCRIPT_URL points to a /dev test deployment (which always requires Google Sign-in). Use the /exec Web App URL instead.'
-            );
-          }
-          if (targetUrl.hostname.toLowerCase() === 'script.googleusercontent.com') {
-            throw new Error(
-              'NYAA_APPS_SCRIPT_URL points to a temporary script.googleusercontent.com echo URL instead of the permanent https://script.google.com/macros/s/.../exec Web App URL.'
-            );
-          }
-
-          // Google Apps Script reserves ?c= internally and returns HTTP 400 if present.
-          // The proxy script defaults missing category to '1_2'; pass 'cat' if customized.
-          targetUrl.searchParams.delete('c');
-          if (category !== '1_2') {
-            targetUrl.searchParams.set('cat', category);
-          }
-          targetUrl.searchParams.set('f', filter);
-          if (uploader) targetUrl.searchParams.set('u', uploader);
-          if (includeFormatJson) {
-            targetUrl.searchParams.set('format', 'json');
-          } else {
-            targetUrl.searchParams.delete('format');
-          }
-
-          let currentUrl = targetUrl.toString();
-          let scriptRes: Response | null = null;
-          for (let hop = 0; hop < 5; hop++) {
-            const res = await fetch(currentUrl, {
-              redirect: 'manual',
-              headers: {
-                Accept: 'application/json, application/xml, text/xml, */*',
-                'User-Agent': 'Mozilla/5.0 (compatible; EnterXEra-RSS-Relay/1.0)',
-              },
-              signal: AbortSignal.timeout(12000),
-            });
-
-            if (res.status >= 300 && res.status < 400) {
-              const loc = res.headers.get('location');
-              if (!loc) {
-                scriptRes = res;
-                break;
-              }
-              const nextUrl = new URL(loc, currentUrl);
-              if (nextUrl.hostname.toLowerCase() === 'accounts.google.com') {
-                throw new Error(
-                  'Apps Script redirected to accounts.google.com (Google Sign-in). Set "Who has access" to "Anyone" and use the /exec URL.'
-                );
-              }
-              currentUrl = nextUrl.toString();
-              continue;
-            }
-
-            scriptRes = res;
-            break;
-          }
-
-          if (!scriptRes) {
-            throw new Error('Apps Script relay exceeded redirect limit');
-          }
-
-          const bodyText = await scriptRes.text();
-          if (!scriptRes.ok) {
-            const finalHost = (() => {
-              try {
-                return new URL(currentUrl).hostname;
-              } catch {
-                return 'upstream';
-              }
-            })();
-            const titleMatch = bodyText.match(/<title[^>]*>([^<]+)<\/title>/i);
-            const plainSnippet = bodyText
-              .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-              .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-              .replace(/<[^>]+>/g, ' ')
-              .replace(/\s+/g, ' ')
-              .trim()
-              .slice(0, 140);
-            const detail = titleMatch ? titleMatch[1].trim() : plainSnippet;
-            throw new Error(
-              `Apps Script relay returned HTTP ${scriptRes.status} from ${finalHost}${detail ? ` (${detail})` : ''}`
-            );
-          }
-
-          return parseRelayBody(bodyText);
-        };
-
-        try {
-          rawEntries = await attemptRelay(true);
-          via = 'apps-script';
-        } catch (jsonModeErr) {
-          try {
-            rawEntries = await attemptRelay(false);
-            via = 'apps-script';
-          } catch (xmlModeErr) {
-            relayError =
-              xmlModeErr instanceof Error
-                ? xmlModeErr.message
-                : jsonModeErr instanceof Error
-                  ? jsonModeErr.message
-                  : 'Apps Script relay failed';
-            console.warn('[EnterXEra] NYAA_APPS_SCRIPT_URL relay failed:', relayError);
-            rawEntries = [];
-          }
-        }
-      }
-
-      if (rawEntries.length === 0) {
-        const uploaderParam = uploader ? `&u=${encodeURIComponent(uploader)}` : '';
-        const rssQuery = `/?page=rss&c=${encodeURIComponent(category)}&f=${encodeURIComponent(filter)}${uploaderParam}`;
-        const directFeeds = [
-          `https://nyaa.si${rssQuery}`,
-          `https://nyaa.iss.ink${rssQuery}`,
-          `https://nyaa.land${rssQuery}`,
-        ];
-        if (category === '1_2') {
-          directFeeds.push('https://subsplease.org/rss/?t&r=1080');
-        }
-
-        const directFailures: string[] = [];
-        for (const feedUrl of directFeeds) {
-          try {
-            const rssRes = await fetch(feedUrl, {
-              headers: {
-                Accept: 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
-                'Accept-Language': 'en-US,en;q=0.9',
-                'User-Agent':
-                  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-              },
-              signal: AbortSignal.timeout(5500),
-            });
-            if (!rssRes.ok) {
-              directFailures.push(`${new URL(feedUrl).hostname}: HTTP ${rssRes.status}`);
-              continue;
-            }
-            const xml = await rssRes.text();
-            const parsedXml = parseNyaaRssXml(xml, limit);
-            if (parsedXml.length > 0) {
-              rawEntries = parsedXml;
-              via = 'nyaa-direct';
-              break;
-            }
-            directFailures.push(`${new URL(feedUrl).hostname}: empty RSS`);
-          } catch (err) {
-            const msg = err instanceof Error ? err.message : 'fetch failed';
-            directFailures.push(`${new URL(feedUrl).hostname}: ${msg}`);
-          }
-        }
-
-        if (rawEntries.length === 0) {
-          try {
-            rawEntries = await fetchAniListRecentAiringFallback(Math.min(limit, 36));
-            via = 'nyaa-direct';
-          } catch (fallbackErr) {
-            directError = [
-              ...directFailures,
-              `anilist-fallback: ${fallbackErr instanceof Error ? fallbackErr.message : 'failed'}`,
-            ].join('; ');
-            throw new Error(
-              activeScriptUrl
-                ? `NYAA_APPS_SCRIPT_URL relay failed (${relayError ?? 'unknown error'}) and direct Nyaa fallback failed (${directError}).`
-                : `NYAA_APPS_SCRIPT_URL is not configured in Cloudflare env and direct Nyaa RSS failed (${directError}).`
-            );
-          }
-        }
-      }
-
-      const dedupedRaw = new Map<
-        string,
-        {
-          entry: RawNyaaFeedEntry;
-          parsed: ReturnType<typeof parseNyaaReleaseTitle>;
-          publishedAt: number;
-          seriesKey: string;
-        }
-      >();
-
-      for (const entry of rawEntries.slice(0, limit)) {
-        const parsed = parseNyaaReleaseTitle(entry.title);
-        const publishedAt = entry.pubDate ? Date.parse(entry.pubDate) || Date.now() : Date.now();
-        const seriesKey = `${parsed.animeTitle.toLowerCase()}::s${parsed.seasonNumber ?? 1}::p${parsed.partNumber ?? 1}`;
-        const epDedupKey = [
-          parsed.animeTitle.toLowerCase().replace(/[^a-z0-9]/g, ''),
-          `s${parsed.seasonNumber ?? 1}`,
-          `p${parsed.partNumber ?? 1}`,
-          parsed.episodeLabel ?? entry.title.toLowerCase(),
-        ].join('::');
-
-        const existing = dedupedRaw.get(epDedupKey);
-        if (!existing || publishedAt < existing.publishedAt) {
-          dedupedRaw.set(epDedupKey, { entry, parsed, publishedAt, seriesKey });
-        }
-      }
-
-      const uniqueEpisodes = [...dedupedRaw.values()];
-      const seriesRequestsMap = new Map<
-        string,
-        {
-          key: string;
-          animeTitle: string;
-          seasonNumber: number | null;
-          partNumber: number | null;
-          yearHint: number | null;
-        }
-      >();
-
-      const entries: ParsedNyaaReleaseEntry[] = uniqueEpisodes.map(
-        ({ entry, parsed, publishedAt, seriesKey }, idx) => {
-          if (!seriesRequestsMap.has(seriesKey)) {
-            seriesRequestsMap.set(seriesKey, {
-              key: seriesKey,
-              animeTitle: parsed.animeTitle,
-              seasonNumber: parsed.seasonNumber,
-              partNumber: parsed.partNumber,
-              yearHint: parsed.yearHint,
-            });
-          }
-
-          return {
-            id: entry.infoHash || entry.guid || `${publishedAt}-${idx}`,
-            rawTitle: entry.title,
-            animeTitle: parsed.animeTitle,
-            releaseGroup: parsed.releaseGroup,
-            seasonNumber: parsed.seasonNumber,
-            partNumber: parsed.partNumber,
-            yearHint: parsed.yearHint,
-            episodeNumber: parsed.episodeNumber,
-            episodeLabel: parsed.episodeLabel,
-            resolution: parsed.resolution,
-            videoCodec: parsed.videoCodec,
-            audioType: parsed.audioType,
-            sourceTag: parsed.sourceTag,
-            pubDate: entry.pubDate,
-            publishedAt,
-            category: entry.category,
-            seriesKey,
-          };
-        }
-      );
-
-      const payload: ParsedNyaaReleasesResponse = {
-        via,
-        scriptConfigured: Boolean(activeScriptUrl),
-        uploader,
-        totalFetched: rawEntries.length,
-        updatedAt: new Date().toISOString(),
-        entries,
-        seriesRequests: [...seriesRequestsMap.values()],
-      };
-
-      setCached(cacheKey, payload, 2 * 60 * 1000);
+      const payload = await fetchOfficialEpisodeReleases(env, limit, forceRefresh, waitUntil);
+      setCached(cacheKey, payload, 3 * 60 * 1000);
       setCached(staleKey, payload, 6 * 60 * 60 * 1000);
-      await setEdgeCachedJson(cacheKey, payload, 2 * 60, waitUntil);
+      await setEdgeCachedJson(cacheKey, payload, 3 * 60, waitUntil);
       await setEdgeCachedJson(staleKey, payload, 6 * 60 * 60, waitUntil);
+
       return jsonResponse(
         payload,
         200,
-        forceRefresh ? { 'Cache-Control': 'no-store' } : edgeCacheHeaders(45, 120, 300)
+        forceRefresh ? { 'Cache-Control': 'no-store' } : edgeCacheHeaders(60, 180, 300)
       );
     } catch (err) {
       const stale =
-        getCached<ParsedNyaaReleasesResponse>(staleKey) ??
-        (await getEdgeCachedJson<ParsedNyaaReleasesResponse>(staleKey));
+        getCached<NewReleasesResponse>(staleKey) ??
+        (await getEdgeCachedJson<NewReleasesResponse>(staleKey));
       if (stale) {
         return jsonResponse(stale, 200, edgeCacheHeaders(30, 120, 300));
       }
       return jsonResponse(
         {
-          error: err instanceof Error ? err.message : 'Failed to fetch Nyaa RSS releases',
-          scriptConfigured: Boolean(activeScriptUrl),
-          relayError,
-          directError,
+          error:
+            err instanceof Error ? err.message : 'Unable to sync official episode broadcast feed',
         },
         502,
         { 'Cache-Control': 'no-store' }

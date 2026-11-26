@@ -18,9 +18,9 @@ export const VIEW_SEO: Record<AppView, RouteSeoMeta> = {
     path: '/',
   },
   releases: {
-    title: 'Latest Anime Releases & Episode Drops | EnterXEra Anime',
+    title: 'Latest Anime Episode Broadcasts & Releases | EnterXEra Anime',
     description:
-      'Track newly released anime episodes with verified titles, episode stills, resolution badges, and instant series metadata lookup.',
+      'Track newly aired and upcoming official anime episodes with exact local broadcast times, TMDB episode stills, studio credits, licensed streaming platforms, and MAL links.',
     path: '/releases',
   },
   browse: {
@@ -48,27 +48,27 @@ export const VIEW_SEO: Record<AppView, RouteSeoMeta> = {
     path: '/about',
   },
   privacy: {
-    title: 'Privacy Policy | EnterXEra Anime',
+    title: 'Privacy Policy & Local Data Controls | EnterXEra Anime',
     description:
-      'Read how EnterXEra Anime handles local browser storage, timezone formatting, and third-party services.',
+      'Review how EnterXEra Anime protects visitor privacy, manages localStorage watchlist/notes data, handles advertising cookies, and honors GDPR/CCPA rights.',
     path: '/privacy',
   },
   terms: {
     title: 'Terms of Service | EnterXEra Anime',
     description:
-      'Terms of Service and acceptable use guidelines for EnterXEra Anime.',
+      'Terms of Service, acceptable use, intellectual property attribution, and liability disclaimers for EnterXEra Anime.',
     path: '/terms',
   },
   dmca: {
-    title: 'DMCA & Copyright Compliance | EnterXEra Anime',
+    title: 'DMCA Takedown & Copyright Compliance | EnterXEra Anime',
     description:
-      'Copyright compliance policy and takedown request instructions for EnterXEra Anime.',
+      'Official DMCA 17 U.S.C. § 512 compliance policy, designated copyright agent contact, and interactive takedown / counter-notice filing tool.',
     path: '/dmca',
   },
   contact: {
-    title: 'Contact Us | EnterXEra Anime',
+    title: 'Contact & Support Desk | EnterXEra Anime',
     description:
-      'Get in touch with EnterXEra Anime for metadata corrections, copyright inquiries, or partnership questions.',
+      'Submit metadata corrections, DMCA notices, privacy inquiries, or partnership questions to EnterXEra Anime.',
     path: '/contact',
   },
 };

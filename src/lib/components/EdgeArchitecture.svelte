@@ -13,7 +13,7 @@
     { label: 'Service Health & Mode', path: '/api/health' },
     { label: 'Official MAL Anime Dossier', path: '/api/mal/anime/52991' },
     { label: 'AnimeSchedule Sub Calendar', path: '/api/calendar?airType=sub' },
-    { label: 'Live Nyaa Releases Feed', path: '/api/releases?c=1_2&f=0&u=Erai-raws&limit=15' },
+    { label: 'Official Episode Releases Feed', path: '/api/releases?limit=24' },
     { label: 'Global Search (MAL / TMDB)', path: '/api/search?q=frieren' },
   ] as const;
 

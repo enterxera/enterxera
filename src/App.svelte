@@ -735,7 +735,13 @@
         </div>
       {:else if activeView === 'about' || activeView === 'privacy' || activeView === 'terms' || activeView === 'dmca' || activeView === 'contact'}
         <div class="pt-[102px] md:pt-16">
-          <PolicyPages view={activeView} onNavigateView={(view) => navigateToView(view)} />
+          <PolicyPages
+            view={activeView}
+            onNavigateView={(view) => navigateToView(view)}
+            onClearWatchlist={() => {
+              watchlist = [];
+            }}
+          />
         </div>
       {/if}
     </main>
@@ -873,6 +879,9 @@
             </button>
             <button type="button" onclick={() => navigateToView('privacy')} class="transition-colors hover:text-[#38BDF8]">
               Privacy
+            </button>
+            <button type="button" onclick={() => navigateToView('terms')} class="transition-colors hover:text-[#38BDF8]">
+              Terms
             </button>
             <button type="button" onclick={() => navigateToView('dmca')} class="transition-colors hover:text-[#38BDF8]">
               DMCA

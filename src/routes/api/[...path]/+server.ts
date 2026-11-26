@@ -19,7 +19,6 @@ function resolveRuntimeEnv(platform: App.Platform | undefined): ApiEnv {
     MAL_CLIENT_ID: pickEnv(platform, 'MAL_CLIENT_ID'),
     TMDB_API_KEY: pickEnv(platform, 'TMDB_API_KEY'),
     TMDB_READ_ACCESS_TOKEN: pickEnv(platform, 'TMDB_READ_ACCESS_TOKEN'),
-    NYAA_APPS_SCRIPT_URL: pickEnv(platform, 'NYAA_APPS_SCRIPT_URL'),
     PUBLIC_SITE_URL: pickEnv(platform, 'PUBLIC_SITE_URL'),
   };
 }

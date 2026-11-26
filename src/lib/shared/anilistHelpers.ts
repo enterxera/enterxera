@@ -819,3 +819,349 @@ export function pickBestReleaseCandidate(
     streamingEpisodes: chosen.streamingEpisodes ?? [],
   };
 }
+
+export const OFFICIAL_RELEASES_QUERY = `
+  query OfficialEpisodeReleases($pastStart: Int, $now: Int, $futureEnd: Int, $perPage: Int) {
+    aired: Page(page: 1, perPage: $perPage) {
+      airingSchedules(airingAt_greater: $pastStart, airingAt_lesser: $now, sort: TIME_DESC) {
+        id
+        airingAt
+        episode
+        media {
+          id
+          idMal
+          isAdult
+          format
+          status
+          episodes
+          duration
+          season
+          seasonYear
+          averageScore
+          title {
+            english
+            romaji
+            native
+          }
+          coverImage {
+            extraLarge
+            large
+            color
+          }
+          bannerImage
+          studios(isMain: true) {
+            nodes {
+              name
+            }
+          }
+          streamingEpisodes {
+            title
+            thumbnail
+            url
+            site
+          }
+          externalLinks {
+            site
+            type
+          }
+          nextAiringEpisode {
+            airingAt
+            episode
+            timeUntilAiring
+          }
+          relations {
+            edges {
+              relationType
+              node {
+                id
+                idMal
+                format
+                title {
+                  english
+                  romaji
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    upcoming: Page(page: 1, perPage: 30) {
+      airingSchedules(airingAt_greater: $now, airingAt_lesser: $futureEnd, sort: TIME) {
+        id
+        airingAt
+        episode
+        media {
+          id
+          idMal
+          isAdult
+          format
+          status
+          episodes
+          duration
+          season
+          seasonYear
+          averageScore
+          title {
+            english
+            romaji
+            native
+          }
+          coverImage {
+            extraLarge
+            large
+            color
+          }
+          bannerImage
+          studios(isMain: true) {
+            nodes {
+              name
+            }
+          }
+          streamingEpisodes {
+            title
+            thumbnail
+            url
+            site
+          }
+          externalLinks {
+            site
+            type
+          }
+          nextAiringEpisode {
+            airingAt
+            episode
+            timeUntilAiring
+          }
+          relations {
+            edges {
+              relationType
+              node {
+                id
+                idMal
+                format
+                title {
+                  english
+                  romaji
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+`;
+
+export interface RawOfficialAiringScheduleNode {
+  id: number;
+  airingAt: number;
+  episode: number;
+  media: {
+    id: number;
+    idMal?: number | null;
+    isAdult?: boolean | null;
+    format?: string | null;
+    status?: string | null;
+    episodes?: number | null;
+    duration?: number | null;
+    season?: string | null;
+    seasonYear?: number | null;
+    averageScore?: number | null;
+    title: {
+      english?: string | null;
+      romaji: string;
+      native?: string | null;
+    };
+    coverImage?: {
+      extraLarge?: string | null;
+      large?: string | null;
+      color?: string | null;
+    } | null;
+    bannerImage?: string | null;
+    studios?: {
+      nodes?: Array<{ name: string }>;
+    } | null;
+    streamingEpisodes?: Array<{
+      title: string;
+      thumbnail: string | null;
+      url?: string;
+      site?: string;
+    }> | null;
+    externalLinks?: Array<{
+      site?: string | null;
+      type?: string | null;
+    }> | null;
+    nextAiringEpisode?: {
+      airingAt: number;
+      episode: number;
+      timeUntilAiring: number;
+    } | null;
+    relations?: {
+      edges?: Array<{
+        relationType?: string | null;
+        node?: {
+          id: number;
+          idMal?: number | null;
+          format?: string | null;
+          title?: {
+            english?: string | null;
+            romaji?: string | null;
+          } | null;
+        } | null;
+      }>;
+    } | null;
+  } | null;
+}
+
+export function normalizeOfficialStreamName(raw?: string | null): string | null {
+  const clean = (raw ?? '').trim();
+  if (!clean) return null;
+  const low = clean.toLowerCase();
+  if (low === 'apple' || low === 'apple tv' || low === 'apple tv+') return null;
+  if (low.includes('crunchyroll')) return 'Crunchyroll';
+  if (low.includes('netflix')) return 'Netflix';
+  if (low.includes('hidive')) return 'HIDIVE';
+  if (low.includes('amazon') || low.includes('prime video')) return 'Prime Video';
+  if (low.includes('disney')) return 'Disney+';
+  if (low.includes('hulu')) return 'Hulu';
+  if (low.includes('youtube') || low.includes('muse') || low.includes('ani-one')) return 'YouTube';
+  if (low.includes('bilibili')) return 'Bilibili';
+  if (low === 'iq' || low.includes('iqiyi')) return 'iQIYI';
+  if (low.includes('tubi')) return 'Tubi TV';
+  if (low.includes('retrocrush')) return 'RetroCrush';
+  return clean;
+}
+
+export function mapOfficialAiringScheduleNodes(
+  rows: RawOfficialAiringScheduleNode[],
+  options: {
+    isUpcoming: boolean;
+    aniToMalMap?: Record<string, number>;
+  }
+): NewReleaseItem[] {
+  const deduped = new Map<string, NewReleaseItem>();
+
+  for (const row of rows) {
+    const m = row?.media;
+    if (!m || m.isAdult) continue;
+    const malId = getEffectiveMalId(m, options.aniToMalMap);
+    const seriesId = malId ?? m.id;
+    const epNum = Math.max(1, Number(row.episode) || 1);
+    const dedupKey = `${seriesId}:${epNum}`;
+    if (deduped.has(dedupKey)) continue;
+
+    const prequelEdge = m.relations?.edges?.find(
+      (e) =>
+        e.relationType === 'PREQUEL' &&
+        e.node &&
+        (e.node.format === 'TV' || e.node.format === 'ONA' || e.node.format === 'TV_SHORT')
+    );
+    const prequelTitle = prequelEdge?.node
+      ? prequelEdge.node.title?.english || prequelEdge.node.title?.romaji || null
+      : null;
+
+    const structure = extractSeriesStructure(
+      m.title.english ?? null,
+      m.title.romaji,
+      null,
+      null,
+      prequelTitle
+    );
+
+    const epPadded = String(epNum).padStart(2, '0');
+    const epLabel = `EP ${epPadded}`;
+    const streamingEpisodes = (m.streamingEpisodes ?? []).map((se) => ({
+      title: se.title,
+      thumbnail: se.thumbnail ?? null,
+      url: se.url,
+      site: se.site,
+    }));
+
+    const matchedStreamEp = streamingEpisodes.find(
+      (se) => parseEpisodeNumberFromTitle(se.title) === epNum
+    );
+    let episodeTitle: string | null = null;
+    if (matchedStreamEp?.title) {
+      const stripped = matchedStreamEp.title
+        .replace(/^Episode\s+\d+(?:\.\d+)?\s*[-–:]\s*/i, '')
+        .trim();
+      if (stripped && !/^Episode\s+\d+$/i.test(stripped)) {
+        episodeTitle = stripped;
+      }
+    } else if (options.isUpcoming) {
+      episodeTitle = 'Scheduled Broadcast';
+    }
+
+    const coverImage = m.coverImage?.extraLarge || m.coverImage?.large || null;
+    const bannerImage = m.bannerImage ?? null;
+    const matchedThumb = matchedStreamEp?.thumbnail || null;
+    const fallbackArt = bannerImage || coverImage || null;
+
+    const streamSet = new Set<string>();
+    for (const link of m.externalLinks ?? []) {
+      if (link.type && link.type !== 'STREAMING') continue;
+      const norm = normalizeOfficialStreamName(link.site);
+      if (norm) streamSet.add(norm);
+    }
+    for (const se of streamingEpisodes) {
+      const norm = normalizeOfficialStreamName(se.site);
+      if (norm) streamSet.add(norm);
+    }
+
+    const totalEpisodes = m.episodes && m.episodes > 0 ? m.episodes : null;
+    const publishedAtMs = Math.max(0, Number(row.airingAt) || 0) * 1000;
+    const animeTitle = (m.title.english || m.title.romaji || 'Untitled').trim();
+
+    deduped.set(dedupKey, {
+      id: `${options.isUpcoming ? 'upcoming' : 'aired'}:${seriesId}:${epNum}`,
+      animeTitle,
+      mainSeriesTitle: structure.mainSeriesTitle,
+      seasonNumber: structure.resolvedSeasonNum,
+      partNumber: null,
+      seasonLabel: structure.seasonLabel,
+      partLabel: structure.partLabel,
+      episodeNumber: epNum,
+      totalEpisodes,
+      episodeLabel: epLabel,
+      episodeTitle,
+      episodeThumbnail: matchedThumb ?? fallbackArt,
+      isEpisodeStill: Boolean(matchedThumb),
+      thumbnailSource: matchedThumb ? 'anilist' : fallbackArt ? 'series-art' : null,
+      isUpcoming: options.isUpcoming,
+      isPremiere: epNum === 1,
+      isFinale: Boolean(totalEpisodes && epNum === totalEpisodes),
+      airingAt: row.airingAt,
+      format: m.format ?? 'TV',
+      duration: m.duration ?? null,
+      streams: [...streamSet].slice(0, 5),
+      broadcastSource: 'anilist-airing',
+      pubDate: new Date(publishedAtMs).toUTCString(),
+      publishedAt: publishedAtMs,
+      category: m.format ?? 'TV',
+      anime: malId
+        ? {
+            id: malId,
+            anilistId: m.id,
+            title: animeTitle,
+            romajiTitle: m.title.romaji,
+            coverImage,
+            bannerImage,
+            coverColor: m.coverImage?.color ?? null,
+            format: m.format ?? 'TV',
+            averageScore: m.averageScore ?? null,
+            seasonYear: m.seasonYear ?? null,
+            studios: (m.studios?.nodes ?? []).map((s) => s.name),
+            nextAiringEpisode: m.nextAiringEpisode ?? null,
+          }
+        : null,
+      streamingEpisodesSeed: streamingEpisodes,
+    });
+  }
+
+  const list = [...deduped.values()];
+  list.sort((a, b) =>
+    options.isUpcoming ? a.publishedAt - b.publishedAt : b.publishedAt - a.publishedAt
+  );
+  return list;
+}

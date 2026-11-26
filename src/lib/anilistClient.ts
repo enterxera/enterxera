@@ -12,7 +12,6 @@ import type {
   HomeFeedResponse,
   NewReleaseItem,
   NewReleasesResponse,
-  ParsedNyaaReleasesResponse,
   SeasonEpisodesResponse,
   StreamingEpisodeItem,
   StreamingProviderItem,
@@ -23,23 +22,20 @@ import {
   ALLOWED_FORMATS,
   ALLOWED_SORTS,
   ANILIST_ENDPOINT,
-  buildAnchorSearchQueries,
-  buildFallbackSearchString,
-  extractSeriesStructure,
+  OFFICIAL_RELEASES_QUERY,
+  PLATFORM_LICENSE_MAP,
+  SUMMARY_FIELDS,
   mapMalFormat,
+  mapOfficialAiringScheduleNodes,
   normalizeMalSummary,
   normalizeStudioNode,
   normalizeSummary,
-  pickBestReleaseCandidate,
-  PLATFORM_LICENSE_MAP,
   sanitizeAniListSearchString,
-  SUMMARY_FIELDS,
   type RawExternalLinkData,
   type RawMalAnimeNode,
   type RawMediaNode,
+  type RawOfficialAiringScheduleNode,
   type RawStudioNode,
-  type ReleaseMetaNode,
-  type ResolvedReleaseSeries,
 } from './shared/anilistHelpers';
 import { buildEditorialSynopsis } from './shared/editorialSynopsis';
 import { enrichWatchOrderWithClix, getClixAniToMalMap, loadClixIndex } from './clixIndex';
@@ -134,7 +130,7 @@ export function getCachedHomeFeedSnapshot(): HomeFeedResponse | null {
 }
 
 export function getCachedReleasesSnapshot(queryParams: URLSearchParams): NewReleasesResponse | null {
-  const swrKey = `releases:${queryParams.toString()}`;
+  const swrKey = `official_releases_v1:${queryParams.toString()}`;
   return readSwrCache<NewReleasesResponse>(swrKey, 6 * 60 * 60 * 1000);
 }
 
@@ -1889,297 +1885,50 @@ export async function fetchSeasonEpisodesFromBrowser(
   return setClientCached(cacheKey, payload);
 }
 
-async function runBrowserAliasedSearchBatch(
-  searches: Array<{ alias: string; search: string }>
-): Promise<Record<string, ReleaseMetaNode[]>> {
-  if (searches.length === 0) return {};
-  const out: Record<string, ReleaseMetaNode[]> = {};
+const releaseStreamingEpisodesCache = new Map<
+  number,
+  Array<{ title: string; thumbnail: string | null; url?: string; site?: string }>
+>();
 
-  const MEDIA_FIELDS = `
-    id
-    idMal
-    format
-    status
-    seasonYear
-    averageScore
-    popularity
-    synonyms
-    title { english romaji native }
-    coverImage { extraLarge large color }
-    bannerImage
-    studios(isMain: true) { nodes { name } }
-    streamingEpisodes { title thumbnail url site }
-    nextAiringEpisode { airingAt episode timeUntilAiring }
-    relations {
-      edges {
-        relationType
-        node {
-          id
-          idMal
-          format
-          status
-          seasonYear
-          averageScore
-          popularity
-          synonyms
-          title { english romaji native }
-          coverImage { extraLarge large color }
-          bannerImage
-          studios(isMain: true) { nodes { name } }
-          streamingEpisodes { title thumbnail url site }
-          nextAiringEpisode { airingAt episode timeUntilAiring }
-        }
-      }
-    }
-  `;
-
-  for (let i = 0; i < searches.length; i += 8) {
-    const chunk = searches.slice(i, i + 8);
-    const varDecls = chunk.map((_, idx) => `$q${idx}: String`).join(', ');
-    const fields = chunk
-      .map(
-        (item, idx) => `
-        ${item.alias}: Page(page: 1, perPage: 6) {
-          media(type: ANIME, isAdult: false, search: $q${idx}, sort: SEARCH_MATCH) {
-            ${MEDIA_FIELDS}
-          }
-        }`
-      )
-      .join('\n');
-
-    const variables: Record<string, string> = {};
-    chunk.forEach((item, idx) => {
-      variables[`q${idx}`] = item.search;
-    });
-
-    const gql = `query BatchReleaseMeta(${varDecls}) { ${fields} }`;
-
-    try {
-      const data = await queryAniListBrowser<Record<string, { media: ReleaseMetaNode[] }>>(
-        gql,
-        variables
-      );
-      for (const item of chunk) {
-        out[item.alias] = (data[item.alias]?.media ?? []).map((node) => ({
-          ...node,
-          streamingEpisodes: (node.streamingEpisodes ?? []).map((se) => ({
-            title: se.title,
-            thumbnail: se.thumbnail ?? null,
-            url: se.url,
-            site: se.site,
-          })),
-        }));
-      }
-    } catch {
-      for (const item of chunk) {
-        if (!out[item.alias]) out[item.alias] = [];
-      }
-    }
-
-    if (i + 8 < searches.length) {
-      await new Promise((r) => setTimeout(r, 150));
-    }
-  }
-
-  return out;
+function stripReleaseSeeds(response: NewReleasesResponse): NewReleasesResponse {
+  return {
+    ...response,
+    items: response.items.map(({ streamingEpisodesSeed: _seed, ...rest }) => rest),
+    upcomingItems: (response.upcomingItems ?? []).map(
+      ({ streamingEpisodesSeed: _seed, ...rest }) => rest
+    ),
+  };
 }
 
-function dedupeReleaseMetaNodes(nodes: ReleaseMetaNode[]): ReleaseMetaNode[] {
-  const byId = new Map<number, ReleaseMetaNode>();
-  for (const n of nodes) {
-    if (n && !byId.has(n.id)) {
-      byId.set(n.id, n);
-    }
-  }
-  return [...byId.values()];
-}
-
-async function resolveBatchReleasesFromBrowser(
-  requests: ParsedNyaaReleasesResponse['seriesRequests']
-): Promise<Map<string, ResolvedReleaseSeries | null>> {
-  const resolvedMap = new Map<string, ResolvedReleaseSeries | null>();
-  const uncached: Array<(typeof requests)[number] & { alias: string; cacheKey: string }> = [];
-
-  requests.forEach((reqItem, idx) => {
-    const cacheKey = `browser_release_meta_mal_v3:${reqItem.animeTitle.toLowerCase()}::s${reqItem.seasonNumber ?? 1}::p${reqItem.partNumber ?? 1}`;
-    const hit = getClientCached<ResolvedReleaseSeries | null>(cacheKey);
-    if (hit !== null || clientCache.has(cacheKey)) {
-      resolvedMap.set(reqItem.key, hit);
-    } else {
-      uncached.push({ ...reqItem, alias: `q${idx}`, cacheKey });
-    }
+async function fetchOfficialReleasesBrowserFallback(limit = 48): Promise<NewReleasesResponse> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const aniToMalMap = await getClixAniToMalMap();
+  const data = await queryAniListBrowser<{
+    aired: { airingSchedules: RawOfficialAiringScheduleNode[] };
+    upcoming: { airingSchedules: RawOfficialAiringScheduleNode[] };
+  }>(OFFICIAL_RELEASES_QUERY, {
+    pastStart: nowSec - 7 * 24 * 3600,
+    now: nowSec,
+    futureEnd: nowSec + 7 * 24 * 3600,
+    perPage: Math.min(50, Math.max(24, limit)),
   });
 
-  if (uncached.length === 0) return resolvedMap;
+  const items = mapOfficialAiringScheduleNodes(data.aired?.airingSchedules ?? [], {
+    isUpcoming: false,
+    aniToMalMap,
+  }).slice(0, limit);
+  const upcomingItems = mapOfficialAiringScheduleNodes(data.upcoming?.airingSchedules ?? [], {
+    isUpcoming: true,
+    aniToMalMap,
+  });
 
-  const [aniToMalMap, pass1Results] = await Promise.all([
-    getClixAniToMalMap(),
-    runBrowserAliasedSearchBatch(
-      uncached.map((item) => ({
-        alias: item.alias,
-        search: sanitizeAniListSearchString(item.animeTitle),
-      }))
-    ),
-  ]);
-
-  const pass2Queries: Array<{ alias: string; search: string }> = [];
-  for (const item of uncached) {
-    if ((pass1Results[item.alias] ?? []).length === 0) {
-      const fb = buildFallbackSearchString(item.animeTitle);
-      if (fb) pass2Queries.push({ alias: item.alias, search: fb });
-    }
-  }
-  const pass2Results =
-    pass2Queries.length > 0 ? await runBrowserAliasedSearchBatch(pass2Queries) : {};
-
-  // Try anchor queries when Pass 1 & 2 yielded no candidates or failed titleScore threshold
-  const pass3Queries: Array<{ alias: string; search: string; parentAlias: string }> = [];
-  for (const item of uncached) {
-    const combined12 = dedupeReleaseMetaNodes([
-      ...(pass1Results[item.alias] ?? []),
-      ...(pass2Results[item.alias] ?? []),
-    ]);
-    const prelimBest =
-      combined12.length > 0
-        ? pickBestReleaseCandidate(
-            combined12,
-            item.animeTitle,
-            item.seasonNumber,
-            item.partNumber,
-            item.yearHint,
-            aniToMalMap
-          )
-        : null;
-    if (!prelimBest) {
-      const anchors = buildAnchorSearchQueries(item.animeTitle).slice(0, 2);
-      anchors.forEach((anchor, aIdx) => {
-        pass3Queries.push({
-          alias: `${item.alias}_a${aIdx}`,
-          search: anchor,
-          parentAlias: item.alias,
-        });
-      });
-    }
-  }
-  const pass3Raw =
-    pass3Queries.length > 0
-      ? await runBrowserAliasedSearchBatch(
-          pass3Queries.map(({ alias, search }) => ({ alias, search }))
-        )
-      : {};
-  const pass3Results: Record<string, ReleaseMetaNode[]> = {};
-  for (const pq of pass3Queries) {
-    const hits = pass3Raw[pq.alias] ?? [];
-    if (hits.length > 0) {
-      pass3Results[pq.parentAlias] = [...(pass3Results[pq.parentAlias] ?? []), ...hits];
-    }
-  }
-
-  const unresolvedForClix: typeof uncached = [];
-
-  for (const item of uncached) {
-    const candidates = dedupeReleaseMetaNodes([
-      ...(pass1Results[item.alias] ?? []),
-      ...(pass2Results[item.alias] ?? []),
-      ...(pass3Results[item.alias] ?? []),
-    ]);
-
-    if (candidates.length === 0) {
-      unresolvedForClix.push(item);
-      continue;
-    }
-
-    const best = pickBestReleaseCandidate(
-      candidates,
-      item.animeTitle,
-      item.seasonNumber,
-      item.partNumber,
-      item.yearHint,
-      aniToMalMap
-    );
-    if (!best) {
-      unresolvedForClix.push(item);
-      continue;
-    }
-    setClientCached(item.cacheKey, best, 6 * 60 * 60 * 1000);
-    resolvedMap.set(item.key, best);
-  }
-
-  if (unresolvedForClix.length > 0) {
-    const clixIndex = await loadClixIndex();
-    const clixNodes = clixIndex ? Object.entries(clixIndex.n) : [];
-    const normTitle = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
-
-    for (const item of unresolvedForClix) {
-      const targetNorm = normTitle(sanitizeAniListSearchString(item.animeTitle) || item.animeTitle);
-      let clixBest: ResolvedReleaseSeries | null = null;
-      if (targetNorm.length >= 3 && clixNodes.length > 0) {
-        let bestScore = -1;
-        for (const [malIdStr, tuple] of clixNodes) {
-          const malId = Number(malIdStr);
-          if (!Number.isInteger(malId) || malId <= 0) continue;
-          const [anilistId, titleEn, titleRo, format, , , , year, avgScore, coverPath] = tuple;
-          const enNorm = normTitle(titleEn || '');
-          const roNorm = normTitle(titleRo || '');
-          let matchScore = 0;
-          if (enNorm === targetNorm || roNorm === targetNorm) {
-            matchScore = 100;
-          } else if (
-            targetNorm.length >= 5 &&
-            ((enNorm && (enNorm.includes(targetNorm) || targetNorm.includes(enNorm))) ||
-              (roNorm && (roNorm.includes(targetNorm) || targetNorm.includes(roNorm))))
-          ) {
-            matchScore = 60;
-          }
-          if (matchScore === 0) continue;
-          if (item.yearHint && year === item.yearHint) matchScore += 25;
-          if (matchScore > bestScore) {
-            bestScore = matchScore;
-            const cover =
-              coverPath && coverPath.startsWith('http')
-                ? coverPath
-                : coverPath
-                  ? `https://cdn.myanimelist.net/images/anime/${coverPath}`
-                  : null;
-            const struct = extractSeriesStructure(
-              titleEn || null,
-              titleRo || titleEn || item.animeTitle,
-              item.seasonNumber,
-              item.partNumber
-            );
-            clixBest = {
-              anime: {
-                id: malId,
-                anilistId: anilistId || null,
-                title: (titleEn || titleRo || item.animeTitle).trim(),
-                romajiTitle: titleRo || titleEn || item.animeTitle,
-                coverImage: cover,
-                bannerImage: null,
-                coverColor: null,
-                format: format || 'TV',
-                averageScore: avgScore || null,
-                seasonYear: year || null,
-                studios: [],
-                nextAiringEpisode: null,
-              },
-              mainSeriesTitle: struct.mainSeriesTitle || titleEn || titleRo || item.animeTitle,
-              seasonLabel:
-                item.seasonNumber && item.seasonNumber > 1
-                  ? `Season ${item.seasonNumber}`
-                  : struct.seasonLabel,
-              partLabel: item.partNumber ? `Part ${item.partNumber}` : struct.partLabel,
-              resolvedSeasonNum: struct.resolvedSeasonNum,
-              streamingEpisodes: [],
-            };
-          }
-        }
-      }
-      setClientCached(item.cacheKey, clixBest, clixBest ? 60 * 60 * 1000 : 2 * 60 * 1000);
-      resolvedMap.set(item.key, clixBest);
-    }
-  }
-
-  return resolvedMap;
+  return {
+    via: 'anilist-airing',
+    totalFetched: items.length + upcomingItems.length,
+    updatedAt: new Date().toISOString(),
+    items,
+    upcomingItems,
+  };
 }
 
 export async function fetchReleasesViaBrowser(
@@ -2187,228 +1936,89 @@ export async function fetchReleasesViaBrowser(
   onEpisodeStillsReady?: (response: NewReleasesResponse) => void,
   initialEnrichLimit = 6
 ): Promise<NewReleasesResponse> {
-  const swrKey = `releases:${queryParams.toString()}`;
+  const swrParams = new URLSearchParams(queryParams);
+  swrParams.delete('refresh');
+  const swrKey = `official_releases_v1:${swrParams.toString()}`;
   const swrCached = readSwrCache<NewReleasesResponse>(swrKey, 6 * 60 * 60 * 1000);
   if (swrCached && onEpisodeStillsReady) {
     onEpisodeStillsReady(swrCached);
   }
 
-  const requestParsed = async (): Promise<ParsedNyaaReleasesResponse> => {
+  const requestOfficial = async (): Promise<NewReleasesResponse> => {
     const res = await fetch(`/api/releases?${queryParams.toString()}`, {
-      cache: 'no-store',
+      cache: queryParams.get('refresh') === '1' ? 'no-store' : 'default',
       credentials: 'same-origin',
       headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(getAdaptiveTimeoutMs(18000)),
+      signal: AbortSignal.timeout(getAdaptiveTimeoutMs(14000)),
     });
     const rawText = await res.text();
     const trimmed = rawText.trim();
     if (!trimmed.startsWith('{')) {
-      const titleMatch = trimmed.match(/<title[^>]*>([^<]+)<\/title>/i);
-      const pageTitle = titleMatch ? titleMatch[1].trim() : 'HTML page';
-      const isCookieCheck =
-        res.url.includes('__cookie_check') || /cookie\s*check/i.test(pageTitle);
-      const isWarmup = /starting\s*server/i.test(pageTitle);
-      const err = new Error(
-        isCookieCheck
-          ? 'Preview session cookie expired (Cookie check). Click Reload Page to refresh your session.'
-          : isWarmup
-            ? `__WARMUP__:${res.status}`
-            : `Release API returned "${pageTitle}" (HTTP ${res.status}) instead of JSON.`
-      );
-      if (isCookieCheck) err.name = 'CookieCheckError';
-      throw err;
+      throw new Error(`Releases API returned non-JSON response (HTTP ${res.status})`);
     }
-    const parsed = JSON.parse(trimmed) as ParsedNyaaReleasesResponse & {
-      error?: string;
-      relayError?: string | null;
-      scriptConfigured?: boolean;
-    };
+    const parsed = JSON.parse(trimmed) as NewReleasesResponse & { error?: string };
     if (!res.ok) {
-      let msg = parsed.error || `Feed error (${res.status})`;
-      if (parsed.relayError && !msg.includes(parsed.relayError)) {
-        msg = `${msg} (${parsed.relayError})`;
-      }
-      throw new Error(msg);
+      throw new Error(parsed.error || `Feed error (${res.status})`);
     }
     return parsed;
   };
 
-  let parsedFeed: ParsedNyaaReleasesResponse | null = null;
-  const retryDelays = [1200, 2200];
-  for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
+  let rawFeed: NewReleasesResponse | null = null;
+  try {
+    rawFeed = await requestOfficial();
+  } catch {
+    rawFeed = null;
+  }
+
+  if (!rawFeed || (rawFeed.items.length === 0 && (rawFeed.upcomingItems?.length ?? 0) === 0)) {
     try {
-      parsedFeed = await requestParsed();
-      break;
+      const limit = Number(queryParams.get('limit')) || 48;
+      rawFeed = await fetchOfficialReleasesBrowserFallback(limit);
     } catch (err) {
-      const isWarmup = err instanceof Error && err.message.startsWith('__WARMUP__:');
-      const isCookieCheck = err instanceof Error && err.name === 'CookieCheckError';
-      if ((isWarmup || !isCookieCheck) && attempt < retryDelays.length) {
-        await new Promise((r) => setTimeout(r, retryDelays[attempt]));
-        continue;
-      }
       if (swrCached) {
         onEpisodeStillsReady?.(swrCached);
         return swrCached;
       }
-      if (isWarmup) {
-        throw new Error(
-          'Server is still warming up. Please wait a moment and click Retry Sync.'
-        );
-      }
-      throw err;
+      throw err instanceof Error ? err : new Error('Unable to load official episode releases');
     }
   }
-
-  if (!parsedFeed) {
-    if (swrCached) return swrCached;
-    throw new Error('Unable to load new episode releases');
-  }
-
-  const seriesMap = await resolveBatchReleasesFromBrowser(parsedFeed.seriesRequests);
 
   const swrById = new Map<string, NewReleaseItem>(
     (swrCached?.items ?? []).map((item) => [item.id, item])
   );
 
-  const finalDeduped = new Map<string, NewReleaseItem>();
-  parsedFeed.entries.forEach((entry, idx) => {
-    const series = seriesMap.get(entry.seriesKey) ?? null;
-    const fallbackStruct = extractSeriesStructure(
-      entry.animeTitle,
-      entry.animeTitle,
-      entry.seasonNumber,
-      entry.partNumber
-    );
-
-    const id = entry.id || `${entry.publishedAt}-${idx}`;
-    const prevCached = swrById.get(id);
-
-    const item: NewReleaseItem = {
-      id,
-      rawTitle: entry.rawTitle,
-      animeTitle: entry.animeTitle,
-      mainSeriesTitle: series?.mainSeriesTitle ?? fallbackStruct.mainSeriesTitle,
-      releaseGroup: entry.releaseGroup,
-      seasonNumber: entry.seasonNumber ?? series?.resolvedSeasonNum ?? null,
-      partNumber: entry.partNumber,
-      seasonLabel: series?.seasonLabel ?? fallbackStruct.seasonLabel,
-      partLabel: series?.partLabel ?? fallbackStruct.partLabel,
-      episodeNumber: entry.episodeNumber,
-      episodeLabel: entry.episodeLabel,
-      episodeTitle: prevCached?.episodeTitle ?? null,
-      episodeThumbnail:
-        prevCached?.episodeThumbnail ??
-        (series?.anime.bannerImage || series?.anime.coverImage || null),
-      isEpisodeStill: Boolean(prevCached?.isEpisodeStill && prevCached.episodeThumbnail),
-      thumbnailSource:
-        prevCached?.thumbnailSource ??
-        (series?.anime.bannerImage || series?.anime.coverImage ? 'series-art' : null),
-      isUpcoming: false,
-      airingAt: null,
-      resolution: entry.resolution,
-      videoCodec: entry.videoCodec,
-      audioType: entry.audioType,
-      sourceTag: entry.sourceTag,
-      pubDate: entry.pubDate,
-      publishedAt: entry.publishedAt,
-      category: entry.category,
-      anime: series?.anime ?? null,
-    };
-
-    const postKey = series
-      ? `mal:${series.anime.id}::${entry.episodeLabel ?? item.id}`
-      : `raw:${entry.animeTitle.toLowerCase().replace(/[^a-z0-9]/g, '')}::${entry.episodeLabel ?? item.id}`;
-
-    const prev = finalDeduped.get(postKey);
-    if (!prev) {
-      finalDeduped.set(postKey, item);
-    } else if (item.publishedAt < prev.publishedAt) {
-      finalDeduped.set(postKey, {
-        ...prev,
-        publishedAt: item.publishedAt,
-        pubDate: item.pubDate,
-      });
+  const items: NewReleaseItem[] = rawFeed.items.map((item) => {
+    if (item.anime?.id && item.streamingEpisodesSeed?.length) {
+      releaseStreamingEpisodesCache.set(item.anime.id, item.streamingEpisodesSeed);
     }
+    const prev = swrById.get(item.id);
+    const { streamingEpisodesSeed: _seed, ...cleanItem } = item;
+    if (prev && prev.isEpisodeStill && prev.episodeThumbnail && !cleanItem.isEpisodeStill) {
+      return {
+        ...cleanItem,
+        episodeTitle: cleanItem.episodeTitle ?? prev.episodeTitle,
+        episodeThumbnail: prev.episodeThumbnail,
+        isEpisodeStill: true,
+        thumbnailSource: prev.thumbnailSource ?? cleanItem.thumbnailSource ?? null,
+      };
+    }
+    return cleanItem;
   });
 
-  const items = [...finalDeduped.values()].sort((a, b) => b.publishedAt - a.publishedAt);
-
-  for (const it of items) {
-    if (!it.anime?.id) continue;
-    const matchedEntry = parsedFeed.entries.find(
-      (e) =>
-        (it.anime && seriesMap.get(e.seriesKey)?.anime.id === it.anime.id && e.episodeLabel === it.episodeLabel) ||
-        e.id === it.id
-    );
-    const series = matchedEntry ? seriesMap.get(matchedEntry.seriesKey) ?? null : null;
-    if (series?.streamingEpisodes?.length) {
-      releaseStreamingEpisodesCache.set(it.anime.id, series.streamingEpisodes);
-    }
-  }
-
-  // Build upcoming scheduled episodes from resolved currently-airing series
-  const nowSec = Math.floor(Date.now() / 1000);
-  const releasedMalEpKeys = new Set<string>(
-    items
-      .filter((it) => it.anime?.id && it.episodeNumber !== null)
-      .map((it) => `${it.anime!.id}:${it.episodeNumber}`)
-  );
-  const upcomingByMal = new Map<number, NewReleaseItem>();
-  for (const it of items) {
-    const anime = it.anime;
-    const nextEp = anime?.nextAiringEpisode;
-    if (!anime?.id || !nextEp || !nextEp.airingAt || nextEp.airingAt <= nowSec) continue;
-    if (upcomingByMal.has(anime.id)) continue;
-    if (releasedMalEpKeys.has(`${anime.id}:${nextEp.episode}`)) continue;
-
-    const epPadded = String(nextEp.episode).padStart(2, '0');
-    const seriesArt = anime.bannerImage || anime.coverImage || null;
-    upcomingByMal.set(anime.id, {
-      id: `upcoming:${anime.id}:${nextEp.episode}`,
-      rawTitle: `${it.mainSeriesTitle} - Episode ${epPadded}`,
-      animeTitle: anime.title,
-      mainSeriesTitle: it.mainSeriesTitle,
-      releaseGroup: it.releaseGroup,
-      seasonNumber: it.seasonNumber,
-      partNumber: it.partNumber,
-      seasonLabel: it.seasonLabel,
-      partLabel: it.partLabel,
-      episodeNumber: nextEp.episode,
-      episodeLabel: `EP ${epPadded}`,
-      episodeTitle: 'Scheduled Broadcast',
-      episodeThumbnail: seriesArt,
-      isEpisodeStill: false,
-      thumbnailSource: seriesArt ? 'series-art' : null,
-      isUpcoming: true,
-      airingAt: nextEp.airingAt,
-      resolution: it.resolution,
-      videoCodec: it.videoCodec,
-      audioType: it.audioType,
-      sourceTag: it.sourceTag,
-      pubDate: new Date(nextEp.airingAt * 1000).toUTCString(),
-      publishedAt: nextEp.airingAt * 1000,
-      category: it.category,
-      anime,
-    });
-  }
-  const upcomingItems = [...upcomingByMal.values()].sort(
-    (a, b) => (a.airingAt ?? 0) - (b.airingAt ?? 0)
+  const upcomingItems: NewReleaseItem[] = (rawFeed.upcomingItems ?? []).map(
+    ({ streamingEpisodesSeed: _seed, ...cleanItem }) => cleanItem
   );
 
   const initialResponse: NewReleasesResponse = {
-    via: parsedFeed.via,
-    scriptConfigured: parsedFeed.scriptConfigured,
-    uploader: parsedFeed.uploader,
-    totalFetched: parsedFeed.totalFetched,
-    updatedAt: parsedFeed.updatedAt,
+    via: rawFeed.via,
+    totalFetched: rawFeed.totalFetched ?? items.length + upcomingItems.length,
+    updatedAt: rawFeed.updatedAt,
     items,
     upcomingItems,
   };
 
-  // Emit release cards immediately so slow connections don't block the grid while episode stills resolve
   onEpisodeStillsReady?.(initialResponse);
 
-  // Enrich only the initially visible batch (default 6) first to stay fast and within Worker subrequest limits
   const initialCandidates = items
     .slice(0, Math.max(1, initialEnrichLimit))
     .filter((it) => Boolean(it.anime?.id) && !(it.isEpisodeStill && it.episodeThumbnail));
@@ -2437,15 +2047,10 @@ export async function fetchReleasesViaBrowser(
     items: finalItems,
     upcomingItems,
   };
-  writeSwrCache(swrKey, finalResponse);
+  writeSwrCache(swrKey, stripReleaseSeeds(finalResponse));
   onEpisodeStillsReady?.(finalResponse);
   return finalResponse;
 }
-
-const releaseStreamingEpisodesCache = new Map<
-  number,
-  Array<{ title: string; thumbnail: string | null; url?: string; site?: string }>
->();
 
 export async function enrichReleaseItemsViaBrowser(
   itemsToEnrich: NewReleaseItem[]
@@ -2523,7 +2128,10 @@ export function persistReleasesSnapshot(
   queryParams: URLSearchParams,
   response: NewReleasesResponse
 ): void {
-  const swrKey = `releases:${queryParams.toString()}`;
-  writeSwrCache(swrKey, response);
+  const swrParams = new URLSearchParams(queryParams);
+  swrParams.delete('refresh');
+  const swrKey = `official_releases_v1:${swrParams.toString()}`;
+  writeSwrCache(swrKey, stripReleaseSeeds(response));
 }
+
 

@@ -370,26 +370,27 @@ export interface GlobalSearchResponse {
 
 export interface NewReleaseItem {
   id: string;
-  rawTitle: string;
   animeTitle: string;
   mainSeriesTitle: string;
-  releaseGroup: string | null;
   seasonNumber: number | null;
   partNumber: number | null;
   seasonLabel: string | null;
   partLabel: string | null;
   episodeNumber: number | null;
+  totalEpisodes?: number | null;
   episodeLabel: string | null;
   episodeTitle: string | null;
   episodeThumbnail: string | null;
   isEpisodeStill: boolean;
   thumbnailSource?: 'tmdb' | 'anizip' | 'anilist' | 'mal' | 'series-art' | null;
   isUpcoming?: boolean;
+  isPremiere?: boolean;
+  isFinale?: boolean;
   airingAt?: number | null;
-  resolution: string | null;
-  videoCodec: string | null;
-  audioType: 'English Dub' | 'Dual Audio' | 'Multi-Sub' | 'Sub' | null;
-  sourceTag: string | null;
+  format?: string | null;
+  duration?: number | null;
+  streams?: string[];
+  broadcastSource?: 'anilist-airing' | 'animeschedule';
   pubDate: string;
   publishedAt: number;
   category: string;
@@ -407,51 +408,22 @@ export interface NewReleaseItem {
     studios: string[];
     nextAiringEpisode?: AiringCountdown | null;
   } | null;
+  streamingEpisodesSeed?: Array<{
+    title: string;
+    thumbnail: string | null;
+    url?: string;
+    site?: string;
+  }>;
 }
 
+export type ReleaseFeedSource = 'anilist-airing' | 'animeschedule' | 'official-hybrid';
+
 export interface NewReleasesResponse {
-  via: 'apps-script' | 'nyaa-direct';
-  scriptConfigured: boolean;
-  uploader?: string | null;
+  via: ReleaseFeedSource;
   totalFetched?: number;
   updatedAt: string;
   items: NewReleaseItem[];
   upcomingItems?: NewReleaseItem[];
 }
 
-export interface ParsedNyaaReleaseEntry {
-  id: string;
-  rawTitle: string;
-  animeTitle: string;
-  releaseGroup: string | null;
-  seasonNumber: number | null;
-  partNumber: number | null;
-  yearHint: number | null;
-  episodeNumber: number | null;
-  episodeLabel: string | null;
-  resolution: string | null;
-  videoCodec: string | null;
-  audioType: 'English Dub' | 'Dual Audio' | 'Multi-Sub' | 'Sub' | null;
-  sourceTag: string | null;
-  pubDate: string;
-  publishedAt: number;
-  category: string;
-  seriesKey: string;
-}
-
-export interface ParsedNyaaReleasesResponse {
-  via: 'apps-script' | 'nyaa-direct';
-  scriptConfigured: boolean;
-  uploader?: string | null;
-  totalFetched: number;
-  updatedAt: string;
-  entries: ParsedNyaaReleaseEntry[];
-  seriesRequests: Array<{
-    key: string;
-    animeTitle: string;
-    seasonNumber: number | null;
-    partNumber: number | null;
-    yearHint: number | null;
-  }>;
-}
 
