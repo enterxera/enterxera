@@ -731,7 +731,8 @@ interface AniZipMappingResponse {
 async function fetchMalJson<T>(
   apiPath: string,
   env: ApiEnv,
-  ttlMs = 10 * 60 * 1000
+  ttlMs = 10 * 60 * 1000,
+  waitUntil?: WaitUntilFn
 ): Promise<T | null> {
   const clientId = env.MAL_CLIENT_ID?.trim();
   if (!clientId) return null;
@@ -740,20 +741,38 @@ async function fetchMalJson<T>(
   const cached = getCached<T>(cacheKey);
   if (cached) return cached;
 
+  const edgeCached = await getEdgeCachedJson<T>(cacheKey);
+  if (edgeCached) {
+    return setCached(cacheKey, edgeCached, ttlMs);
+  }
+
   try {
     const res = await fetch(`${MAL_API_BASE}${apiPath}`, {
       headers: {
         'X-MAL-CLIENT-ID': clientId,
         Accept: 'application/json',
       },
-      signal: AbortSignal.timeout(3500),
+      signal: AbortSignal.timeout(7000),
     });
     if (!res.ok) return null;
     const data = (await res.json()) as T;
-    return setCached(cacheKey, data, ttlMs);
+    setCached(cacheKey, data, ttlMs);
+    await setEdgeCachedJson(cacheKey, data, Math.max(60, Math.floor(ttlMs / 1000)), waitUntil);
+    return data;
   } catch {
     return null;
   }
+}
+
+function getCurrentMalSeasonInfo(now = new Date()): {
+  year: number;
+  season: 'winter' | 'spring' | 'summer' | 'fall';
+} {
+  const year = now.getUTCFullYear();
+  const month = now.getUTCMonth() + 1;
+  const season =
+    month <= 3 ? 'winter' : month <= 6 ? 'spring' : month <= 9 ? 'summer' : 'fall';
+  return { year, season };
 }
 
 async function fetchTmdbSeasonEpisodes(
@@ -2748,7 +2767,8 @@ export async function handleApiRequest(
     const raw = await fetchMalJson<RawMalAnimeNode>(
       `/anime/${malId}?fields=${encodeURIComponent(MAL_ANIME_FIELDS)}`,
       env,
-      15 * 60 * 1000
+      15 * 60 * 1000,
+      waitUntil
     );
     if (!raw) {
       return jsonResponse({ configured: true, node: null }, 404);
@@ -2760,43 +2780,126 @@ export async function handleApiRequest(
     });
   }
 
-  // GET /api/mal/home (Official MyAnimeList API v2 rankings feed)
+  // GET /api/mal/home (Official MyAnimeList API v2 seasonal trending & rankings feed)
   if (pathname === '/api/mal/home' && request.method === 'GET') {
     if (!env.MAL_CLIENT_ID?.trim()) {
       return jsonResponse({ configured: false });
     }
 
+    const { year, season } = getCurrentMalSeasonInfo();
+    const homeCacheKey = `mal_home_feed_v3:${year}_${season}`;
+    const cachedHome = getCached<Record<string, unknown>>(homeCacheKey);
+    if (cachedHome) {
+      return jsonResponse(cachedHome);
+    }
+    const edgeHome = await getEdgeCachedJson<Record<string, unknown>>(homeCacheKey);
+    if (edgeHome) {
+      setCached(homeCacheKey, edgeHome, 5 * 60 * 1000);
+      return jsonResponse(edgeHome);
+    }
+
     type MalRankRes = { data?: Array<{ node: RawMalAnimeNode }> };
-    const [airing, popular, topRated, upcoming] = await Promise.all([
+    const [seasonNow, airing, popular, topRated, upcoming] = await Promise.all([
       fetchMalJson<MalRankRes>(
-        `/anime/ranking?ranking_type=airing&limit=16&fields=${encodeURIComponent(MAL_LIST_FIELDS)}`,
-        env
+        `/anime/season/${year}/${season}?sort=anime_num_list_users&limit=30&fields=${encodeURIComponent(MAL_LIST_FIELDS)}`,
+        env,
+        5 * 60 * 1000,
+        waitUntil
       ),
       fetchMalJson<MalRankRes>(
-        `/anime/ranking?ranking_type=bypopularity&limit=16&fields=${encodeURIComponent(MAL_LIST_FIELDS)}`,
-        env
+        `/anime/ranking?ranking_type=airing&limit=25&fields=${encodeURIComponent(MAL_LIST_FIELDS)}`,
+        env,
+        5 * 60 * 1000,
+        waitUntil
       ),
       fetchMalJson<MalRankRes>(
-        `/anime/ranking?ranking_type=all&limit=16&fields=${encodeURIComponent(MAL_LIST_FIELDS)}`,
-        env
+        `/anime/ranking?ranking_type=bypopularity&limit=18&fields=${encodeURIComponent(MAL_LIST_FIELDS)}`,
+        env,
+        10 * 60 * 1000,
+        waitUntil
       ),
       fetchMalJson<MalRankRes>(
-        `/anime/ranking?ranking_type=upcoming&limit=12&fields=${encodeURIComponent(MAL_LIST_FIELDS)}`,
-        env
+        `/anime/ranking?ranking_type=all&limit=18&fields=${encodeURIComponent(MAL_LIST_FIELDS)}`,
+        env,
+        10 * 60 * 1000,
+        waitUntil
+      ),
+      fetchMalJson<MalRankRes>(
+        `/anime/ranking?ranking_type=upcoming&limit=14&fields=${encodeURIComponent(MAL_LIST_FIELDS)}`,
+        env,
+        10 * 60 * 1000,
+        waitUntil
       ),
     ]);
 
-    const mapNodes = (r: MalRankRes | null): AnimeSummary[] =>
-      (r?.data ?? []).map((entry) => normalizeMalSummary(entry.node));
+    const filterSafeNodes = (r: MalRankRes | null): RawMalAnimeNode[] =>
+      (r?.data ?? [])
+        .map((entry) => entry.node)
+        .filter((node) => Boolean(node?.id) && node.nsfw !== 'black');
 
-    return jsonResponse({
+    const mapNodes = (nodes: RawMalAnimeNode[]): AnimeSummary[] =>
+      nodes.map((node) => normalizeMalSummary(node));
+
+    const seasonNodes = filterSafeNodes(seasonNow);
+    const airingNodes = filterSafeNodes(airing);
+
+    // Currently Trending on MAL = active current season titles sorted by MAL member count,
+    // supplemented by high-popularity currently airing series if fewer than 12.
+    const activeSeasonNodes = seasonNodes
+      .filter((n) => n.status === 'currently_airing' || n.status === 'finished_airing')
+      .sort((a, b) => {
+        const aAiring = a.status === 'currently_airing' ? 1 : 0;
+        const bAiring = b.status === 'currently_airing' ? 1 : 0;
+        if (aAiring !== bAiring) return bAiring - aAiring;
+        return (b.num_list_users ?? 0) - (a.num_list_users ?? 0);
+      });
+
+    const trendingNodes: RawMalAnimeNode[] = [];
+    const seenTrending = new Set<number>();
+    for (const node of activeSeasonNodes) {
+      if (seenTrending.has(node.id)) continue;
+      seenTrending.add(node.id);
+      trendingNodes.push(node);
+      if (trendingNodes.length >= 12) break;
+    }
+
+    if (trendingNodes.length < 12) {
+      const popularAiring = [...airingNodes].sort(
+        (a, b) => (b.num_list_users ?? 0) - (a.num_list_users ?? 0)
+      );
+      for (const node of popularAiring) {
+        if (seenTrending.has(node.id)) continue;
+        seenTrending.add(node.id);
+        trendingNodes.push(node);
+        if (trendingNodes.length >= 12) break;
+      }
+    }
+
+    const popularList = mapNodes(filterSafeNodes(popular)).slice(0, 16);
+    const topRatedList = mapNodes(filterSafeNodes(topRated)).slice(0, 16);
+    const simulcastsList = mapNodes(airingNodes).slice(0, 16);
+    const trendingList =
+      trendingNodes.length > 0
+        ? mapNodes(trendingNodes).slice(0, 10)
+        : simulcastsList.length > 0
+          ? simulcastsList.slice(0, 10)
+          : popularList.slice(0, 10);
+
+    const payload = {
       configured: true,
-      trending: mapNodes(airing).slice(0, 10),
-      simulcasts: mapNodes(airing),
-      popular: mapNodes(popular),
-      topRated: mapNodes(topRated),
-      upcoming: mapNodes(upcoming),
-    });
+      trending: trendingList,
+      simulcasts: simulcastsList,
+      popular: popularList,
+      topRated: topRatedList,
+      upcoming: mapNodes(filterSafeNodes(upcoming)).slice(0, 12),
+    };
+
+    if (trendingList.length > 0 || simulcastsList.length > 0 || popularList.length > 0) {
+      setCached(homeCacheKey, payload, 5 * 60 * 1000);
+      await setEdgeCachedJson(homeCacheKey, payload, 5 * 60, waitUntil);
+    }
+
+    return jsonResponse(payload);
   }
 
   // GET /api/mal/catalog (Official MyAnimeList API v2 search & ranking catalog)
@@ -2821,18 +2924,54 @@ export async function handleApiRequest(
     if (q.length >= 2) {
       malRes = await fetchMalJson<MalListRes>(
         `/anime?q=${encodeURIComponent(q)}&limit=${perPage}&offset=${offset}&nsfw=false&fields=${encodeURIComponent(MAL_LIST_FIELDS)}`,
-        env
+        env,
+        5 * 60 * 1000,
+        waitUntil
       );
+    } else if (sort === 'TRENDING_DESC' || sort === 'START_DATE_DESC') {
+      const { year, season } = getCurrentMalSeasonInfo();
+      malRes = await fetchMalJson<MalListRes>(
+        `/anime/season/${year}/${season}?sort=anime_num_list_users&limit=${perPage}&offset=${offset}&fields=${encodeURIComponent(MAL_LIST_FIELDS)}`,
+        env,
+        5 * 60 * 1000,
+        waitUntil
+      );
+      if (sort === 'TRENDING_DESC' && (!malRes?.data || malRes.data.length === 0)) {
+        malRes = await fetchMalJson<MalListRes>(
+          `/anime/ranking?ranking_type=airing&limit=${perPage}&offset=${offset}&fields=${encodeURIComponent(MAL_LIST_FIELDS)}`,
+          env,
+          5 * 60 * 1000,
+          waitUntil
+        );
+      }
     } else {
-      const rankingType =
-        sort === 'SCORE_DESC' ? 'all' : sort === 'TRENDING_DESC' ? 'airing' : 'bypopularity';
+      const rankingType = sort === 'SCORE_DESC' ? 'all' : 'bypopularity';
       malRes = await fetchMalJson<MalListRes>(
         `/anime/ranking?ranking_type=${rankingType}&limit=${perPage}&offset=${offset}&fields=${encodeURIComponent(MAL_LIST_FIELDS)}`,
-        env
+        env,
+        5 * 60 * 1000,
+        waitUntil
       );
     }
 
-    let items = (malRes?.data ?? []).map((d) => normalizeMalSummary(d.node));
+    let rawNodes = (malRes?.data ?? [])
+      .map((d) => d.node)
+      .filter((n) => Boolean(n?.id) && n.nsfw !== 'black');
+
+    if (sort === 'START_DATE_DESC' && q.length < 2) {
+      rawNodes = [...rawNodes].sort((a, b) =>
+        (b.start_date || '').localeCompare(a.start_date || '')
+      );
+    } else if (sort === 'TRENDING_DESC' && q.length < 2) {
+      rawNodes = [...rawNodes].sort((a, b) => {
+        const aActive = a.status === 'currently_airing' ? 1 : 0;
+        const bActive = b.status === 'currently_airing' ? 1 : 0;
+        if (aActive !== bActive) return bActive - aActive;
+        return (b.num_list_users ?? 0) - (a.num_list_users ?? 0);
+      });
+    }
+
+    let items = rawNodes.map((n) => normalizeMalSummary(n));
     if (format) {
       items = items.filter((item) => item.format === format);
     }
@@ -3147,18 +3286,15 @@ export async function handleApiRequest(
     }
   }
 
-  // /api/search (Official MAL API v2 primary when configured; TMDB fallback if configured; else minimal browser fallback)
+  // /api/search (Official MAL API v2 primary when configured; otherwise browser MAL-keyed AniList fallback — never TMDB)
   if (pathname === '/api/search') {
     const q = (params.get('q') ?? '').trim();
     const hasMalCreds = Boolean(env.MAL_CLIENT_ID?.trim());
-    const hasTmdbCreds = Boolean(
-      env.TMDB_READ_ACCESS_TOKEN?.trim() || env.TMDB_API_KEY?.trim()
-    );
 
     if (q.length < 2) {
       const empty: GlobalSearchResponse = {
         query: q,
-        source: hasMalCreds ? 'mal' : hasTmdbCreds ? 'tmdb' : 'anilist',
+        source: hasMalCreds ? 'mal' : 'anilist',
         items: [],
       };
       return jsonResponse(empty);
@@ -3172,148 +3308,38 @@ export async function handleApiRequest(
       const malSearch = await fetchMalJson<{ data?: Array<{ node: RawMalAnimeNode }> }>(
         `/anime?q=${encodeURIComponent(q)}&limit=8&nsfw=false&fields=${encodeURIComponent(MAL_LIST_FIELDS)}`,
         env,
-        5 * 60 * 1000
+        5 * 60 * 1000,
+        waitUntil
       );
 
       if (malSearch?.data) {
-        const items: GlobalSearchSuggestion[] = malSearch.data.map(({ node }) => {
-          const summary = normalizeMalSummary(node);
-          return {
-            id: `mal:${node.id}`,
-            malId: node.id,
-            tmdbId: null,
-            anilistId: null,
-            mediaType: mapMalFormat(node.media_type) === 'MOVIE' ? 'MOVIE' : 'TV',
-            title: summary.title,
-            originalTitle:
-              summary.romajiTitle && summary.romajiTitle !== summary.title
-                ? summary.romajiTitle
-                : null,
-            releaseYear: summary.seasonYear,
-            posterImage: summary.coverImage,
-            score: summary.averageScore,
-            overview: summary.description,
-            source: 'mal',
-          };
-        });
+        const items: GlobalSearchSuggestion[] = malSearch.data
+          .filter(({ node }) => Boolean(node?.id) && node.nsfw !== 'black')
+          .map(({ node }) => {
+            const summary = normalizeMalSummary(node);
+            return {
+              id: `mal:${node.id}`,
+              malId: node.id,
+              tmdbId: null,
+              anilistId: null,
+              mediaType: mapMalFormat(node.media_type) === 'MOVIE' ? 'MOVIE' : 'TV',
+              title: summary.title,
+              originalTitle:
+                summary.romajiTitle && summary.romajiTitle !== summary.title
+                  ? summary.romajiTitle
+                  : null,
+              releaseYear: summary.seasonYear,
+              posterImage: summary.coverImage,
+              score: summary.averageScore,
+              overview: summary.description,
+              source: 'mal',
+            };
+          });
 
         const payload: GlobalSearchResponse = { query: q, source: 'mal', items };
         setCached(malCacheKey, payload, 2 * 60 * 1000);
         await setEdgeCachedJson(malCacheKey, payload, 5 * 60, waitUntil);
         return jsonResponse(payload);
-      }
-    }
-
-    const cacheKey = `global_search_tmdb:${q.toLowerCase()}`;
-    const cached = getCached<GlobalSearchResponse>(cacheKey);
-    if (cached) return jsonResponse(cached);
-    const edgeCachedSearch = await getEdgeCachedJson<GlobalSearchResponse>(cacheKey);
-    if (edgeCachedSearch) {
-      setCached(cacheKey, edgeCachedSearch, 2 * 60 * 1000);
-      return jsonResponse(edgeCachedSearch);
-    }
-
-    interface TmdbMultiSearchItem {
-      id: number;
-      name?: string;
-      title?: string;
-      original_name?: string;
-      original_title?: string;
-      original_language?: string;
-      origin_country?: string[];
-      genre_ids?: number[];
-      poster_path?: string | null;
-      first_air_date?: string;
-      release_date?: string;
-      vote_average?: number;
-      vote_count?: number;
-      popularity?: number;
-      overview?: string;
-    }
-
-    const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
-    const target = norm(q);
-
-    if (hasTmdbCreds) {
-      try {
-        const [tvRes, movieRes] = await Promise.all([
-          fetchTmdbJson<{ results?: TmdbMultiSearchItem[] }>(
-            `/search/tv?query=${encodeURIComponent(q)}&include_adult=false&language=en-US&page=1`,
-            env
-          ),
-          fetchTmdbJson<{ results?: TmdbMultiSearchItem[] }>(
-            `/search/movie?query=${encodeURIComponent(q)}&include_adult=false&language=en-US&page=1`,
-            env
-          ),
-        ]);
-
-        if (tvRes || movieRes) {
-          const combined: Array<{ item: TmdbMultiSearchItem; mediaType: 'TV' | 'MOVIE' }> = [
-            ...(tvRes?.results ?? []).map((item) => ({ item, mediaType: 'TV' as const })),
-            ...(movieRes?.results ?? []).map((item) => ({ item, mediaType: 'MOVIE' as const })),
-          ];
-
-          const isAnim = (r: TmdbMultiSearchItem) => Boolean(r.genre_ids?.includes(16));
-          const isJp = (r: TmdbMultiSearchItem) =>
-            r.original_language === 'ja' || Boolean(r.origin_country?.includes('JP'));
-
-          const strictAnime = combined.filter(({ item }) => isAnim(item) && isJp(item));
-          const pool =
-            strictAnime.length >= 3
-              ? strictAnime
-              : combined.filter(({ item }) => isAnim(item));
-
-          const scored = pool.map(({ item, mediaType }) => {
-            const title = (item.name || item.title || '').trim();
-            const originalTitle = (item.original_name || item.original_title || '').trim();
-            const nTitle = norm(title);
-            const nOrig = norm(originalTitle);
-            const exact = nTitle === target || nOrig === target ? 100 : 0;
-            const prefix = nTitle.startsWith(target) || nOrig.startsWith(target) ? 50 : 0;
-            const jpBonus = isJp(item) ? 40 : 0;
-            const popScore = Math.min(25, Math.log10((item.popularity ?? 0) + 1) * 8);
-            return {
-              item,
-              mediaType,
-              rank: exact + prefix + jpBonus + popScore,
-            };
-          });
-
-          scored.sort((a, b) => b.rank - a.rank);
-
-          const items: GlobalSearchSuggestion[] = scored.slice(0, 8).map(({ item, mediaType }) => {
-            const title = item.name || item.title || 'Untitled';
-            const originalTitle = item.original_name || item.original_title || null;
-            const dateStr = item.first_air_date || item.release_date || '';
-            const yearMatch = dateStr.match(/^(\d{4})/);
-            return {
-              id: `tmdb:${mediaType}:${item.id}`,
-              malId: null,
-              tmdbId: item.id,
-              anilistId: null,
-              mediaType,
-              title,
-              originalTitle: originalTitle && originalTitle !== title ? originalTitle : null,
-              releaseYear: yearMatch ? Number(yearMatch[1]) : null,
-              posterImage: item.poster_path
-                ? `https://image.tmdb.org/t/p/w185${item.poster_path}`
-                : null,
-              score:
-                item.vote_average && (item.vote_count ?? 0) > 0
-                  ? Math.round(item.vote_average * 10)
-                  : null,
-              overview: item.overview?.trim() || null,
-              source: 'tmdb',
-            };
-          });
-
-          const payload: GlobalSearchResponse = { query: q, source: 'tmdb', items };
-          setCached(cacheKey, payload, 2 * 60 * 1000);
-          await setEdgeCachedJson(cacheKey, payload, 5 * 60, waitUntil);
-          return jsonResponse(payload);
-        }
-      } catch {
-        // Fall through to minimal browser search
       }
     }
 

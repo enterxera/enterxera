@@ -206,21 +206,36 @@ export async function fetchHomeFeedFromBrowser(
     // Primary: Official MyAnimeList API v2 (/api/mal/home)
     try {
       const malRes = await fetch('/api/mal/home', {
-        signal: AbortSignal.timeout(5500),
+        signal: AbortSignal.timeout(10000),
       });
       if (malRes.ok) {
         const malJson = (await malRes.json()) as {
           configured?: boolean;
           trending?: AnimeSummary[];
           simulcasts?: AnimeSummary[];
+          popular?: AnimeSummary[];
           topRated?: AnimeSummary[];
           upcoming?: AnimeSummary[];
         };
-        if (malJson.configured && (malJson.trending?.length ?? 0) > 0) {
-          trendingBase = malJson.trending ?? [];
-          simulcastsBase = malJson.simulcasts ?? [];
-          topRatedBase = malJson.topRated ?? [];
-          upcomingBase = malJson.upcoming ?? [];
+        const malTrending = malJson.trending ?? [];
+        const malSimulcasts = malJson.simulcasts ?? [];
+        const malPopular = malJson.popular ?? [];
+        const malTopRated = malJson.topRated ?? [];
+        const malUpcoming = malJson.upcoming ?? [];
+
+        if (
+          malJson.configured &&
+          (malTrending.length > 0 || malSimulcasts.length > 0 || malPopular.length > 0)
+        ) {
+          trendingBase =
+            malTrending.length > 0
+              ? malTrending
+              : malSimulcasts.length > 0
+                ? malSimulcasts.slice(0, 10)
+                : malPopular.slice(0, 10);
+          simulcastsBase = malSimulcasts.length > 0 ? malSimulcasts : trendingBase;
+          topRatedBase = malTopRated.length > 0 ? malTopRated : malPopular;
+          upcomingBase = malUpcoming;
 
           // Supplemental minimal AniList query ONLY for nextAiringEpisode countdowns on airing titles
           const airingMalIds = [
@@ -371,7 +386,7 @@ export async function fetchHomeFeedFromBrowser(
                 titleLogo: art.titleLogo ?? item.titleLogo ?? null,
                 bannerImage: art.heroBackdrop || item.bannerImage,
                 bannerSrcSet: art.bannerSrcSet ?? item.bannerSrcSet ?? null,
-                heroPoster: art.heroPoster || item.coverImage,
+                heroPoster: item.coverImage || art.heroPoster,
               };
             });
           }
@@ -750,11 +765,15 @@ export async function fetchCatalogFromBrowser(opts: {
   const cached = getClientCached<CatalogPageResponse>(cacheKey);
   if (cached) return cached;
 
-  // Primary: Official MyAnimeList API v2 when no AniList-exclusive filters (genre / licensedBy / release date / romaji sort) are active
+  // Primary: Official MyAnimeList API v2 when no AniList-exclusive filters (genre / licensedBy / romaji sort) are active
   const canUseDirectMalCatalog =
     !genre &&
     !licensedBy &&
-    (q.length >= 2 || sort === 'POPULARITY_DESC' || sort === 'SCORE_DESC' || sort === 'TRENDING_DESC');
+    (q.length >= 2 ||
+      sort === 'POPULARITY_DESC' ||
+      sort === 'SCORE_DESC' ||
+      sort === 'TRENDING_DESC' ||
+      sort === 'START_DATE_DESC');
 
   if (canUseDirectMalCatalog) {
     try {
@@ -767,7 +786,7 @@ export async function fetchCatalogFromBrowser(opts: {
       if (format) params.set('format', format);
 
       const malRes = await fetch(`/api/mal/catalog?${params.toString()}`, {
-        signal: AbortSignal.timeout(5500),
+        signal: AbortSignal.timeout(7500),
       });
       if (malRes.ok) {
         const malJson = (await malRes.json()) as {

@@ -303,7 +303,7 @@
 
             <div class="no-scrollbar flex w-full touch-pan-x items-center gap-2 overflow-x-auto pb-1 lg:grid lg:w-auto lg:grid-cols-5 lg:gap-2 lg:overflow-visible lg:pb-0">
               {#each heroWorks as slide, idx (slide.id)}
-                {@const thumbSrc = slide.heroPoster || slide.coverImage}
+                {@const thumbSrc = slide.coverImage || slide.heroPoster}
                 <button
                   type="button"
                   onclick={() => (activeIndex = idx)}
