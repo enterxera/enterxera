@@ -30,7 +30,7 @@ import {
 } from './streamingProviders';
 import { normalizeStreamingUrl } from '../shared/streamingHelpers';
 import type { D1DatabaseLike, R2BucketLike } from './cfTypes';
-import { verifyFirebaseBearerToken } from './firebaseToken';
+import { verifyGoogleBearerToken } from './googleToken';
 import {
   createOrSyncSubmission,
   deleteCatalogEntry,
@@ -56,6 +56,8 @@ import {
 export interface ApiEnv {
   ANIMESCHEDULE_API_TOKEN?: string;
   MAL_CLIENT_ID?: string;
+  PUBLIC_ADMIN_EMAIL?: string;
+  PUBLIC_GOOGLE_CLIENT_ID?: string;
   TMDB_API_KEY?: string;
   TMDB_READ_ACCESS_TOKEN?: string;
   PUBLIC_SITE_URL?: string;
@@ -5020,7 +5022,7 @@ async function handleApiRequestInner(
 
   if (pathname === '/api/catalog' && request.method === 'POST') {
     const reqOrigin = request.headers.get('origin');
-    const authUser = await verifyFirebaseBearerToken(request);
+    const authUser = await verifyGoogleBearerToken(request, env);
     if (!authUser || !authUser.emailVerified) {
       return privateJsonResponse({ error: 'Verified sign-in required.' }, 401, reqOrigin);
     }
@@ -5079,7 +5081,7 @@ async function handleApiRequestInner(
     }
     if (request.method === 'DELETE') {
       const reqOrigin = request.headers.get('origin');
-      const authUser = await verifyFirebaseBearerToken(request);
+      const authUser = await verifyGoogleBearerToken(request, env);
       if (!authUser || !authUser.emailVerified) {
         return privateJsonResponse({ error: 'Verified sign-in required.' }, 401, reqOrigin);
       }
@@ -5094,7 +5096,7 @@ async function handleApiRequestInner(
   // GET /api/submissions & POST /api/submissions (D1 Moderation Queue)
   if (pathname === '/api/submissions' && request.method === 'GET') {
     const reqOrigin = request.headers.get('origin');
-    const authUser = await verifyFirebaseBearerToken(request);
+    const authUser = await verifyGoogleBearerToken(request, env);
     if (!authUser || !authUser.emailVerified) {
       return privateJsonResponse({ error: 'Verified sign-in required.' }, 401, reqOrigin);
     }
@@ -5108,7 +5110,7 @@ async function handleApiRequestInner(
 
   if (pathname === '/api/submissions' && request.method === 'POST') {
     const reqOrigin = request.headers.get('origin');
-    const authUser = await verifyFirebaseBearerToken(request);
+    const authUser = await verifyGoogleBearerToken(request, env);
     if (!authUser || !authUser.emailVerified) {
       return privateJsonResponse({ error: 'Verified sign-in required.' }, 401, reqOrigin);
     }
@@ -5156,7 +5158,7 @@ async function handleApiRequestInner(
   const moderateMatch = pathname.match(/^\/api\/submissions\/([a-zA-Z0-9_-]{1,128})\/moderate$/);
   if (moderateMatch && request.method === 'POST') {
     const reqOrigin = request.headers.get('origin');
-    const authUser = await verifyFirebaseBearerToken(request);
+    const authUser = await verifyGoogleBearerToken(request, env);
     if (!authUser || !authUser.emailVerified) {
       return privateJsonResponse({ error: 'Verified sign-in required.' }, 401, reqOrigin);
     }
@@ -5204,7 +5206,7 @@ async function handleApiRequestInner(
 
   if (pathname === '/api/reviews' && request.method === 'POST') {
     const reqOrigin = request.headers.get('origin');
-    const authUser = await verifyFirebaseBearerToken(request);
+    const authUser = await verifyGoogleBearerToken(request, env);
     if (!authUser || !authUser.emailVerified) {
       return privateJsonResponse({ error: 'Verified sign-in required.' }, 401, reqOrigin);
     }
@@ -5251,7 +5253,7 @@ async function handleApiRequestInner(
   const reviewDeleteMatch = pathname.match(/^\/api\/reviews\/([a-zA-Z0-9_-]{1,128})$/);
   if (reviewDeleteMatch && request.method === 'DELETE') {
     const reqOrigin = request.headers.get('origin');
-    const authUser = await verifyFirebaseBearerToken(request);
+    const authUser = await verifyGoogleBearerToken(request, env);
     if (!authUser || !authUser.emailVerified) {
       return privateJsonResponse({ error: 'Verified sign-in required.' }, 401, reqOrigin);
     }
@@ -5267,7 +5269,7 @@ async function handleApiRequestInner(
   // POST /api/media/upload (Store uploaded image OR ingest remote HTTPS image into R2 + index in D1)
   if (pathname === '/api/media/upload' && request.method === 'POST') {
     const reqOrigin = request.headers.get('origin');
-    const authUser = await verifyFirebaseBearerToken(request);
+    const authUser = await verifyGoogleBearerToken(request, env);
     if (!authUser || !authUser.emailVerified) {
       return privateJsonResponse({ error: 'Verified sign-in required to upload media to R2.' }, 401, reqOrigin);
     }
@@ -5389,7 +5391,7 @@ async function handleApiRequestInner(
 
     if (request.method === 'DELETE') {
       const reqOrigin = request.headers.get('origin');
-      const authUser = await verifyFirebaseBearerToken(request);
+      const authUser = await verifyGoogleBearerToken(request, env);
       if (!authUser || !authUser.emailVerified) {
         return privateJsonResponse({ error: 'Verified sign-in required.' }, 401, reqOrigin);
       }

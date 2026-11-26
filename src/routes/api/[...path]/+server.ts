@@ -17,6 +17,8 @@ function resolveRuntimeEnv(platform: App.Platform | undefined): ApiEnv {
   return {
     ANIMESCHEDULE_API_TOKEN: pickEnv(platform, 'ANIMESCHEDULE_API_TOKEN'),
     MAL_CLIENT_ID: pickEnv(platform, 'MAL_CLIENT_ID'),
+    PUBLIC_ADMIN_EMAIL: pickEnv(platform, 'PUBLIC_ADMIN_EMAIL'),
+    PUBLIC_GOOGLE_CLIENT_ID: pickEnv(platform, 'PUBLIC_GOOGLE_CLIENT_ID'),
     TMDB_API_KEY: pickEnv(platform, 'TMDB_API_KEY'),
     TMDB_READ_ACCESS_TOKEN: pickEnv(platform, 'TMDB_READ_ACCESS_TOKEN'),
     PUBLIC_SITE_URL: pickEnv(platform, 'PUBLIC_SITE_URL'),
