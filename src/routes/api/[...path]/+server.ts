@@ -5,6 +5,8 @@ function resolveRuntimeEnv(platform: App.Platform | undefined): ApiEnv {
   const procEnv = (globalThis as { process?: { env?: Record<string, string | undefined> } })
     .process?.env;
   return {
+    ANIMESCHEDULE_API_TOKEN:
+      platform?.env?.ANIMESCHEDULE_API_TOKEN ?? procEnv?.ANIMESCHEDULE_API_TOKEN,
     TMDB_API_KEY: platform?.env?.TMDB_API_KEY ?? procEnv?.TMDB_API_KEY,
     TMDB_READ_ACCESS_TOKEN:
       platform?.env?.TMDB_READ_ACCESS_TOKEN ?? procEnv?.TMDB_READ_ACCESS_TOKEN,

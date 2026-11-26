@@ -1,4 +1,7 @@
 import type {
+  AnimeScheduleCalendarItem,
+  AnimeScheduleCalendarResponse,
+  CalendarAirType,
   GlobalSearchResponse,
   GlobalSearchSuggestion,
   ParsedNyaaReleaseEntry,
@@ -17,6 +20,7 @@ import {
 } from './streamingProviders';
 
 export interface ApiEnv {
+  ANIMESCHEDULE_API_TOKEN?: string;
   TMDB_API_KEY?: string;
   TMDB_READ_ACCESS_TOKEN?: string;
   NYAA_APPS_SCRIPT_URL?: string;
@@ -1288,6 +1292,347 @@ async function resolveStudioLogoPngUrl(
   }
 }
 
+const ANIMESCHEDULE_BASE = 'https://animeschedule.net/api/v3';
+const ANIMESCHEDULE_IMG_BASE = 'https://img.animeschedule.net/production/assets/public/img';
+const inflightCalendarRequests = new Map<CalendarAirType, Promise<AnimeScheduleCalendarResponse>>();
+let inflightOngoingRawPromise: Promise<RawAnimeScheduleItem[]> | null = null;
+
+interface RawAnimeScheduleItem {
+  id?: string;
+  title?: string;
+  preferredTitle?: string;
+  route?: string;
+  premier?: string;
+  subPremier?: string;
+  dubPremier?: string;
+  season?: { title?: string; season?: string };
+  jpnTime?: string;
+  subTime?: string;
+  dubTime?: string;
+  subExists?: boolean;
+  dubExists?: boolean;
+  leadingAiredEpisode?: number;
+  episodes?: number;
+  lengthMin?: number;
+  status?: string;
+  imageVersionRoute?: string;
+  delayedFrom?: string;
+  delayedUntil?: string;
+  genres?: Array<{ name?: string; route?: string }>;
+  studios?: Array<{ name?: string; route?: string }>;
+  mediaTypes?: Array<{ name?: string; route?: string }>;
+  stats?: {
+    averageScore?: number;
+    trackedCount?: number;
+    colorDarkMode?: string;
+  };
+  names?: {
+    english?: string;
+    romaji?: string;
+    native?: string;
+  };
+  websites?: {
+    streams?: Array<{ platform?: string }>;
+  };
+}
+
+interface RawAnimeScheduleTimetableEntry {
+  title?: string;
+  route?: string;
+  romaji?: string;
+  english?: string;
+  native?: string;
+  episodeDate?: string;
+  episodeNumber?: number;
+  episodes?: number;
+  lengthMin?: number;
+  delayedFrom?: string;
+  delayedUntil?: string;
+  status?: string;
+  airType?: string;
+  imageVersionRoute?: string;
+  streams?: Record<string, string>;
+  mediaTypes?: Array<{ name?: string }>;
+}
+
+function isValidIsoTimestamp(raw?: string | null): raw is string {
+  if (!raw || typeof raw !== 'string') return false;
+  if (raw.startsWith('0001-')) return false;
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) && parsed > 0;
+}
+
+function resolveWeeklySlotMs(anchorIso: string, nowMs: number): number | null {
+  const anchorMs = Date.parse(anchorIso);
+  if (!Number.isFinite(anchorMs)) return null;
+  const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+  const windowStartMs = nowMs - 16 * 60 * 60 * 1000;
+  const diffWeeks = Math.floor((windowStartMs - anchorMs) / WEEK_MS);
+  let slotMs = anchorMs + diffWeeks * WEEK_MS;
+  while (slotMs < windowStartMs) {
+    slotMs += WEEK_MS;
+  }
+  return slotMs;
+}
+
+function combineDubAnchorIso(dubPremierIso: string, subTimeIso: string): string | null {
+  const prem = new Date(dubPremierIso);
+  const sub = new Date(subTimeIso);
+  if (!Number.isFinite(prem.getTime()) || !Number.isFinite(sub.getTime())) return null;
+  const combined = new Date(
+    Date.UTC(
+      prem.getUTCFullYear(),
+      prem.getUTCMonth(),
+      prem.getUTCDate(),
+      sub.getUTCHours(),
+      sub.getUTCMinutes(),
+      sub.getUTCSeconds()
+    )
+  );
+  return combined.toISOString();
+}
+
+async function fetchAnimeScheduleOngoingRaw(forceRefresh = false): Promise<RawAnimeScheduleItem[]> {
+  const rawCacheKey = 'animeschedule_ongoing_raw_v1';
+  if (!forceRefresh) {
+    const cached = getCached<RawAnimeScheduleItem[]>(rawCacheKey);
+    if (cached) return cached;
+  }
+
+  if (inflightOngoingRawPromise) return inflightOngoingRawPromise;
+
+  inflightOngoingRawPromise = (async () => {
+    const collected = new Map<string, RawAnimeScheduleItem>();
+    for (let page = 1; page <= 3; page++) {
+      const url = `${ANIMESCHEDULE_BASE}/anime?airing-statuses=ongoing&st=popularity&page=${page}`;
+      const res = await fetch(url, {
+        headers: {
+          Accept: 'application/json',
+        },
+        signal: AbortSignal.timeout(10000),
+      });
+
+      if (!res.ok) {
+        if (collected.size > 0) break;
+        throw new Error(`AnimeSchedule API returned HTTP ${res.status}`);
+      }
+
+      const json = (await res.json()) as { anime?: RawAnimeScheduleItem[] };
+      const list = Array.isArray(json.anime) ? json.anime : [];
+      for (const entry of list) {
+        const key = entry.id || entry.route;
+        if (key && !collected.has(key)) {
+          collected.set(key, entry);
+        }
+      }
+      if (list.length < 18) break;
+      if (page < 3) {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }
+    const result = [...collected.values()];
+    if (result.length > 0) {
+      setCached(rawCacheKey, result, 20 * 60 * 1000);
+    }
+    return result;
+  })();
+
+  try {
+    return await inflightOngoingRawPromise;
+  } finally {
+    inflightOngoingRawPromise = null;
+  }
+}
+
+async function fetchAnimeScheduleCalendar(
+  env: ApiEnv,
+  airType: CalendarAirType,
+  forceRefresh = false
+): Promise<AnimeScheduleCalendarResponse> {
+  const inflight = inflightCalendarRequests.get(airType);
+  if (inflight) return inflight;
+
+  const task = (async (): Promise<AnimeScheduleCalendarResponse> => {
+    const nowMs = Date.now();
+    const token = env.ANIMESCHEDULE_API_TOKEN?.trim();
+
+    if (token) {
+      try {
+        const res = await fetch(`${ANIMESCHEDULE_BASE}/timetables/${airType}`, {
+          headers: {
+            Accept: 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          signal: AbortSignal.timeout(8000),
+        });
+        if (res.ok) {
+          const rows = (await res.json()) as RawAnimeScheduleTimetableEntry[];
+          if (Array.isArray(rows) && rows.length > 0) {
+            const items: AnimeScheduleCalendarItem[] = rows
+              .filter((r) => r.route && isValidIsoTimestamp(r.episodeDate))
+              .map((r, idx) => {
+                const epMs = Date.parse(r.episodeDate!);
+                const delayedUntilValid = isValidIsoTimestamp(r.delayedUntil) ? r.delayedUntil! : null;
+                const isDelayed = Boolean(
+                  isValidIsoTimestamp(r.delayedFrom) ||
+                    (delayedUntilValid && Date.parse(delayedUntilValid) > nowMs)
+                );
+                return {
+                  id: `${r.route}-${r.episodeNumber ?? idx}`,
+                  route: r.route!,
+                  title: (r.english || r.title || r.romaji || 'Untitled').trim(),
+                  romajiTitle: (r.romaji || r.title || 'Untitled').trim(),
+                  nativeTitle: r.native?.trim() || null,
+                  airingAt: Math.floor(epMs / 1000),
+                  episode: Math.max(1, Number(r.episodeNumber) || 1),
+                  totalEpisodes: r.episodes && r.episodes > 0 ? r.episodes : null,
+                  lengthMin: r.lengthMin && r.lengthMin > 0 ? r.lengthMin : null,
+                  format: r.mediaTypes?.[0]?.name || 'TV',
+                  season: null,
+                  coverImage: r.imageVersionRoute
+                    ? `${ANIMESCHEDULE_IMG_BASE}/${r.imageVersionRoute}`
+                    : null,
+                  dominantColor: null,
+                  averageScore: null,
+                  trackedCount: 0,
+                  studios: [],
+                  genres: [],
+                  streams: r.streams ? Object.keys(r.streams) : [],
+                  subExists: airType === 'sub',
+                  dubExists: airType === 'dub',
+                  airType,
+                  isDelayed,
+                  delayedUntil: delayedUntilValid,
+                  hasAired: epMs <= nowMs,
+                };
+              })
+              .sort((a, b) => a.airingAt - b.airingAt);
+
+            return {
+              source: 'animeschedule-timetable',
+              airType,
+              updatedAt: new Date().toISOString(),
+              items,
+            };
+          }
+        }
+      } catch {
+        // Fall through to public AnimeSchedule v3 ongoing API
+      }
+    }
+
+    const rawItems = await fetchAnimeScheduleOngoingRaw(forceRefresh);
+
+    const items: AnimeScheduleCalendarItem[] = [];
+    for (const raw of rawItems) {
+      if (!raw.route) continue;
+
+      let anchorIso: string | null = null;
+      if (airType === 'sub') {
+        anchorIso = isValidIsoTimestamp(raw.subTime)
+          ? raw.subTime
+          : isValidIsoTimestamp(raw.jpnTime)
+            ? raw.jpnTime
+            : null;
+      } else if (airType === 'raw') {
+        anchorIso = isValidIsoTimestamp(raw.jpnTime)
+          ? raw.jpnTime
+          : isValidIsoTimestamp(raw.subTime)
+            ? raw.subTime
+            : null;
+      } else {
+        if (isValidIsoTimestamp(raw.dubTime)) {
+          anchorIso = raw.dubTime;
+        } else if (
+          raw.dubExists &&
+          isValidIsoTimestamp(raw.dubPremier) &&
+          isValidIsoTimestamp(raw.subTime)
+        ) {
+          anchorIso = combineDubAnchorIso(raw.dubPremier, raw.subTime);
+        }
+      }
+
+      if (!anchorIso) continue;
+      const slotMs = resolveWeeklySlotMs(anchorIso, nowMs);
+      if (!slotMs) continue;
+
+      const hasAired = slotMs <= nowMs;
+      const leading = Math.max(0, Number(raw.leadingAiredEpisode) || 0);
+      const totalEps = raw.episodes && raw.episodes > 0 ? raw.episodes : null;
+      let episode = hasAired ? Math.max(1, leading) : leading + 1;
+      if (totalEps && episode > totalEps) episode = totalEps;
+
+      const delayedUntilValid = isValidIsoTimestamp(raw.delayedUntil) ? raw.delayedUntil : null;
+      const isDelayed = Boolean(
+        (isValidIsoTimestamp(raw.delayedFrom) && Date.parse(raw.delayedFrom) <= slotMs) ||
+          (delayedUntilValid && Date.parse(delayedUntilValid) > nowMs)
+      );
+
+      const title = (raw.names?.english || raw.preferredTitle || raw.title || 'Untitled').trim();
+      const romajiTitle = (raw.names?.romaji || raw.preferredTitle || raw.title || title).trim();
+      const rawColor = raw.stats?.colorDarkMode?.trim();
+      const dominantColor = rawColor
+        ? rawColor.startsWith('#')
+          ? rawColor
+          : `#${rawColor}`
+        : null;
+
+      items.push({
+        id: raw.id || raw.route,
+        route: raw.route,
+        title,
+        romajiTitle,
+        nativeTitle: raw.names?.native?.trim() || null,
+        airingAt: Math.floor(slotMs / 1000),
+        episode,
+        totalEpisodes: totalEps,
+        lengthMin: raw.lengthMin && raw.lengthMin > 0 ? raw.lengthMin : null,
+        format: raw.mediaTypes?.[0]?.name || 'TV',
+        season: raw.season?.title || null,
+        coverImage: raw.imageVersionRoute
+          ? `${ANIMESCHEDULE_IMG_BASE}/${raw.imageVersionRoute}`
+          : null,
+        dominantColor,
+        averageScore:
+          raw.stats?.averageScore && raw.stats.averageScore > 0
+            ? Math.round(raw.stats.averageScore)
+            : null,
+        trackedCount: raw.stats?.trackedCount ?? 0,
+        studios: (raw.studios ?? []).map((s) => s.name).filter((n): n is string => Boolean(n)),
+        genres: (raw.genres ?? [])
+          .map((g) => g.name)
+          .filter((n): n is string => Boolean(n))
+          .slice(0, 4),
+        streams: (raw.websites?.streams ?? [])
+          .map((s) => s.platform)
+          .filter((p): p is string => Boolean(p)),
+        subExists: Boolean(raw.subExists),
+        dubExists: Boolean(raw.dubExists),
+        airType,
+        isDelayed,
+        delayedUntil: delayedUntilValid,
+        hasAired,
+      });
+    }
+
+    items.sort((a, b) => a.airingAt - b.airingAt);
+
+    return {
+      source: 'animeschedule-v3',
+      airType,
+      updatedAt: new Date().toISOString(),
+      items,
+    };
+  })();
+
+  inflightCalendarRequests.set(airType, task);
+  try {
+    return await task;
+  } finally {
+    inflightCalendarRequests.delete(airType);
+  }
+}
+
 export function buildRobotsTxt(requestOrigin: string, env: ApiEnv = {}): string {
   const baseUrl = env.PUBLIC_SITE_URL?.trim().replace(/\/+$/, '') || requestOrigin;
   return [
@@ -1716,7 +2061,43 @@ export async function handleApiRequest(
     return jsonResponse(fallback, 200, { 'Cache-Control': 'no-store' });
   }
 
-  // /api/releases (Fetches & parses Nyaa RSS / Google Apps Script RSS ONLY; browser resolves AniList metadata from user IP)
+  // /api/calendar (AnimeSchedule API v3 weekly broadcast calendar)
+  if (pathname === '/api/calendar') {
+    const rawAirType = (params.get('airType') ?? 'sub').trim().toLowerCase();
+    const airType: CalendarAirType =
+      rawAirType === 'raw' || rawAirType === 'dub' ? rawAirType : 'sub';
+    const forceRefresh = params.get('refresh') === '1';
+
+    const CALENDAR_TTL_MS = 15 * 60 * 1000;
+    const cacheKey = `animeschedule_calendar_v1:${airType}`;
+    const staleKey = `animeschedule_calendar_stale:${airType}`;
+
+    if (!forceRefresh) {
+      const cached = getCached<AnimeScheduleCalendarResponse>(cacheKey);
+      if (cached) {
+        return jsonResponse(cached);
+      }
+    }
+
+    try {
+      const payload = await fetchAnimeScheduleCalendar(env, airType, forceRefresh);
+      setCached(cacheKey, payload, CALENDAR_TTL_MS);
+      setCached(staleKey, payload, 12 * 60 * 60 * 1000);
+      return jsonResponse(payload);
+    } catch (err) {
+      const stale = getCached<AnimeScheduleCalendarResponse>(staleKey);
+      if (stale) {
+        return jsonResponse(stale);
+      }
+      return jsonResponse(
+        { error: err instanceof Error ? err.message : 'Failed to load AnimeSchedule calendar' },
+        502,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+  }
+
+  // /api/releases (Fetches & parses Nyaa RSS / Cloudflare-configured NYAA_APPS_SCRIPT_URL; browser resolves AniList metadata from user IP)
   if (pathname === '/api/releases') {
     const rawCat = (params.get('c') ?? '').trim();
     const category = /^\d+_\d+$/.test(rawCat) ? rawCat : '1_2';
@@ -1745,23 +2126,11 @@ export async function handleApiRequest(
         : 75;
     const forceRefresh = params.get('refresh') === '1';
 
-    const queryScriptRaw = (params.get('scriptUrl') ?? '').trim();
+    // NYAA_APPS_SCRIPT_URL is configured via Cloudflare Dashboard / server env ONLY
     const envScriptRaw = env.NYAA_APPS_SCRIPT_URL?.trim() || '';
-    const activeScriptUrl = queryScriptRaw
-      ? validateAppsScriptUrl(queryScriptRaw)
-      : envScriptRaw
-        ? validateAppsScriptUrl(envScriptRaw)
-        : null;
+    const activeScriptUrl = envScriptRaw ? validateAppsScriptUrl(envScriptRaw) : null;
 
-    if (queryScriptRaw && !activeScriptUrl) {
-      return jsonResponse(
-        { error: 'Apps Script URL must be a valid https://script.google.com/... Web App URL' },
-        400,
-        { 'Cache-Control': 'no-store' }
-      );
-    }
-
-    const cacheKey = `nyaa_parsed_v1:${activeScriptUrl ?? 'direct'}:${uploader ?? 'all'}:${category}:${filter}:${limit}`;
+    const cacheKey = `nyaa_parsed_v2:${activeScriptUrl ? 'env' : 'direct'}:${uploader ?? 'all'}:${category}:${filter}:${limit}`;
     if (!forceRefresh) {
       const cached = getCached<ParsedNyaaReleasesResponse>(cacheKey);
       if (cached) {
@@ -1776,60 +2145,71 @@ export async function handleApiRequest(
       let via: 'apps-script' | 'nyaa-direct' = 'nyaa-direct';
 
       if (activeScriptUrl) {
-        const targetUrl = new URL(activeScriptUrl);
-        targetUrl.searchParams.set('c', category);
-        targetUrl.searchParams.set('f', filter);
-        if (uploader) targetUrl.searchParams.set('u', uploader);
-        targetUrl.searchParams.set('format', 'json');
+        try {
+          const targetUrl = new URL(activeScriptUrl);
+          targetUrl.searchParams.set('c', category);
+          targetUrl.searchParams.set('f', filter);
+          if (uploader) targetUrl.searchParams.set('u', uploader);
+          targetUrl.searchParams.set('format', 'json');
 
-        const scriptRes = await fetch(targetUrl.toString(), {
-          redirect: 'follow',
-          headers: { Accept: 'application/json, application/xml, text/xml' },
-          signal: AbortSignal.timeout(10000),
-        });
+          const scriptRes = await fetch(targetUrl.toString(), {
+            redirect: 'follow',
+            headers: { Accept: 'application/json, application/xml, text/xml' },
+            signal: AbortSignal.timeout(10000),
+          });
 
-        if (!scriptRes.ok) {
-          throw new Error(`Apps Script relay returned HTTP ${scriptRes.status}`);
-        }
+          if (!scriptRes.ok) {
+            throw new Error(`Apps Script relay returned HTTP ${scriptRes.status}`);
+          }
 
-        const bodyText = await scriptRes.text();
-        const trimmedBody = bodyText.trim();
-        if (trimmedBody.startsWith('{') || trimmedBody.startsWith('[')) {
-          const parsedJson = JSON.parse(trimmedBody) as
-            | { items?: Partial<RawNyaaFeedEntry>[] }
-            | Partial<RawNyaaFeedEntry>[];
-          const list = Array.isArray(parsedJson) ? parsedJson : parsedJson.items ?? [];
-          rawEntries = list
-            .filter((item): item is Partial<RawNyaaFeedEntry> & { title: string } =>
-              Boolean(item && typeof item.title === 'string' && item.title.trim())
-            )
-            .slice(0, limit)
-            .map((item) => ({
-              title: item.title.trim(),
-              link: String(item.link || ''),
-              guid: String(item.guid || item.link || ''),
-              pubDate: String(item.pubDate || ''),
-              seeders: Number(item.seeders) || 0,
-              leechers: Number(item.leechers) || 0,
-              downloads: Number(item.downloads) || 0,
-              infoHash: String(item.infoHash || ''),
-              category: String(item.category || 'Anime - English-translated'),
-              size: String(item.size || '—'),
-              trusted: Boolean(item.trusted),
-              remake: Boolean(item.remake),
-            }));
-        } else if (
-          trimmedBody.toLowerCase().startsWith('<!doctype') ||
-          trimmedBody.toLowerCase().startsWith('<html')
-        ) {
-          throw new Error(
-            'Apps Script URL returned an HTML page instead of RSS/JSON. Check that Web App access is set to "Anyone".'
+          const bodyText = await scriptRes.text();
+          const trimmedBody = bodyText.trim();
+          if (trimmedBody.startsWith('{') || trimmedBody.startsWith('[')) {
+            const parsedJson = JSON.parse(trimmedBody) as
+              | { items?: Partial<RawNyaaFeedEntry>[] }
+              | Partial<RawNyaaFeedEntry>[];
+            const list = Array.isArray(parsedJson) ? parsedJson : parsedJson.items ?? [];
+            rawEntries = list
+              .filter((item): item is Partial<RawNyaaFeedEntry> & { title: string } =>
+                Boolean(item && typeof item.title === 'string' && item.title.trim())
+              )
+              .slice(0, limit)
+              .map((item) => ({
+                title: item.title.trim(),
+                link: String(item.link || ''),
+                guid: String(item.guid || item.link || ''),
+                pubDate: String(item.pubDate || ''),
+                seeders: Number(item.seeders) || 0,
+                leechers: Number(item.leechers) || 0,
+                downloads: Number(item.downloads) || 0,
+                infoHash: String(item.infoHash || ''),
+                category: String(item.category || 'Anime - English-translated'),
+                size: String(item.size || '—'),
+                trusted: Boolean(item.trusted),
+                remake: Boolean(item.remake),
+              }));
+            via = 'apps-script';
+          } else if (
+            trimmedBody.toLowerCase().startsWith('<!doctype') ||
+            trimmedBody.toLowerCase().startsWith('<html')
+          ) {
+            throw new Error(
+              'Apps Script URL returned an HTML page instead of RSS/JSON.'
+            );
+          } else {
+            rawEntries = parseNyaaRssXml(bodyText, limit);
+            via = 'apps-script';
+          }
+        } catch (relayErr) {
+          console.warn(
+            '[EnterXEra] NYAA_APPS_SCRIPT_URL relay failed, falling back to direct Nyaa RSS:',
+            relayErr instanceof Error ? relayErr.message : relayErr
           );
-        } else {
-          rawEntries = parseNyaaRssXml(bodyText, limit);
+          rawEntries = [];
         }
-        via = 'apps-script';
-      } else {
+      }
+
+      if (rawEntries.length === 0) {
         const uploaderParam = uploader ? `&u=${encodeURIComponent(uploader)}` : '';
         const rssUrl = `https://nyaa.si/?page=rss&c=${encodeURIComponent(category)}&f=${encodeURIComponent(filter)}${uploaderParam}`;
         const rssRes = await fetch(rssUrl, {

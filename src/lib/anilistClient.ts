@@ -2,7 +2,9 @@ import type {
   AiringScheduleItem,
   AniListStudioItem,
   AnimeDetail,
+  AnimeScheduleCalendarResponse,
   AnimeSummary,
+  CalendarAirType,
   CatalogPageResponse,
   GlobalSearchSuggestion,
   HomeFeedResponse,
@@ -266,6 +268,102 @@ export async function fetchScheduleFromBrowser(): Promise<AiringScheduleItem[]> 
     }));
 
   return setClientCached(cacheKey, items, 5 * 60 * 1000);
+}
+
+export async function fetchCalendarFromAnimeSchedule(
+  airType: CalendarAirType = 'sub',
+  forceRefresh = false
+): Promise<AnimeScheduleCalendarResponse> {
+  const cacheKey = `animeschedule_calendar:${airType}`;
+  if (!forceRefresh) {
+    const cached = getClientCached<AnimeScheduleCalendarResponse>(cacheKey);
+    if (cached) return cached;
+  }
+
+  const params = new URLSearchParams({ airType });
+  if (forceRefresh) params.set('refresh', '1');
+
+  const res = await fetch(`/api/calendar?${params.toString()}`, {
+    cache: forceRefresh ? 'no-store' : 'default',
+    credentials: 'same-origin',
+    headers: { Accept: 'application/json' },
+  });
+
+  const text = await res.text();
+  if (!text.trim().startsWith('{')) {
+    throw new Error(`Calendar API returned non-JSON response (HTTP ${res.status})`);
+  }
+  const data = JSON.parse(text) as AnimeScheduleCalendarResponse & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || `AnimeSchedule API error (${res.status})`);
+  }
+
+  return setClientCached(cacheKey, data, 10 * 60 * 1000);
+}
+
+export async function resolveAniListIdByTitle(
+  title: string,
+  romajiTitle?: string | null
+): Promise<number | null> {
+  const candidates = [title, romajiTitle]
+    .map((t) => (t ?? '').trim())
+    .filter(Boolean);
+  if (candidates.length === 0) return null;
+
+  const cacheKey = `resolve_al_id_v1:${candidates[0].toLowerCase()}`;
+  const cached = getClientCached<number | null>(cacheKey);
+  if (cached !== null || clientCache.has(cacheKey)) {
+    return cached;
+  }
+
+  const query = `
+    query ResolveAnimeId($search: String) {
+      Page(page: 1, perPage: 5) {
+        media(type: ANIME, isAdult: false, search: $search, sort: SEARCH_MATCH) {
+          id
+          popularity
+          title {
+            english
+            romaji
+          }
+        }
+      }
+    }
+  `;
+
+  interface CandidateNode {
+    id: number;
+    popularity: number;
+    title: { english: string | null; romaji: string };
+  }
+
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const targets = candidates.map(norm).filter(Boolean);
+
+  for (const raw of candidates) {
+    const cleaned = sanitizeAniListSearchString(raw) || raw;
+    try {
+      const data = await queryAniListBrowser<{ Page: { media: CandidateNode[] } }>(query, {
+        search: cleaned,
+      });
+      const list = data.Page?.media ?? [];
+      if (list.length === 0) continue;
+
+      const exact = list.find((m) => {
+        const eng = m.title.english ? norm(m.title.english) : '';
+        const rom = norm(m.title.romaji);
+        return targets.some((t) => t === eng || t === rom);
+      });
+      const picked = exact ?? list[0];
+      if (picked?.id) {
+        return setClientCached(cacheKey, picked.id, 24 * 60 * 60 * 1000);
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+
+  return setClientCached(cacheKey, null, 10 * 60 * 1000);
 }
 
 async function fetchStudiosRawPageFromBrowser(

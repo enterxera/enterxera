@@ -1,128 +1,912 @@
 <script lang="ts">
-  import { Play } from 'lucide-svelte';
+  import {
+    AlertTriangle,
+    CalendarDays,
+    Clock,
+    ExternalLink,
+    Film,
+    LayoutGrid,
+    List,
+    Loader2,
+    Play,
+    Radio,
+    RefreshCw,
+    Search,
+    Sparkles,
+    Tv,
+    X,
+  } from 'lucide-svelte';
   import { fade } from 'svelte/transition';
   import { reveal } from '../actions/reveal';
   import {
-    formatLocalAirTime,
+    formatRelativeElapsed,
+    getBrowserLocale,
+    getBrowserTimeZone,
     getBrowserTimeZoneInfo,
-    getLocalDayShort,
   } from '../utils/localTime';
-  import type { AiringScheduleItem, AnimeSummary } from '../../types/anilist';
+  import CountdownClock from './CountdownClock.svelte';
+  import type { AnimeScheduleCalendarItem, CalendarAirType } from '../../types/anilist';
 
   interface Props {
-    schedule: AiringScheduleItem[];
+    items: AnimeScheduleCalendarItem[];
     loading: boolean;
-    onSelectAnime: (work: AnimeSummary) => void;
+    error: string | null;
+    airType: CalendarAirType;
+    updatedAt: string | null;
+    resolvingId: string | null;
+    onChangeAirType: (airType: CalendarAirType) => void;
+    onRefresh: () => void;
+    onSelectEntry: (entry: AnimeScheduleCalendarItem) => void;
   }
 
-  let { schedule, loading, onSelectAnime }: Props = $props();
+  let {
+    items,
+    loading,
+    error,
+    airType,
+    updatedAt,
+    resolvingId,
+    onChangeAirType,
+    onRefresh,
+    onSelectEntry,
+  }: Props = $props();
 
-  const DAYS = ['All', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
-  let selectedDay = $state<string>('All');
   const tzInfo = getBrowserTimeZoneInfo();
+  const timeZone = getBrowserTimeZone();
+  const locale = getBrowserLocale();
 
-  let filteredSchedule = $derived.by(() => {
-    if (selectedDay === 'All') return schedule.slice(0, 12);
-    return schedule.filter((item) => getLocalDayShort(item.airingAt) === selectedDay).slice(0, 12);
+  let selectedDayKey = $state<string>('all');
+  let searchQuery = $state('');
+  let streamFilter = $state<string>('all');
+  let viewMode = $state<'grouped' | 'timeline'>('grouped');
+  let imageErrors = $state<Record<string, boolean>>({});
+  let nowMs = $state(Date.now());
+
+  $effect(() => {
+    const timer = setInterval(() => {
+      nowMs = Date.now();
+    }, 1000);
+    return () => clearInterval(timer);
+  });
+
+  function getLocalDayKey(unixSec: number): string {
+    try {
+      return new Intl.DateTimeFormat('en-CA', {
+        timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date(unixSec * 1000));
+    } catch {
+      const d = new Date(unixSec * 1000);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+  }
+
+  function formatDayShortLabel(unixSec: number): { weekday: string; dayNum: string; full: string } {
+    const d = new Date(unixSec * 1000);
+    const weekday = new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short' }).format(d);
+    const dayNum = new Intl.DateTimeFormat('en-US', { timeZone, day: 'numeric' }).format(d);
+    const full = new Intl.DateTimeFormat(locale, {
+      timeZone,
+      weekday: 'long',
+      month: 'short',
+      day: 'numeric',
+    }).format(d);
+    return { weekday, dayNum, full };
+  }
+
+  function formatTimeOnly(unixSec: number): string {
+    return new Intl.DateTimeFormat(locale, {
+      timeZone,
+      hour: 'numeric',
+      minute: '2-digit',
+    }).format(new Date(unixSec * 1000));
+  }
+
+  function formatCompactCountdown(targetSec: number, currentMs: number): string {
+    const diffSec = Math.floor(targetSec - currentMs / 1000);
+    if (diffSec <= 0) {
+      const agoMin = Math.floor(Math.abs(diffSec) / 60);
+      if (agoMin < 60) return `Aired ${agoMin}m ago`;
+      const agoHr = Math.floor(agoMin / 60);
+      return `Aired ${agoHr}h ago`;
+    }
+    const days = Math.floor(diffSec / 86400);
+    const hours = Math.floor((diffSec % 86400) / 3600);
+    const mins = Math.floor((diffSec % 3600) / 60);
+    if (days > 0) return `in ${days}d ${hours}h`;
+    if (hours > 0) return `in ${hours}h ${mins}m`;
+    return `in ${Math.max(1, mins)}m`;
+  }
+
+  const STREAM_META: Record<string, { label: string; badgeClass: string }> = {
+    crunchyroll: {
+      label: 'Crunchyroll',
+      badgeClass: 'border-orange-400/30 bg-orange-500/15 text-orange-200',
+    },
+    netflix: {
+      label: 'Netflix',
+      badgeClass: 'border-rose-400/30 bg-rose-500/15 text-rose-200',
+    },
+    hidive: {
+      label: 'HIDIVE',
+      badgeClass: 'border-sky-400/35 bg-sky-500/15 text-sky-200',
+    },
+    amazon: {
+      label: 'Prime Video',
+      badgeClass: 'border-cyan-400/30 bg-cyan-500/15 text-cyan-200',
+    },
+    youtube: {
+      label: 'YouTube',
+      badgeClass: 'border-red-400/30 bg-red-500/15 text-red-200',
+    },
+    bilibili: {
+      label: 'Bilibili',
+      badgeClass: 'border-indigo-400/30 bg-indigo-500/15 text-indigo-200',
+    },
+    hulu: {
+      label: 'Hulu',
+      badgeClass: 'border-emerald-400/30 bg-emerald-500/15 text-emerald-200',
+    },
+    disney: {
+      label: 'Disney+',
+      badgeClass: 'border-blue-400/30 bg-blue-500/15 text-blue-200',
+    },
+  };
+
+  function getStreamInfo(platform: string) {
+    const key = platform.toLowerCase();
+    return (
+      STREAM_META[key] ?? {
+        label: platform.charAt(0).toUpperCase() + platform.slice(1),
+        badgeClass: 'border-sky-300/20 bg-sky-400/10 text-slate-200',
+      }
+    );
+  }
+
+  let todayKey = $derived(getLocalDayKey(Math.floor(nowMs / 1000)));
+
+  let dayTabs = $derived.by(() => {
+    const tabs: Array<{
+      key: string;
+      weekday: string;
+      dayNum: string;
+      full: string;
+      isToday: boolean;
+      count: number;
+    }> = [];
+
+    const countByDay = new Map<string, number>();
+    for (const item of items) {
+      const k = getLocalDayKey(item.airingAt);
+      countByDay.set(k, (countByDay.get(k) ?? 0) + 1);
+    }
+
+    const baseUnix = Math.floor(nowMs / 1000);
+    for (let offset = 0; offset < 7; offset++) {
+      const unix = baseUnix + offset * 86400;
+      const key = getLocalDayKey(unix);
+      const labels = formatDayShortLabel(unix);
+      tabs.push({
+        key,
+        weekday: offset === 0 ? 'Today' : labels.weekday,
+        dayNum: labels.dayNum,
+        full: labels.full,
+        isToday: offset === 0,
+        count: countByDay.get(key) ?? 0,
+      });
+    }
+    return tabs;
+  });
+
+  let availableStreams = $derived.by(() => {
+    const counts = new Map<string, number>();
+    for (const item of items) {
+      for (const s of item.streams) {
+        const key = s.toLowerCase();
+        if (key === 'apple') continue;
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+    }
+    return [...counts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+      .map(([key]) => key);
+  });
+
+  let nextUpcoming = $derived.by(() => {
+    const nowSec = Math.floor(nowMs / 1000);
+    return items.find((it) => it.airingAt > nowSec && !it.isDelayed) ?? items.find((it) => it.airingAt > nowSec) ?? null;
+  });
+
+  let stats = $derived.by(() => {
+    const nowSec = Math.floor(nowMs / 1000);
+    let todayCount = 0;
+    let upcomingCount = 0;
+    let airedCount = 0;
+    for (const it of items) {
+      if (getLocalDayKey(it.airingAt) === todayKey) todayCount++;
+      if (it.airingAt > nowSec) upcomingCount++;
+      else airedCount++;
+    }
+    return { total: items.length, todayCount, upcomingCount, airedCount };
+  });
+
+  let filteredItems = $derived.by(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return items.filter((item) => {
+      if (selectedDayKey !== 'all' && getLocalDayKey(item.airingAt) !== selectedDayKey) {
+        return false;
+      }
+      if (
+        streamFilter !== 'all' &&
+        !item.streams.some((s) => s.toLowerCase() === streamFilter)
+      ) {
+        return false;
+      }
+      if (q) {
+        const hay = `${item.title} ${item.romajiTitle} ${item.nativeTitle ?? ''} ${item.studios.join(' ')} ${item.genres.join(' ')} ${item.streams.join(' ')}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  });
+
+  let groupedByDay = $derived.by(() => {
+    const groups = new Map<
+      string,
+      { key: string; label: string; isToday: boolean; items: AnimeScheduleCalendarItem[] }
+    >();
+
+    for (const item of filteredItems) {
+      const k = getLocalDayKey(item.airingAt);
+      let g = groups.get(k);
+      if (!g) {
+        const labels = formatDayShortLabel(item.airingAt);
+        const isToday = k === todayKey;
+        g = {
+          key: k,
+          label: isToday ? `Today · ${labels.full}` : labels.full,
+          isToday,
+          items: [],
+        };
+        groups.set(k, g);
+      }
+      g.items.push(item);
+    }
+
+    return [...groups.values()];
   });
 </script>
 
-<section id="calendar" use:reveal class="relative py-12 lg:py-16">
+<section id="calendar" use:reveal class="relative py-10 lg:py-14">
   <div class="mx-auto max-w-[1440px] px-6 lg:px-10">
-    <div class="flex flex-col justify-between gap-6 pb-6 lg:flex-row lg:items-end">
-      <div>
-        <h2 class="font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
-          Live Airing Calendar
-        </h2>
-        <p class="mt-1 text-sm text-slate-300/65">
-          Upcoming simulcast broadcasts synced to your local time ({tzInfo.cityLabel} · {tzInfo.shortName}).
-        </p>
-      </div>
+    <!-- Top Header + Live Next Broadcast Spotlight -->
+    <div class="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-stretch">
+      <!-- Left Title & Stats -->
+      <div class="flex flex-col justify-between rounded-3xl border border-sky-300/15 bg-[#081228]/80 p-6 shadow-[0_18px_46px_rgba(2,8,24,0.65)] backdrop-blur-2xl lg:col-span-7 lg:p-7">
+        <div>
+          <div class="flex flex-wrap items-center gap-2 text-xs font-bold tracking-[0.14em] text-[#38BDF8] uppercase">
+            <span class="inline-flex items-center gap-1.5">
+              <CalendarDays class="h-3.5 w-3.5" />
+              AnimeSchedule API v3
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>{tzInfo.cityLabel} ({tzInfo.shortName})</span>
+            {#if updatedAt}
+              <span aria-hidden="true">·</span>
+              <span class="font-mono text-[11px] text-slate-400 normal-case">
+                Synced {formatRelativeElapsed(Date.parse(updatedAt), nowMs)}
+              </span>
+            {/if}
+          </div>
 
-      <div class="inline-flex flex-wrap items-center gap-1 rounded-xl border border-sky-300/15 bg-[#0A1428]/55 p-1 backdrop-blur-xl">
-        {#each DAYS as day (day)}
-          <button
-            type="button"
-            onclick={() => (selectedDay = day)}
-            class="rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors {selectedDay ===
-            day
-              ? 'bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white'
-              : 'text-slate-300/75 hover:text-white'}"
-          >
-            {day}
-          </button>
-        {/each}
-      </div>
-    </div>
+          <h1 class="mt-2 font-display text-3xl font-bold tracking-tight text-white sm:text-4xl">
+            Live Airing Calendar
+          </h1>
+          <p class="mt-1.5 max-w-xl text-sm leading-relaxed text-slate-300/75">
+            Weekly Japanese simulcast timetable powered by AnimeSchedule — track sub, raw, and dub broadcast slots in your exact local clock with streaming platform coverage.
+          </p>
+        </div>
 
-    {#if loading && schedule.length === 0}
-      <div class="grid grid-cols-1 gap-5 md:grid-cols-2">
-        {#each [1, 2, 3, 4] as sk (sk)}
-          <div class="h-32 animate-pulse rounded-2xl border border-sky-300/10 bg-[#0A1428]/50"></div>
-        {/each}
-      </div>
-    {:else if filteredSchedule.length === 0}
-      <div class="rounded-2xl border border-sky-300/15 bg-[#0A1428]/55 px-6 py-12 text-center text-sm text-slate-300/70 backdrop-blur-xl">
-        No scheduled episodes found for {selectedDay} in the upcoming 7-day window.
-      </div>
-    {:else}
-      {#key selectedDay}
-        <div in:fade={{ duration: 140 }} class="grid grid-cols-1 gap-5 md:grid-cols-2">
-          {#each filteredSchedule as entry (entry.id)}
-            <div
-              class="group flex items-center gap-5 rounded-2xl border border-sky-300/15 bg-[#09152E]/80 p-4 shadow-[0_10px_24px_rgba(3,10,28,0.5)] transition-transform duration-150 hover:-translate-y-0.5 hover:border-cyan-300/40"
-            >
+        <!-- Quick Weekly Stats + Track Switcher -->
+        <div class="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-sky-300/12 pt-5">
+          <div class="flex flex-wrap items-center gap-3">
+            <div class="rounded-xl border border-sky-300/15 bg-[#050C1D]/85 px-3.5 py-2">
+              <div class="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                This Week
+              </div>
+              <div class="mt-0.5 font-mono text-base font-bold text-white tabular-nums">
+                {stats.total} <span class="text-xs font-normal text-slate-400">shows</span>
+              </div>
+            </div>
+            <div class="rounded-xl border border-cyan-400/25 bg-cyan-500/10 px-3.5 py-2">
+              <div class="text-[10px] font-semibold tracking-wider text-[#38BDF8] uppercase">
+                Today
+              </div>
+              <div class="mt-0.5 font-mono text-base font-bold text-white tabular-nums">
+                {stats.todayCount} <span class="text-xs font-normal text-cyan-200/75">airing</span>
+              </div>
+            </div>
+            <div class="rounded-xl border border-emerald-400/20 bg-emerald-500/10 px-3.5 py-2">
+              <div class="text-[10px] font-semibold tracking-wider text-emerald-300 uppercase">
+                Upcoming
+              </div>
+              <div class="mt-0.5 font-mono text-base font-bold text-white tabular-nums">
+                {stats.upcomingCount}
+              </div>
+            </div>
+          </div>
+
+          <!-- Air Track Switcher (Sub / Raw / Dub) -->
+          <div class="inline-flex items-center gap-1 rounded-xl border border-sky-300/20 bg-[#050C1D]/90 p-1">
+            {#each [
+              { id: 'sub', label: 'Sub' },
+              { id: 'raw', label: 'JP Raw' },
+              { id: 'dub', label: 'Dub' },
+            ] as track (track.id)}
               <button
                 type="button"
-                onclick={() => onSelectAnime(entry.media)}
-                class="h-28 w-20 shrink-0 overflow-hidden rounded-xl bg-[#040814]"
+                onclick={() => {
+                  selectedDayKey = 'all';
+                  onChangeAirType(track.id as CalendarAirType);
+                }}
+                class="rounded-lg px-3.5 py-1.5 text-xs font-bold tracking-wide uppercase transition-all {airType ===
+                track.id
+                  ? 'bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white shadow-[0_4px_14px_rgba(14,165,233,0.35)]'
+                  : 'text-slate-300/75 hover:text-white'}"
               >
-                {#if entry.media.coverImage}
+                {track.label}
+              </button>
+            {/each}
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: Next Broadcast Live Countdown Spotlight -->
+      <div class="relative overflow-hidden rounded-3xl border border-cyan-300/25 bg-gradient-to-br from-[#0A1838]/95 via-[#071128]/95 to-[#040814] p-6 shadow-[0_18px_46px_rgba(2,8,24,0.75)] backdrop-blur-2xl lg:col-span-5">
+        {#if nextUpcoming}
+          {#if nextUpcoming.dominantColor}
+            <div
+              aria-hidden="true"
+              class="pointer-events-none absolute -top-20 -right-20 h-56 w-56 rounded-full opacity-20 blur-3xl"
+              style={`background: ${nextUpcoming.dominantColor};`}
+            ></div>
+          {/if}
+
+          <div class="relative flex h-full flex-col justify-between gap-4">
+            <div class="flex items-center justify-between gap-2">
+              <span class="inline-flex items-center gap-2 rounded-lg border border-emerald-400/30 bg-emerald-500/15 px-2.5 py-1 font-mono text-[11px] font-bold tracking-wider text-emerald-300 uppercase">
+                <span class="h-2 w-2 animate-pulse rounded-full bg-emerald-400"></span>
+                Next Broadcast
+              </span>
+              <span class="font-mono text-xs font-semibold text-slate-300 tabular-nums">
+                {formatDayShortLabel(nextUpcoming.airingAt).weekday} · {formatTimeOnly(nextUpcoming.airingAt)}
+              </span>
+            </div>
+
+            <div class="flex items-center gap-4">
+              <button
+                type="button"
+                onclick={() => onSelectEntry(nextUpcoming)}
+                class="h-28 w-20 shrink-0 overflow-hidden rounded-2xl border border-sky-300/20 bg-[#040814] shadow-lg transition-transform duration-200 hover:scale-105"
+              >
+                {#if nextUpcoming.coverImage && !imageErrors[`spot-${nextUpcoming.id}`]}
                   <img
-                    src={entry.media.coverImage}
-                    alt={entry.media.title}
-                    loading="lazy"
-                    decoding="async"
+                    src={nextUpcoming.coverImage}
+                    alt={nextUpcoming.title}
                     referrerpolicy="no-referrer"
-                    class="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+                    onerror={() => (imageErrors[`spot-${nextUpcoming.id}`] = true)}
+                    class="h-full w-full object-cover"
                   />
+                {:else}
+                  <div class="flex h-full w-full items-center justify-center bg-slate-900">
+                    <Film class="h-6 w-6 text-sky-300/60" />
+                  </div>
                 {/if}
               </button>
 
               <div class="min-w-0 flex-1">
-                <div class="font-mono text-[11px] font-bold text-[#38BDF8] uppercase tabular-nums">
-                  EP {entry.episode} · {formatLocalAirTime(entry.airingAt)}
+                <div class="font-mono text-xs font-bold text-[#38BDF8] tabular-nums">
+                  EP {nextUpcoming.episode}{nextUpcoming.totalEpisodes
+                    ? ` / ${nextUpcoming.totalEpisodes}`
+                    : ''}
                 </div>
                 <button
                   type="button"
-                  onclick={() => onSelectAnime(entry.media)}
-                  class="mt-1 block truncate text-left font-display text-lg font-bold text-white transition-colors hover:text-[#38BDF8]"
+                  onclick={() => onSelectEntry(nextUpcoming)}
+                  class="mt-1 line-clamp-2 text-left font-display text-lg font-bold leading-snug text-white transition-colors hover:text-[#38BDF8]"
                 >
-                  {entry.media.title}
+                  {nextUpcoming.title}
                 </button>
-                <div class="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-300/70 tabular-nums">
-                  <span>{entry.media.format}</span>
-                  {#if entry.media.studios[0]}
-                    <span aria-hidden="true">·</span>
-                    <span>{entry.media.studios[0]}</span>
+                <div class="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-300/75">
+                  {#if nextUpcoming.studios[0]}
+                    <span>{nextUpcoming.studios[0]}</span>
                   {/if}
-                  {#if entry.media.averageScore}
-                    <span aria-hidden="true">·</span>
+                  {#if nextUpcoming.averageScore}
                     <span class="font-semibold text-[#38BDF8]">
-                      ★ {(entry.media.averageScore / 20).toFixed(1)}
+                      ★ {(nextUpcoming.averageScore / 20).toFixed(1)}
                     </span>
                   {/if}
+                  {#if nextUpcoming.lengthMin}
+                    <span>· {nextUpcoming.lengthMin}m</span>
+                  {/if}
                 </div>
+              </div>
+            </div>
+
+            <div class="flex justify-center sm:justify-start">
+              <CountdownClock targetUnixSec={nextUpcoming.airingAt} {nowMs} size="md" />
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-3 border-t border-sky-300/12 pt-3.5">
+              <div class="flex flex-wrap items-center gap-1.5">
+                {#each nextUpcoming.streams.slice(0, 3) as stream (stream)}
+                  {@const info = getStreamInfo(stream)}
+                  <span class="rounded-md border px-2 py-0.5 text-[10px] font-semibold {info.badgeClass}">
+                    {info.label}
+                  </span>
+                {/each}
               </div>
 
               <button
                 type="button"
-                onclick={() => onSelectAnime(entry.media)}
-                aria-label={`Open ${entry.media.title}`}
-                class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white shadow-[0_6px_16px_rgba(14,165,233,0.3)] transition-transform duration-150 hover:scale-105"
+                onclick={() => onSelectEntry(nextUpcoming)}
+                disabled={resolvingId === nextUpcoming.id}
+                class="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] px-4 py-2 text-xs font-bold tracking-wide text-white uppercase shadow-[0_6px_18px_rgba(14,165,233,0.35)] transition-all hover:brightness-110 disabled:opacity-60"
               >
-                <Play class="h-4 w-4 fill-white" />
+                {#if resolvingId === nextUpcoming.id}
+                  <Loader2 class="h-3.5 w-3.5 animate-spin" />
+                  <span>Opening...</span>
+                {:else}
+                  <Play class="h-3.5 w-3.5 fill-white" />
+                  <span>Open Series</span>
+                {/if}
               </button>
+            </div>
+          </div>
+        {:else if loading}
+          <div class="flex h-full flex-col justify-between gap-4">
+            <div class="h-6 w-32 animate-pulse rounded-lg bg-sky-300/15"></div>
+            <div class="flex items-center gap-4">
+              <div class="h-28 w-20 animate-pulse rounded-2xl bg-sky-300/15"></div>
+              <div class="flex-1 space-y-2.5">
+                <div class="h-3.5 w-28 animate-pulse rounded bg-sky-300/15"></div>
+                <div class="h-5 w-4/5 animate-pulse rounded bg-sky-300/15"></div>
+                <div class="h-3.5 w-2/3 animate-pulse rounded bg-sky-300/15"></div>
+              </div>
+            </div>
+            <div class="h-9 w-full animate-pulse rounded-xl bg-sky-300/10"></div>
+          </div>
+        {:else}
+          <div class="flex h-full flex-col items-center justify-center py-6 text-center">
+            <Radio class="h-8 w-8 text-[#38BDF8]/70" />
+            <p class="mt-2 text-sm font-semibold text-white">No upcoming slots found</p>
+            <p class="mt-1 text-xs text-slate-400">Try switching between Sub, JP Raw, or Dub tracks.</p>
+          </div>
+        {/if}
+      </div>
+    </div>
+
+    <!-- 7-Day Interactive Selector Strip -->
+    <div class="mt-6 flex flex-col gap-3 rounded-2xl border border-sky-300/15 bg-[#081228]/75 p-3.5 backdrop-blur-xl lg:flex-row lg:items-center lg:justify-between">
+      <div class="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0 no-scrollbar">
+        <button
+          type="button"
+          onclick={() => (selectedDayKey = 'all')}
+          class="inline-flex shrink-0 items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-all {selectedDayKey ===
+          'all'
+            ? 'bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white shadow-[0_6px_18px_rgba(14,165,233,0.3)]'
+            : 'border border-sky-300/15 bg-[#050C1D]/70 text-slate-300 hover:border-sky-300/35 hover:text-white'}"
+        >
+          <span>All Week</span>
+          <span class="rounded-md bg-white/15 px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
+            {items.length}
+          </span>
+        </button>
+
+        {#each dayTabs as day (day.key)}
+          <button
+            type="button"
+            onclick={() => (selectedDayKey = day.key)}
+            title={day.full}
+            class="inline-flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition-all {selectedDayKey ===
+            day.key
+              ? 'bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white shadow-[0_6px_18px_rgba(14,165,233,0.3)]'
+              : day.isToday
+                ? 'border border-cyan-400/35 bg-cyan-500/10 text-cyan-100 hover:border-cyan-300/60'
+                : 'border border-sky-300/12 bg-[#050C1D]/70 text-slate-300 hover:border-sky-300/35 hover:text-white'}"
+          >
+            <span>{day.weekday}</span>
+            <span class="font-mono text-[11px] opacity-75">{day.dayNum}</span>
+            {#if day.count > 0}
+              <span
+                class="rounded-md px-1.5 py-0.5 font-mono text-[10px] tabular-nums {selectedDayKey ===
+                day.key
+                  ? 'bg-white/20 text-white'
+                  : 'bg-sky-300/12 text-[#38BDF8]'}"
+              >
+                {day.count}
+              </span>
+            {/if}
+          </button>
+        {/each}
+      </div>
+
+      <!-- Search, Stream Filter, View Mode & Refresh -->
+      <div class="flex flex-wrap items-center gap-2.5">
+        <div class="relative flex-1 sm:w-56 sm:flex-none">
+          <Search class="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#38BDF8]" />
+          <input
+            type="text"
+            bind:value={searchQuery}
+            placeholder="Filter anime, studio, genre..."
+            aria-label="Filter calendar anime"
+            class="w-full rounded-xl border border-sky-300/20 bg-[#050C1D]/90 py-2 pr-8 pl-8 text-xs text-white placeholder-slate-400 focus:border-[#38BDF8]/60"
+          />
+          {#if searchQuery}
+            <button
+              type="button"
+              onclick={() => (searchQuery = '')}
+              aria-label="Clear calendar search"
+              class="absolute top-1/2 right-2.5 -translate-y-1/2 text-slate-400 hover:text-white"
+            >
+              <X class="h-3.5 w-3.5" />
+            </button>
+          {/if}
+        </div>
+
+        <select
+          bind:value={streamFilter}
+          aria-label="Filter by streaming platform"
+          class="rounded-xl border border-sky-300/20 bg-[#050C1D]/90 px-3 py-2 text-xs font-semibold text-slate-200 focus:border-[#38BDF8]/60"
+        >
+          <option value="all">All Platforms</option>
+          {#each availableStreams as st (st)}
+            <option value={st}>{getStreamInfo(st).label}</option>
+          {/each}
+        </select>
+
+        <div class="inline-flex items-center rounded-xl border border-sky-300/20 bg-[#050C1D]/90 p-0.5">
+          <button
+            type="button"
+            onclick={() => (viewMode = 'grouped')}
+            title="Grouped by day"
+            aria-label="Grouped by day view"
+            class="rounded-lg p-1.5 transition-colors {viewMode === 'grouped'
+              ? 'bg-[#2563EB] text-white'
+              : 'text-slate-400 hover:text-white'}"
+          >
+            <LayoutGrid class="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onclick={() => (viewMode = 'timeline')}
+            title="Chronological timeline"
+            aria-label="Chronological timeline view"
+            class="rounded-lg p-1.5 transition-colors {viewMode === 'timeline'
+              ? 'bg-[#2563EB] text-white'
+              : 'text-slate-400 hover:text-white'}"
+          >
+            <List class="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onclick={onRefresh}
+          disabled={loading}
+          aria-label="Refresh AnimeSchedule calendar"
+          class="inline-flex items-center gap-1.5 rounded-xl border border-sky-300/20 bg-[#0B1936] px-3.5 py-2 text-xs font-bold text-[#38BDF8] transition-colors hover:border-[#38BDF8]/50 hover:text-white disabled:opacity-50"
+        >
+          <RefreshCw class="h-3.5 w-3.5 {loading ? 'animate-spin' : ''}" />
+          <span class="hidden sm:inline">Sync</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Error State -->
+    {#if error && items.length === 0}
+      <div class="mt-6 flex flex-col items-start justify-between gap-4 rounded-2xl border border-rose-400/25 bg-[#121629]/80 p-5 sm:flex-row sm:items-center">
+        <div>
+          <p class="text-sm font-semibold text-rose-200">Unable to sync AnimeSchedule Calendar</p>
+          <p class="mt-0.5 text-xs text-slate-300/75">{error}</p>
+        </div>
+        <button
+          type="button"
+          onclick={onRefresh}
+          class="rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-bold text-white uppercase hover:bg-[#38BDF8]"
+        >
+          Retry Sync
+        </button>
+      </div>
+    {:else if loading && items.length === 0}
+      <div class="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+        {#each [1, 2, 3, 4, 5, 6] as sk (sk)}
+          <div class="h-40 animate-pulse rounded-2xl border border-sky-300/12 bg-[#081228]/70"></div>
+        {/each}
+      </div>
+    {:else if filteredItems.length === 0}
+      <div class="mt-6 rounded-2xl border border-sky-300/15 bg-[#081228]/60 px-6 py-12 text-center">
+        <Tv class="mx-auto h-8 w-8 text-sky-300/50" />
+        <p class="mt-2.5 text-sm font-semibold text-slate-200">
+          No scheduled broadcasts match your current filters.
+        </p>
+        <button
+          type="button"
+          onclick={() => {
+            selectedDayKey = 'all';
+            searchQuery = '';
+            streamFilter = 'all';
+          }}
+          class="mt-3 text-xs font-bold text-[#38BDF8] uppercase hover:underline"
+        >
+          Reset Calendar Filters
+        </button>
+      </div>
+    {:else if viewMode === 'grouped'}
+      {#key `${airType}-${selectedDayKey}-${streamFilter}`}
+        <div in:fade={{ duration: 140 }} class="mt-7 space-y-8">
+          {#each groupedByDay as group (group.key)}
+            <div>
+              <div class="mb-3.5 flex items-center justify-between border-b border-sky-300/12 pb-2.5">
+                <div class="flex items-center gap-2.5">
+                  {#if group.isToday}
+                    <span class="h-2.5 w-2.5 rounded-full bg-emerald-400 shadow-[0_0_10px_#34d399]"></span>
+                  {:else}
+                    <span class="h-2 w-2 rounded-full bg-[#38BDF8]/70"></span>
+                  {/if}
+                  <h2 class="font-display text-lg font-bold text-white sm:text-xl">
+                    {group.label}
+                  </h2>
+                </div>
+                <span class="rounded-lg border border-sky-300/15 bg-[#09152E] px-2.5 py-1 font-mono text-[11px] font-semibold text-[#38BDF8] tabular-nums">
+                  {group.items.length} {group.items.length === 1 ? 'Episode' : 'Episodes'}
+                </span>
+              </div>
+
+              <div class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+                {#each group.items as entry (entry.id)}
+                  {@const aired = entry.airingAt * 1000 <= nowMs}
+                  {@const airingSoon = !aired && entry.airingAt * 1000 - nowMs <= 2 * 3600 * 1000}
+                  {@const progressPct = entry.totalEpisodes
+                    ? Math.min(100, Math.round((entry.episode / entry.totalEpisodes) * 100))
+                    : null}
+                  <article
+                    class="group relative flex gap-4 overflow-hidden rounded-2xl border border-sky-300/15 bg-[#081228]/85 p-3.5 shadow-[0_12px_30px_rgba(3,10,28,0.55)] backdrop-blur-xl transition-all duration-150 hover:-translate-y-0.5 hover:border-cyan-300/45 hover:bg-[#0B1936]/95"
+                  >
+                    <!-- Poster -->
+                    <button
+                      type="button"
+                      onclick={() => onSelectEntry(entry)}
+                      class="relative h-36 w-24 shrink-0 overflow-hidden rounded-xl border border-sky-300/15 bg-[#040814]"
+                    >
+                      {#if entry.coverImage && !imageErrors[entry.id]}
+                        <img
+                          src={entry.coverImage}
+                          alt={entry.title}
+                          loading="lazy"
+                          decoding="async"
+                          referrerpolicy="no-referrer"
+                          onerror={() => (imageErrors[entry.id] = true)}
+                          class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                        />
+                      {:else}
+                        <div class="flex h-full w-full items-center justify-center bg-slate-900">
+                          <Film class="h-6 w-6 text-sky-300/50" />
+                        </div>
+                      {/if}
+                      <div class="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#040814]/95 to-transparent px-2 pt-4 pb-1.5 text-left">
+                        <span class="font-mono text-[11px] font-bold text-[#38BDF8] tabular-nums">
+                          EP {entry.episode}{entry.totalEpisodes ? `/${entry.totalEpisodes}` : ''}
+                        </span>
+                      </div>
+                    </button>
+
+                    <!-- Details -->
+                    <div class="flex min-w-0 flex-1 flex-col justify-between">
+                      <div>
+                        <div class="flex items-center justify-between gap-2">
+                          <span class="inline-flex items-center gap-1 font-mono text-xs font-bold text-white tabular-nums">
+                            <Clock class="h-3 w-3 text-[#38BDF8]" />
+                            {formatTimeOnly(entry.airingAt)}
+                          </span>
+
+                          {#if entry.isDelayed}
+                            <span class="inline-flex items-center gap-1 rounded-md border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-200">
+                              <AlertTriangle class="h-2.5 w-2.5" />
+                              Delayed
+                            </span>
+                          {:else if airingSoon}
+                            <span class="inline-flex items-center gap-1 rounded-md border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-300 tabular-nums">
+                              <span class="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400"></span>
+                              {formatCompactCountdown(entry.airingAt, nowMs)}
+                            </span>
+                          {:else if aired}
+                            <span class="rounded-md border border-sky-300/20 bg-sky-400/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-sky-200 tabular-nums">
+                              {formatCompactCountdown(entry.airingAt, nowMs)}
+                            </span>
+                          {:else}
+                            <span class="font-mono text-[10px] font-semibold text-slate-400 tabular-nums">
+                              {formatCompactCountdown(entry.airingAt, nowMs)}
+                            </span>
+                          {/if}
+                        </div>
+
+                        <button
+                          type="button"
+                          onclick={() => onSelectEntry(entry)}
+                          class="mt-1.5 line-clamp-2 text-left font-display text-base font-bold leading-snug text-white transition-colors hover:text-[#38BDF8]"
+                        >
+                          {entry.title}
+                        </button>
+
+                        <div class="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-300/70">
+                          <span class="font-medium text-slate-200">{entry.format}</span>
+                          {#if entry.studios[0]}
+                            <span aria-hidden="true">·</span>
+                            <span class="truncate">{entry.studios[0]}</span>
+                          {/if}
+                          {#if entry.averageScore}
+                            <span aria-hidden="true">·</span>
+                            <span class="font-semibold text-[#38BDF8]">
+                              ★ {(entry.averageScore / 20).toFixed(1)}
+                            </span>
+                          {/if}
+                        </div>
+
+                        {#if progressPct !== null}
+                          <div class="mt-2 h-1 w-full overflow-hidden rounded-full bg-slate-800/90">
+                            <div
+                              class="h-full rounded-full bg-gradient-to-r from-[#2563EB] to-[#22D3EE]"
+                              style={`width: ${progressPct}%`}
+                            ></div>
+                          </div>
+                        {/if}
+                      </div>
+
+                      <!-- Footer: Platforms + Actions -->
+                      <div class="mt-2.5 flex items-center justify-between gap-2 pt-1">
+                        <div class="flex flex-wrap items-center gap-1">
+                          {#each entry.streams.filter((s) => s !== 'apple').slice(0, 2) as stream (stream)}
+                            {@const info = getStreamInfo(stream)}
+                            <span class="rounded-md border px-1.5 py-0.5 text-[10px] font-semibold {info.badgeClass}">
+                              {info.label}
+                            </span>
+                          {/each}
+                          {#if entry.streams.filter((s) => s !== 'apple').length > 2}
+                            <span class="font-mono text-[10px] text-slate-400">
+                              +{entry.streams.filter((s) => s !== 'apple').length - 2}
+                            </span>
+                          {/if}
+                        </div>
+
+                        <div class="flex items-center gap-1.5 shrink-0">
+                          <a
+                            href={`https://animeschedule.net/anime/${entry.route}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title="View on AnimeSchedule.net"
+                            class="rounded-lg border border-sky-300/15 bg-[#050C1D]/80 p-1.5 text-slate-400 transition-colors hover:border-[#38BDF8]/40 hover:text-[#38BDF8]"
+                          >
+                            <ExternalLink class="h-3.5 w-3.5" />
+                          </a>
+                          <button
+                            type="button"
+                            onclick={() => onSelectEntry(entry)}
+                            disabled={resolvingId === entry.id}
+                            aria-label={`Open ${entry.title}`}
+                            class="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white shadow-[0_4px_12px_rgba(14,165,233,0.3)] transition-transform hover:scale-105 disabled:opacity-60"
+                          >
+                            {#if resolvingId === entry.id}
+                              <Loader2 class="h-3.5 w-3.5 animate-spin" />
+                            {:else}
+                              <Play class="h-3.5 w-3.5 fill-white" />
+                            {/if}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </article>
+                {/each}
+              </div>
+            </div>
+          {/each}
+        </div>
+      {/key}
+    {:else}
+      <!-- Chronological Timeline List -->
+      {#key `${airType}-${selectedDayKey}-${streamFilter}-list`}
+        <div in:fade={{ duration: 140 }} class="mt-6 space-y-3">
+          {#each filteredItems as entry (entry.id)}
+            {@const aired = entry.airingAt * 1000 <= nowMs}
+            {@const labels = formatDayShortLabel(entry.airingAt)}
+            <div class="group flex flex-col justify-between gap-4 rounded-2xl border border-sky-300/15 bg-[#081228]/85 p-4 backdrop-blur-xl transition-colors hover:border-cyan-300/45 sm:flex-row sm:items-center">
+              <div class="flex items-center gap-4 min-w-0">
+                <div class="w-24 shrink-0 text-left sm:text-center">
+                  <div class="font-mono text-xs font-bold text-[#38BDF8] tabular-nums">
+                    {formatTimeOnly(entry.airingAt)}
+                  </div>
+                  <div class="text-[11px] font-medium text-slate-400">
+                    {labels.weekday} {labels.dayNum}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onclick={() => onSelectEntry(entry)}
+                  class="h-16 w-12 shrink-0 overflow-hidden rounded-lg bg-[#040814]"
+                >
+                  {#if entry.coverImage && !imageErrors[`tl-${entry.id}`]}
+                    <img
+                      src={entry.coverImage}
+                      alt={entry.title}
+                      loading="lazy"
+                      referrerpolicy="no-referrer"
+                      onerror={() => (imageErrors[`tl-${entry.id}`] = true)}
+                      class="h-full w-full object-cover"
+                    />
+                  {/if}
+                </button>
+
+                <div class="min-w-0">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="rounded bg-sky-400/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#38BDF8] tabular-nums">
+                      EP {entry.episode}{entry.totalEpisodes ? `/${entry.totalEpisodes}` : ''}
+                    </span>
+                    <span class="font-mono text-[11px] text-slate-400 tabular-nums">
+                      {aired ? 'Aired' : formatCompactCountdown(entry.airingAt, nowMs)}
+                    </span>
+                    {#if entry.isDelayed}
+                      <span class="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-200">
+                        Delayed
+                      </span>
+                    {/if}
+                  </div>
+                  <button
+                    type="button"
+                    onclick={() => onSelectEntry(entry)}
+                    class="mt-1 block truncate text-left font-display text-base font-bold text-white transition-colors hover:text-[#38BDF8]"
+                  >
+                    {entry.title}
+                  </button>
+                  <div class="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                    <span>{entry.format}</span>
+                    {#if entry.studios[0]}
+                      <span>· {entry.studios[0]}</span>
+                    {/if}
+                    {#if entry.genres.length > 0}
+                      <span class="hidden md:inline">· {entry.genres.slice(0, 2).join(', ')}</span>
+                    {/if}
+                  </div>
+                </div>
+              </div>
+
+              <div class="flex items-center justify-between gap-3 sm:justify-end shrink-0">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  {#each entry.streams.filter((s) => s !== 'apple').slice(0, 3) as stream (stream)}
+                    {@const info = getStreamInfo(stream)}
+                    <span class="rounded-md border px-2 py-0.5 text-[10px] font-semibold {info.badgeClass}">
+                      {info.label}
+                    </span>
+                  {/each}
+                </div>
+
+                <button
+                  type="button"
+                  onclick={() => onSelectEntry(entry)}
+                  disabled={resolvingId === entry.id}
+                  class="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] px-3.5 py-2 text-xs font-bold text-white shadow-[0_4px_12px_rgba(14,165,233,0.3)] hover:brightness-110 disabled:opacity-60"
+                >
+                  {#if resolvingId === entry.id}
+                    <Loader2 class="h-3.5 w-3.5 animate-spin" />
+                  {:else}
+                    <Sparkles class="h-3.5 w-3.5" />
+                  {/if}
+                  <span>Dossier</span>
+                </button>
+              </div>
             </div>
           {/each}
         </div>

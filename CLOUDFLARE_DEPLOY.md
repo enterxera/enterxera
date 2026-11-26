@@ -11,8 +11,9 @@ This project uses **SvelteKit 3** with `@sveltejs/adapter-cloudflare` (`v9`), wh
    - **Build command**: `npm run build`
    - **Deploy command**: `npx wrangler deploy`
 4. Optional Environment Variables / Secrets (**Settings -> Variables and Secrets**):
+   - `NYAA_APPS_SCRIPT_URL` *(Google Apps Script relay URL — configured in Cloudflare Dashboard only)*
+   - `ANIMESCHEDULE_API_TOKEN` *(optional AnimeSchedule v3 API token; public timetable mode works automatically without a token)*
    - `TMDB_READ_ACCESS_TOKEN` or `TMDB_API_KEY` *(for Global Search & TMDB artwork)*
-   - `NYAA_APPS_SCRIPT_URL` *(optional Google Apps Script relay URL)*
    - `PUBLIC_SITE_URL` *(your custom `.workers.dev` or custom domain URL)*
 5. Click **Save and Deploy**.
 

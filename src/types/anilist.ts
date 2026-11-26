@@ -224,6 +224,42 @@ export interface AiringScheduleItem {
   media: AnimeSummary;
 }
 
+export type CalendarAirType = 'sub' | 'raw' | 'dub';
+
+export interface AnimeScheduleCalendarItem {
+  id: string;
+  route: string;
+  title: string;
+  romajiTitle: string;
+  nativeTitle: string | null;
+  airingAt: number;
+  episode: number;
+  totalEpisodes: number | null;
+  lengthMin: number | null;
+  format: string;
+  season: string | null;
+  coverImage: string | null;
+  dominantColor: string | null;
+  averageScore: number | null;
+  trackedCount: number;
+  studios: string[];
+  genres: string[];
+  streams: string[];
+  subExists: boolean;
+  dubExists: boolean;
+  airType: CalendarAirType;
+  isDelayed: boolean;
+  delayedUntil: string | null;
+  hasAired: boolean;
+}
+
+export interface AnimeScheduleCalendarResponse {
+  source: 'animeschedule-v3' | 'animeschedule-timetable';
+  airType: CalendarAirType;
+  updatedAt: string;
+  items: AnimeScheduleCalendarItem[];
+}
+
 export interface StudioMediaPreview {
   id: number;
   title: string;

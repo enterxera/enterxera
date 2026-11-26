@@ -13,15 +13,17 @@
   import StudioChronicles from './lib/components/StudioChronicles.svelte';
   import WatchlistDrawer from './lib/components/WatchlistDrawer.svelte';
   import {
+    fetchCalendarFromAnimeSchedule,
     fetchHomeFeedFromBrowser,
-    fetchScheduleFromBrowser,
     fetchStudiosFromBrowser,
+    resolveAniListIdByTitle,
   } from './lib/anilistClient';
   import type {
-    AiringScheduleItem,
     AniListStudioItem,
+    AnimeScheduleCalendarItem,
     AnimeSummary,
     AppView,
+    CalendarAirType,
     WatchStatus,
     WatchlistEntry,
   } from './types/anilist';
@@ -44,7 +46,11 @@
   let trending = $state<AnimeSummary[]>([]);
   let simulcasts = $state<AnimeSummary[]>([]);
   let topRated = $state<AnimeSummary[]>([]);
-  let schedule = $state<AiringScheduleItem[]>([]);
+  let calendarItems = $state<AnimeScheduleCalendarItem[]>([]);
+  let calendarAirType = $state<CalendarAirType>('sub');
+  let calendarUpdatedAt = $state<string | null>(null);
+  let calendarError = $state<string | null>(null);
+  let resolvingCalendarId = $state<string | null>(null);
 
   // Studios explorer state (20 per page, popularity sorted)
   let studios = $state<AniListStudioItem[]>([]);
@@ -175,32 +181,68 @@
     }, 280);
   }
 
+  let latestCalendarToken = 0;
+
+  async function loadCalendar(airType: CalendarAirType = calendarAirType, forceRefresh = false) {
+    const token = ++latestCalendarToken;
+    calendarAirType = airType;
+    loadingSchedule = true;
+    calendarError = null;
+
+    try {
+      const data = await fetchCalendarFromAnimeSchedule(airType, forceRefresh);
+      if (token !== latestCalendarToken) return;
+      calendarItems = data.items;
+      calendarUpdatedAt = data.updatedAt;
+    } catch (err) {
+      if (token === latestCalendarToken) {
+        calendarError =
+          err instanceof Error ? err.message : 'Unable to reach AnimeSchedule calendar API';
+      }
+    } finally {
+      if (token === latestCalendarToken) {
+        loadingSchedule = false;
+      }
+    }
+  }
+
+  async function handleSelectCalendarEntry(entry: AnimeScheduleCalendarItem) {
+    if (resolvingCalendarId === entry.id) return;
+    resolvingCalendarId = entry.id;
+    try {
+      const alId = await resolveAniListIdByTitle(entry.title, entry.romajiTitle);
+      if (alId) {
+        openAnimeDetail(alId);
+      } else {
+        globalSearchQuery = entry.title;
+        await navigateToView('browse');
+      }
+    } finally {
+      if (resolvingCalendarId === entry.id) {
+        resolvingCalendarId = null;
+      }
+    }
+  }
+
   async function loadAllLiveData() {
     loadingHome = true;
-    loadingSchedule = true;
     apiError = null;
 
     loadStudiosPage(1, studioSearchQuery, false);
+    void loadCalendar(calendarAirType, false);
 
     try {
-      const [home, schedItems] = await Promise.all([
-        fetchHomeFeedFromBrowser((enrichedTrending) => {
-          trending = enrichedTrending;
-        }),
-        fetchScheduleFromBrowser().catch(() => [] as AiringScheduleItem[]),
-      ]);
+      const home = await fetchHomeFeedFromBrowser((enrichedTrending) => {
+        trending = enrichedTrending;
+      });
 
       trending = home.trending;
       simulcasts = home.simulcasts;
       topRated = home.topRated;
       loadingHome = false;
-
-      schedule = schedItems;
-      loadingSchedule = false;
     } catch (err) {
       apiError = err instanceof Error ? err.message : 'Unable to reach anime catalog';
       loadingHome = false;
-      loadingSchedule = false;
     }
   }
 
@@ -479,9 +521,15 @@
       {:else if activeView === 'calendar'}
         <div class="pt-24 md:pt-14">
           <SeasonalMatrix
-            {schedule}
+            items={calendarItems}
             loading={loadingSchedule}
-            onSelectAnime={(work) => openAnimeDetail(work.id)}
+            error={calendarError}
+            airType={calendarAirType}
+            updatedAt={calendarUpdatedAt}
+            resolvingId={resolvingCalendarId}
+            onChangeAirType={(nextType) => loadCalendar(nextType, false)}
+            onRefresh={() => loadCalendar(calendarAirType, true)}
+            onSelectEntry={handleSelectCalendarEntry}
           />
         </div>
       {:else if activeView === 'studios'}

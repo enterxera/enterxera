@@ -23,6 +23,7 @@
     fetchWatchOrderFromBrowser,
   } from '../anilistClient';
   import { splitTitleSeasonPart } from '../utils/titleLogo';
+  import CountdownClock from './CountdownClock.svelte';
   import WatchOrderSection from './WatchOrderSection.svelte';
   import WhereToWatchSection from './WhereToWatchSection.svelte';
   import type {
@@ -203,14 +204,6 @@
         loadingWatchOrder = false;
       }
     }
-  }
-
-  function formatCountdown(seconds: number): string {
-    const days = Math.floor(seconds / 86400);
-    const hours = Math.floor((seconds % 86400) / 3600);
-    const mins = Math.floor((seconds % 3600) / 60);
-    if (days > 0) return `${days}d ${hours}h`;
-    return `${hours}h ${mins}m`;
   }
 
   function formatSeasonLabel(d: AnimeDetail): string {
@@ -764,14 +757,14 @@
 
                 <!-- Live Airing Countdown Banner -->
                 {#if detail.nextAiringEpisode}
-                  <div class="mt-4 inline-flex items-center gap-2.5 rounded-xl border border-cyan-300/25 bg-[#0A1A38]/70 px-3.5 py-2 text-xs backdrop-blur-xl">
-                    <span class="h-2 w-2 animate-pulse rounded-full bg-[#22D3EE]"></span>
-                    <span class="font-semibold text-white">
-                      Episode {detail.nextAiringEpisode.episode} airs in
-                      <span class="font-mono text-[#22D3EE] tabular-nums">
-                        {formatCountdown(detail.nextAiringEpisode.timeUntilAiring)}
+                  <div class="mt-4 flex flex-wrap items-center gap-3">
+                    <div class="inline-flex items-center gap-2 rounded-xl border border-cyan-300/25 bg-[#0A1A38]/75 px-3.5 py-2 text-xs backdrop-blur-xl">
+                      <span class="h-2 w-2 animate-pulse rounded-full bg-[#22D3EE]"></span>
+                      <span class="font-semibold text-white">
+                        Episode {detail.nextAiringEpisode.episode} airs in
                       </span>
-                    </span>
+                    </div>
+                    <CountdownClock targetUnixSec={detail.nextAiringEpisode.airingAt} size="sm" />
                   </div>
                 {/if}
 
