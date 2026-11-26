@@ -54,12 +54,9 @@ function getLocalDateKey(ms: number, timeZone: string): string {
 }
 
 export function formatExactLocalReleaseTime(ms: number, nowMs = Date.now()): string {
-  if (!Number.isFinite(ms)) return 'Recently';
-  const safeNow = Number.isFinite(nowMs) ? nowMs : Date.now();
   const timeZone = getBrowserTimeZone();
   const locale = getBrowserLocale();
   const date = new Date(ms);
-  if (Number.isNaN(date.getTime())) return 'Recently';
 
   const timeStr = new Intl.DateTimeFormat(locale, {
     timeZone,
@@ -68,7 +65,7 @@ export function formatExactLocalReleaseTime(ms: number, nowMs = Date.now()): str
     hour12: true,
   }).format(date);
 
-  if (getLocalDateKey(ms, timeZone) === getLocalDateKey(safeNow, timeZone)) {
+  if (getLocalDateKey(ms, timeZone) === getLocalDateKey(nowMs, timeZone)) {
     return `Today · ${timeStr}`;
   }
 
@@ -82,7 +79,6 @@ export function formatExactLocalReleaseTime(ms: number, nowMs = Date.now()): str
 }
 
 export function formatLocalAirTime(unixSeconds: number): string {
-  if (!Number.isFinite(unixSeconds)) return 'TBA';
   const timeZone = getBrowserTimeZone();
   const locale = getBrowserLocale();
   return new Intl.DateTimeFormat(locale, {
@@ -97,7 +93,6 @@ export function formatLocalAirTime(unixSeconds: number): string {
 }
 
 export function getLocalDayShort(unixSeconds: number): string {
-  if (!Number.isFinite(unixSeconds)) return 'TBA';
   const timeZone = getBrowserTimeZone();
   return new Intl.DateTimeFormat('en-US', {
     timeZone,
@@ -106,9 +101,7 @@ export function getLocalDayShort(unixSeconds: number): string {
 }
 
 export function formatRelativeElapsed(ms: number, nowMs = Date.now()): string {
-  if (!Number.isFinite(ms)) return 'Just now';
-  const safeNow = Number.isFinite(nowMs) ? nowMs : Date.now();
-  const diffSec = Math.max(0, Math.floor((safeNow - ms) / 1000));
+  const diffSec = Math.max(0, Math.floor((nowMs - ms) / 1000));
   if (diffSec < 60) return 'Just now';
   const mins = Math.floor(diffSec / 60);
   if (mins < 60) return `${mins}m ago`;
