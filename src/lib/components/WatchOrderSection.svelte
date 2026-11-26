@@ -281,7 +281,7 @@
       <!-- Order Mode Toggle (only shown when Release Order and Story Order differ, e.g. JJK 0, Fate/Zero, Bakemonogatari) -->
       {#if watchOrder.ordersDiffer}
         <div
-          class="inline-flex shrink-0 items-center gap-1 self-start rounded-xl border border-sky-300/15 bg-[#0A1836]/85 p-1 backdrop-blur-xl md:self-auto"
+          class="inline-flex shrink-0 items-center gap-1 self-start rounded-xl border border-sky-300/15 bg-[#0A1836]/92 p-1 md:bg-[#0A1836]/85 md:backdrop-blur-xl md:self-auto"
           role="group"
           aria-label="Watch order mode"
         >
@@ -314,7 +314,7 @@
     <!-- Main Continuity Sequence -->
     {#if watchOrder.isStandalone && activeSteps.length === 1}
       {@const solo = activeSteps[0]}
-      <div class="mt-6 flex flex-col justify-between gap-4 rounded-2xl border border-cyan-300/30 bg-[#091938]/75 p-4 backdrop-blur-xl sm:flex-row sm:items-center sm:p-5">
+      <div class="mt-6 flex flex-col justify-between gap-4 rounded-2xl border border-cyan-300/30 bg-[#091938]/92 p-4 md:bg-[#091938]/75 md:backdrop-blur-xl sm:flex-row sm:items-center sm:p-5">
         <div class="flex items-center gap-4 min-w-0">
           {#if solo.coverImage}
             <img
@@ -464,7 +464,7 @@
 
     <!-- Optional Companion Entries, Alternative Routes & Skippable Recaps -->
     {#if extraCategories.length > 0}
-      <div class="mt-6 rounded-2xl border border-sky-300/15 bg-[#071128]/70 p-4 backdrop-blur-xl sm:p-5">
+      <div class="mt-6 rounded-2xl border border-sky-300/15 bg-[#071128]/92 p-4 md:bg-[#071128]/70 md:backdrop-blur-xl sm:p-5">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="no-scrollbar flex max-w-full flex-nowrap items-center gap-2 overflow-x-auto sm:flex-wrap sm:overflow-visible">
             <span class="mr-1 inline-flex shrink-0 items-center gap-1.5 text-xs font-bold tracking-wider whitespace-nowrap text-slate-300 uppercase">

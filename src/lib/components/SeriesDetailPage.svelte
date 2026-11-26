@@ -17,6 +17,7 @@
     X,
   } from 'lucide-svelte';
   import { fade, fly } from 'svelte/transition';
+  import { lockBodyScroll, portal } from '../actions/portal';
   import {
     fetchAnimeDetailFromBrowser,
     fetchSeasonEpisodesFromBrowser,
@@ -71,9 +72,11 @@
   let activeSubTab = $state<'cast' | 'staff' | 'relations'>('cast');
   let seasonMenuOpen = $state(false);
   let seasonMenuContainer = $state<HTMLDivElement | null>(null);
+  let mobileSeasonSheetEl = $state<HTMLDivElement | null>(null);
   let activeEpisodeSeasonId = $state<number>(0);
   let seasonEpisodesData = $state<SeasonEpisodesResponse | null>(null);
   let loadingSeasonEpisodes = $state(false);
+  let enrichingEpisodes = $state(false);
   let seasonEpisodesError = $state<string | null>(null);
   let copiedShare = $state(false);
   let bannerFailed = $state(false);
@@ -141,6 +144,7 @@
     activeEpisodeSeasonId = id;
     seasonEpisodesData = null;
     loadingSeasonEpisodes = false;
+    enrichingEpisodes = true;
     seasonEpisodesError = null;
     bannerFailed = false;
     bannerLoaded = false;
@@ -162,18 +166,28 @@
       window.scrollTo(0, 0);
     }
 
-    fetchAnimeDetailFromBrowser(id)
+    fetchAnimeDetailFromBrowser(id, (progressiveData) => {
+      if (!cancelled) {
+        detail = progressiveData;
+        loading = false;
+        onDetailLoaded?.(progressiveData);
+      }
+    })
       .then((data) => {
         if (!cancelled) {
           detail = data;
           loading = false;
+          enrichingEpisodes = false;
           onDetailLoaded?.(data);
         }
       })
       .catch((err) => {
         if (!cancelled) {
-          errorMsg = err instanceof Error ? err.message : 'Failed to load series details';
+          if (!detail) {
+            errorMsg = err instanceof Error ? err.message : 'Failed to load series details';
+          }
           loading = false;
+          enrichingEpisodes = false;
         }
       });
 
@@ -488,11 +502,19 @@
       'Verified season episodes & official streaming links.'
     );
   });
+  $effect(() => {
+    if (seasonMenuOpen && typeof window !== 'undefined' && window.innerWidth < 640) {
+      return lockBodyScroll();
+    }
+  });
 </script>
 
 <svelte:window
   onclick={(e) => {
-    if (seasonMenuOpen && seasonMenuContainer && !seasonMenuContainer.contains(e.target as Node)) {
+    const target = e.target as Node;
+    const insideDesktop = seasonMenuContainer ? seasonMenuContainer.contains(target) : false;
+    const insideMobile = mobileSeasonSheetEl ? mobileSeasonSheetEl.contains(target) : false;
+    if (seasonMenuOpen && !insideDesktop && !insideMobile) {
       seasonMenuOpen = false;
     }
   }}
@@ -525,7 +547,7 @@
     </div>
   {:else if errorMsg}
     <div class="mx-auto flex min-h-[70dvh] max-w-2xl flex-col items-center justify-center px-4 pt-28 text-center sm:px-6">
-      <div class="w-full rounded-3xl border border-sky-300/20 bg-[#08132B]/75 p-6 backdrop-blur-2xl sm:p-10">
+      <div class="w-full rounded-3xl border border-sky-300/20 bg-[#08132B]/94 p-6 md:bg-[#08132B]/75 md:backdrop-blur-2xl sm:p-10">
         <p class="font-display text-2xl font-bold text-white">Unable to Load Series</p>
         <p class="mt-2 text-sm text-slate-300/75">{errorMsg}</p>
         <button
@@ -547,7 +569,7 @@
             <button
               type="button"
               onclick={() => (showTrailer = false)}
-              class="inline-flex items-center gap-2 rounded-xl bg-[#0D1E42]/85 px-4 py-2 text-xs font-semibold text-white backdrop-blur-xl transition-colors hover:bg-[#163066] hover:text-[#38BDF8]"
+              class="inline-flex items-center gap-2 rounded-xl bg-[#0D1E42]/92 px-4 py-2 text-xs font-semibold text-white md:bg-[#0D1E42]/85 md:backdrop-blur-xl transition-colors hover:bg-[#163066] hover:text-[#38BDF8]"
             >
               <ArrowLeft class="h-4 w-4" />
               <span>Back to Series Overview</span>
@@ -615,7 +637,7 @@
                 <button
                   type="button"
                   onclick={onBack}
-                  class="inline-flex items-center gap-2 rounded-xl bg-[#0D1E42]/85 px-3.5 py-2 text-xs font-semibold text-white backdrop-blur-xl transition-colors hover:bg-[#163066] hover:text-[#38BDF8]"
+                  class="inline-flex items-center gap-2 rounded-xl bg-[#0D1E42]/92 px-3.5 py-2 text-xs font-semibold text-white md:bg-[#0D1E42]/85 md:backdrop-blur-xl transition-colors hover:bg-[#163066] hover:text-[#38BDF8]"
                 >
                   <ArrowLeft class="h-3.5 w-3.5" />
                   <span>Back to Browse</span>
@@ -637,7 +659,7 @@
                   href={detail.siteUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  class="inline-flex items-center gap-1.5 rounded-lg border border-sky-300/20 bg-[#08132B]/75 px-3 py-1.5 font-mono text-[11px] font-semibold text-[#38BDF8] backdrop-blur-xl transition-colors hover:border-[#38BDF8]/50 hover:text-white tabular-nums"
+                  class="inline-flex items-center gap-1.5 rounded-lg border border-sky-300/20 bg-[#08132B]/92 px-3 py-1.5 font-mono text-[11px] font-semibold text-[#38BDF8] md:bg-[#08132B]/75 md:backdrop-blur-xl transition-colors hover:border-[#38BDF8]/50 hover:text-white tabular-nums"
                 >
                   <span>MAL #{detail.id}</span>
                   <ExternalLink class="h-3 w-3" />
@@ -847,7 +869,7 @@
                 <!-- Live Airing Countdown Banner -->
                 {#if detail.nextAiringEpisode}
                   <div class="mt-4 flex flex-wrap items-center gap-3">
-                    <div class="inline-flex items-center gap-2 rounded-xl border border-cyan-300/25 bg-[#0A1A38]/75 px-3.5 py-2 text-xs backdrop-blur-xl">
+                    <div class="inline-flex items-center gap-2 rounded-xl border border-cyan-300/25 bg-[#0A1A38]/92 px-3.5 py-2 text-xs md:bg-[#0A1A38]/75 md:backdrop-blur-xl">
                       <span class="h-2 w-2 animate-pulse rounded-full bg-[#22D3EE]"></span>
                       <span class="font-semibold text-white">
                         Episode {detail.nextAiringEpisode.episode} airs in
@@ -896,7 +918,7 @@
                     <button
                       type="button"
                       onclick={() => (showTrailer = true)}
-                      class="inline-flex items-center gap-2 rounded-xl bg-[#0D1E42]/85 px-4 py-3 text-xs font-bold tracking-wide text-white uppercase backdrop-blur-xl transition-colors hover:bg-[#163066] sm:px-5"
+                      class="inline-flex items-center gap-2 rounded-xl bg-[#0D1E42]/92 px-4 py-3 text-xs font-bold tracking-wide text-white uppercase md:bg-[#0D1E42]/85 md:backdrop-blur-xl transition-colors hover:bg-[#163066] sm:px-5"
                     >
                       <Film class="h-4 w-4 text-[#38BDF8]" />
                       <span>Official Trailer</span>
@@ -906,7 +928,7 @@
                   <button
                     type="button"
                     onclick={() => onToggleWatchlist(detail!)}
-                    class="inline-flex items-center gap-2 rounded-xl bg-[#0D1E42]/85 px-4 py-3 text-xs font-bold tracking-wide text-white uppercase backdrop-blur-xl transition-colors hover:bg-[#163066] sm:px-5"
+                    class="inline-flex items-center gap-2 rounded-xl bg-[#0D1E42]/92 px-4 py-3 text-xs font-bold tracking-wide text-white uppercase md:bg-[#0D1E42]/85 md:backdrop-blur-xl transition-colors hover:bg-[#163066] sm:px-5"
                   >
                     {#if watchlistIds.has(detail.id)}
                       <Check class="h-4 w-4 text-[#22D3EE]" />
@@ -918,7 +940,7 @@
                   </button>
 
                   <!-- Watch Status Quick Selector -->
-                  <div class="no-scrollbar inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-xl bg-[#0A1836]/85 p-1 backdrop-blur-xl">
+                  <div class="no-scrollbar inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-xl bg-[#0A1836]/92 p-1 md:bg-[#0A1836]/85 md:backdrop-blur-xl">
                     {#each ['Watching', 'Completed', 'Plan to Watch'] as statusOption (statusOption)}
                       <button
                         type="button"
@@ -941,7 +963,7 @@
                     type="button"
                     onclick={copyShareUrl}
                     aria-label="Copy series share link"
-                    class="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#0D1E42]/85 px-3.5 text-xs font-semibold text-slate-200 backdrop-blur-xl transition-colors hover:bg-[#163066] hover:text-white"
+                    class="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#0D1E42]/92 px-3.5 text-xs font-semibold text-slate-200 md:bg-[#0D1E42]/85 md:backdrop-blur-xl transition-colors hover:bg-[#163066] hover:text-white"
                   >
                     {#if copiedShare}
                       <Check class="h-3.5 w-3.5 text-[#22D3EE]" />
@@ -964,7 +986,7 @@
       <div class="grid grid-cols-1 gap-6 sm:gap-8 lg:grid-cols-12">
         <!-- Editorial Overview, Watch Order & Metadata Table -->
         <div class="space-y-6 lg:col-span-8">
-          <div class="rounded-3xl border border-sky-300/15 bg-[#08132B]/60 p-5 backdrop-blur-2xl sm:p-8">
+          <div class="rounded-3xl border border-sky-300/15 bg-[#08132B]/90 p-5 md:bg-[#08132B]/60 md:backdrop-blur-2xl sm:p-8">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <h2 class="font-display text-lg font-bold tracking-tight text-white">
                 Editorial Overview &amp; Watch Guide
@@ -1070,7 +1092,7 @@
           </div>
 
           <!-- Personal Watch Notes & Impressions (Local Browser Storage) -->
-          <div class="rounded-3xl border border-sky-300/15 bg-[#08132B]/55 p-5 backdrop-blur-2xl sm:p-7">
+          <div class="rounded-3xl border border-sky-300/15 bg-[#08132B]/90 p-5 md:bg-[#08132B]/55 md:backdrop-blur-2xl sm:p-7">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 class="font-display text-base font-bold text-white">
@@ -1100,7 +1122,7 @@
 
         <!-- Crunchyroll-style Community Score & Theme Tags Card -->
         <aside class="lg:col-span-4">
-          <div class="h-full rounded-3xl border border-sky-300/18 bg-[#09152E]/65 p-5 backdrop-blur-2xl sm:p-7">
+          <div class="h-full rounded-3xl border border-sky-300/18 bg-[#09152E]/90 p-5 md:bg-[#09152E]/65 md:backdrop-blur-2xl sm:p-7">
             <div class="flex items-start justify-between gap-4">
               <div>
                 <div class="text-xs font-bold tracking-wider text-[#38BDF8] uppercase">
@@ -1211,7 +1233,7 @@
             <button
               type="button"
               onclick={() => onSelectAnimeId(activeEpisodeSeasonId)}
-              class="inline-flex items-center gap-1.5 rounded-xl bg-[#0D1E42]/85 px-3.5 py-2 text-xs font-semibold text-[#38BDF8] backdrop-blur-xl transition-colors hover:bg-[#163066] hover:text-white"
+              class="inline-flex items-center gap-1.5 rounded-xl bg-[#0D1E42]/92 px-3.5 py-2 text-xs font-semibold text-[#38BDF8] md:bg-[#0D1E42]/85 md:backdrop-blur-xl transition-colors hover:bg-[#163066] hover:text-white"
             >
               <span>Open Season Page</span>
               <ExternalLink class="h-3.5 w-3.5" />
@@ -1223,8 +1245,12 @@
             <div bind:this={seasonMenuContainer} class="relative max-w-full">
               <button
                 type="button"
-                onclick={() => (seasonMenuOpen = !seasonMenuOpen)}
-                class="inline-flex max-w-full items-center gap-2 rounded-xl bg-[#0D1E42]/85 px-3.5 py-2 text-xs font-semibold text-white backdrop-blur-xl transition-colors hover:bg-[#163066] sm:px-4"
+                onclick={(e) => {
+                  e.stopPropagation();
+                  seasonMenuOpen = !seasonMenuOpen;
+                }}
+                aria-expanded={seasonMenuOpen}
+                class="inline-flex max-w-full items-center gap-2 rounded-xl bg-[#0D1E42]/92 px-3.5 py-2 text-xs font-semibold text-white md:bg-[#0D1E42]/85 md:backdrop-blur-xl transition-colors hover:bg-[#163066] sm:px-4"
               >
                 <Layers class="h-3.5 w-3.5 shrink-0 text-[#38BDF8]" />
                 <span class="max-w-[180px] truncate sm:max-w-[220px]">{displayedSeasonTitle}</span>
@@ -1236,11 +1262,12 @@
               </button>
 
               {#if seasonMenuOpen}
-                <div class="absolute left-0 z-30 mt-2 w-[min(20rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-sky-300/20 bg-[#08132B]/95 p-1.5 shadow-[0_20px_50px_rgba(3,12,35,0.9)] backdrop-blur-2xl sm:left-auto sm:right-0">
+                <!-- Desktop / Tablet Anchored Dropdown -->
+                <div class="hidden sm:block sm:absolute sm:right-0 sm:z-30 sm:mt-2 sm:w-80 overflow-hidden rounded-2xl border border-sky-300/20 bg-[#08132B]/95 p-1.5 shadow-[0_20px_50px_rgba(3,12,35,0.9)] md:backdrop-blur-xl">
                   <div class="px-3 py-1.5 text-[10px] font-bold tracking-wider text-[#38BDF8] uppercase">
                     Switch Season / Related Entry
                   </div>
-                  <div class="max-h-80 space-y-0.5 overflow-y-auto">
+                  <div class="max-h-80 space-y-0.5 overflow-y-auto overscroll-contain">
                     {#each seasonSwitcherOptions as opt (opt.id + opt.relationType)}
                       {@const isSelected = opt.id === activeEpisodeSeasonId}
                       <button
@@ -1278,6 +1305,74 @@
                     {/each}
                   </div>
                 </div>
+
+                <!-- Mobile Portaled Bottom Sheet Season Switcher (avoids horizontal clipping on narrow viewports) -->
+                <div
+                  use:portal
+                  bind:this={mobileSeasonSheetEl}
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Switch season"
+                  class="fixed inset-0 z-[95] flex items-end bg-[#02050E]/82 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:hidden"
+                  onclick={(e) => {
+                    if (e.target === mobileSeasonSheetEl) {
+                      seasonMenuOpen = false;
+                    }
+                  }}
+                >
+                  <div class="w-full overflow-hidden rounded-2xl border border-sky-300/25 bg-[#08132B] shadow-[0_24px_60px_rgba(2,6,23,0.95)]">
+                    <div class="flex items-center justify-between border-b border-sky-300/15 px-4 py-3">
+                      <span class="text-xs font-bold tracking-wider text-[#38BDF8] uppercase">
+                        Switch Season / Related Entry
+                      </span>
+                      <button
+                        type="button"
+                        onclick={() => (seasonMenuOpen = false)}
+                        aria-label="Close season switcher"
+                        class="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0D1E42] text-slate-300 hover:text-white"
+                      >
+                        <X class="h-4 w-4" />
+                      </button>
+                    </div>
+                    <div class="max-h-[60dvh] space-y-1 overflow-y-auto overscroll-contain p-2">
+                      {#each seasonSwitcherOptions as opt (opt.id + opt.relationType)}
+                        {@const isSelected = opt.id === activeEpisodeSeasonId}
+                        <button
+                          type="button"
+                          onclick={() => selectEpisodeSeason(opt.id)}
+                          class="flex min-h-[52px] w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors {isSelected
+                            ? 'bg-sky-900/70'
+                            : 'active:bg-sky-900/50'}"
+                        >
+                          {#if opt.coverImage}
+                            <img
+                              src={opt.coverImage}
+                              alt={opt.title}
+                              referrerpolicy="no-referrer"
+                              class="h-11 w-8 shrink-0 rounded object-cover"
+                            />
+                          {/if}
+                          <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-2 text-[10px] font-bold text-[#22D3EE] uppercase">
+                              <span>{opt.relationType}</span>
+                              {#if opt.episodes}
+                                <span class="font-mono text-slate-400 tabular-nums">
+                                  · {opt.episodes} eps
+                                </span>
+                              {:else if opt.format}
+                                <span class="font-mono text-slate-400">· {opt.format}</span>
+                              {/if}
+                            </div>
+                            <div class="truncate text-xs font-semibold text-white">{opt.title}</div>
+                          </div>
+                          {#if isSelected}
+                            <Check class="h-4 w-4 shrink-0 text-[#38BDF8]" />
+                          {/if}
+                        </button>
+                      {/each}
+                    </div>
+                  </div>
+                </div>
               {/if}
             </div>
           {/if}
@@ -1289,7 +1384,7 @@
                 episodeSortAsc = !episodeSortAsc;
                 episodePage = 0;
               }}
-              class="inline-flex items-center gap-2 rounded-xl bg-[#0D1E42]/85 px-4 py-2 text-xs font-semibold text-white backdrop-blur-xl transition-colors hover:bg-[#163066] hover:text-[#38BDF8]"
+              class="inline-flex items-center gap-2 rounded-xl bg-[#0D1E42]/92 px-4 py-2 text-xs font-semibold text-white md:bg-[#0D1E42]/85 md:backdrop-blur-xl transition-colors hover:bg-[#163066] hover:text-[#38BDF8]"
             >
               <ArrowUpDown class="h-3.5 w-3.5 text-[#38BDF8]" />
               <span>{episodeSortAsc ? 'Oldest First' : 'Newest First'}</span>
@@ -1369,7 +1464,7 @@
         </div>
       {/if}
 
-      {#if loadingSeasonEpisodes}
+      {#if loadingSeasonEpisodes || (activeEpisodeSeasonId === detail.id && enrichingEpisodes && orderedStreamingEpisodes.length === 0)}
         <div class="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-4">
           {#each Array.from({ length: 8 }, (_, idx) => idx) as idx (idx)}
             <div class="overflow-hidden rounded-2xl border border-sky-300/15 bg-[#09152E]/85">

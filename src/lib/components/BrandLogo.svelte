@@ -41,7 +41,7 @@
         xmlns="http://www.w3.org/2000/svg"
         role="img"
         aria-label="EnterXEra Anime emblem"
-        class="h-full w-full overflow-visible drop-shadow-[0_2px_3px_rgba(2,6,23,0.95)] drop-shadow-[0_6px_14px_rgba(56,189,248,0.3)]"
+        class="h-full w-full overflow-visible md:drop-shadow-[0_2px_3px_rgba(2,6,23,0.95)] md:drop-shadow-[0_6px_14px_rgba(56,189,248,0.3)]"
       >
         <defs>
           <linearGradient id="exeLeftWingOuter" x1="8" y1="24" x2="36" y2="86" gradientUnits="userSpaceOnUse">

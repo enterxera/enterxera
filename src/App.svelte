@@ -16,6 +16,7 @@
     fetchCalendarFromAnimeSchedule,
     fetchHomeFeedFromBrowser,
     fetchStudiosFromBrowser,
+    getCachedHomeFeedSnapshot,
     resolveMalIdByTitle,
   } from './lib/anilistClient';
   import { getClixAniToMalMap } from './lib/clixIndex';
@@ -287,21 +288,36 @@
   }
 
   async function loadAllLiveData() {
-    loadingHome = true;
+    const cachedHome = getCachedHomeFeedSnapshot();
+    if (cachedHome && cachedHome.trending.length > 0) {
+      trending = cachedHome.trending;
+      simulcasts = cachedHome.simulcasts;
+      topRated = cachedHome.topRated;
+      loadingHome = false;
+    } else {
+      loadingHome = true;
+    }
     apiError = null;
 
     loadStudiosPage(1, studioSearchQuery, false);
     void loadCalendar(calendarAirType, false);
 
     try {
-      const home = await fetchHomeFeedFromBrowser();
+      const home = await fetchHomeFeedFromBrowser((enrichedTrending, updatedSimulcasts) => {
+        trending = enrichedTrending;
+        if (updatedSimulcasts && updatedSimulcasts.length > 0) {
+          simulcasts = updatedSimulcasts;
+        }
+      });
 
       trending = home.trending;
       simulcasts = home.simulcasts;
       topRated = home.topRated;
       loadingHome = false;
     } catch (err) {
-      apiError = err instanceof Error ? err.message : 'Unable to reach anime catalog';
+      if (trending.length === 0) {
+        apiError = err instanceof Error ? err.message : 'Unable to reach anime catalog';
+      }
       loadingHome = false;
     }
   }
@@ -542,7 +558,7 @@
             <button
               type="button"
               onclick={() => navigateToView('releases')}
-              class="group flex items-center justify-between rounded-2xl border border-sky-300/15 bg-[#09152E]/80 px-5 py-4 text-left backdrop-blur-xl transition-all hover:border-cyan-300/45 hover:bg-[#0D1D3B]"
+              class="group flex items-center justify-between rounded-2xl border border-sky-300/15 bg-[#09152E]/92 px-5 py-4 text-left md:bg-[#09152E]/80 md:backdrop-blur-xl transition-colors hover:border-cyan-300/45 hover:bg-[#0D1D3B]"
             >
               <div class="flex items-center gap-3.5">
                 <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/15 text-[#38BDF8]">
@@ -559,7 +575,7 @@
             <button
               type="button"
               onclick={() => navigateToView('browse')}
-              class="group flex items-center justify-between rounded-2xl border border-sky-300/15 bg-[#09152E]/80 px-5 py-4 text-left backdrop-blur-xl transition-all hover:border-cyan-300/45 hover:bg-[#0D1D3B]"
+              class="group flex items-center justify-between rounded-2xl border border-sky-300/15 bg-[#09152E]/92 px-5 py-4 text-left md:bg-[#09152E]/80 md:backdrop-blur-xl transition-colors hover:border-cyan-300/45 hover:bg-[#0D1D3B]"
             >
               <div class="flex items-center gap-3.5">
                 <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/15 text-[#38BDF8]">
@@ -576,7 +592,7 @@
             <button
               type="button"
               onclick={() => navigateToView('calendar')}
-              class="group flex items-center justify-between rounded-2xl border border-sky-300/15 bg-[#09152E]/80 px-5 py-4 text-left backdrop-blur-xl transition-all hover:border-cyan-300/45 hover:bg-[#0D1D3B]"
+              class="group flex items-center justify-between rounded-2xl border border-sky-300/15 bg-[#09152E]/92 px-5 py-4 text-left md:bg-[#09152E]/80 md:backdrop-blur-xl transition-colors hover:border-cyan-300/45 hover:bg-[#0D1D3B]"
             >
               <div class="flex items-center gap-3.5">
                 <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/15 text-[#38BDF8]">
@@ -593,7 +609,7 @@
             <button
               type="button"
               onclick={() => navigateToView('studios')}
-              class="group flex items-center justify-between rounded-2xl border border-sky-300/15 bg-[#09152E]/80 px-5 py-4 text-left backdrop-blur-xl transition-all hover:border-cyan-300/45 hover:bg-[#0D1D3B]"
+              class="group flex items-center justify-between rounded-2xl border border-sky-300/15 bg-[#09152E]/92 px-5 py-4 text-left md:bg-[#09152E]/80 md:backdrop-blur-xl transition-colors hover:border-cyan-300/45 hover:bg-[#0D1D3B]"
             >
               <div class="flex items-center gap-3.5">
                 <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/15 text-[#38BDF8]">
@@ -693,7 +709,7 @@
     </main>
 
     <!-- Professional Crunchyroll-style Blue Glassy Footer -->
-    <footer class="relative mt-12 border-t border-sky-300/15 bg-gradient-to-b from-[#060E20]/85 to-[#040814] pt-12 pb-[calc(2.5rem+env(safe-area-inset-bottom))] backdrop-blur-2xl sm:pt-16">
+    <footer class="relative mt-12 border-t border-sky-300/15 bg-gradient-to-b from-[#060E20]/96 to-[#040814] pt-12 pb-[calc(2.5rem+env(safe-area-inset-bottom))] md:from-[#060E20]/85 md:backdrop-blur-2xl sm:pt-16">
       <div class="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10">
         <div class="grid grid-cols-1 gap-10 pb-12 sm:grid-cols-2 lg:grid-cols-12">
           <!-- Brand & Mission -->

@@ -116,7 +116,7 @@
           </div>
           <div class="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {#each freeProviders as provider (provider.id)}
-              <div class="flex flex-col justify-between gap-3 rounded-2xl border border-emerald-400/25 bg-[#091834]/85 p-4 backdrop-blur-xl transition-colors hover:border-emerald-300/50">
+              <div class="flex flex-col justify-between gap-3 rounded-2xl border border-emerald-400/25 bg-[#091834]/94 p-4 md:bg-[#091834]/85 md:backdrop-blur-xl transition-colors hover:border-emerald-300/50">
                 <div class="flex items-start gap-3">
                   {#if provider.icon}
                     <img

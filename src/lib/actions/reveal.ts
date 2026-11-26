@@ -1,6 +1,9 @@
 export function reveal(node: HTMLElement) {
   if (typeof IntersectionObserver === 'undefined') return;
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  if (window.innerWidth < 768 || window.matchMedia('(pointer: coarse)').matches) {
+    return;
+  }
 
   const rect = node.getBoundingClientRect();
   if (rect.top < window.innerHeight * 0.95) {

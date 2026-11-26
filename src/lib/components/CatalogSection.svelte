@@ -161,7 +161,7 @@
     <!-- Frosted Sapphire Spotlight Card -->
     {#if spotlightWork}
       <div
-        class="relative mb-10 grid grid-cols-1 overflow-hidden rounded-3xl border border-sky-300/15 bg-[#0A1428]/55 shadow-[0_24px_64px_rgba(3,10,28,0.8)] backdrop-blur-2xl sm:mb-14 lg:grid-cols-12"
+        class="relative mb-10 grid grid-cols-1 overflow-hidden rounded-3xl border border-sky-300/15 bg-[#0A1428]/92 shadow-[0_24px_64px_rgba(3,10,28,0.8)] md:bg-[#0A1428]/55 md:backdrop-blur-2xl sm:mb-14 lg:grid-cols-12"
       >
         <div class="relative aspect-[16/9] overflow-hidden lg:col-span-7 lg:aspect-auto lg:min-h-[340px]">
           <img
@@ -250,7 +250,7 @@
             bind:value={searchQuery}
             placeholder="Search any anime (e.g. Frieren, One Piece)..."
             aria-label="Search anime catalog"
-            class="w-full rounded-xl border border-sky-300/15 bg-[#0A1428]/60 py-2.5 pr-9 pl-10 text-base text-white backdrop-blur-xl placeholder:text-slate-400 focus:border-[#38BDF8] focus:outline-none sm:text-sm"
+            class="w-full rounded-xl border border-sky-300/15 bg-[#0A1428]/90 py-2.5 pr-9 pl-10 text-base text-white md:bg-[#0A1428]/60 md:backdrop-blur-xl placeholder:text-slate-400 focus:border-[#38BDF8] focus:outline-none sm:text-sm"
           />
           {#if searchQuery}
             <button
@@ -267,7 +267,7 @@
         <select
           bind:value={sortBy}
           aria-label="Sort catalog"
-          class="min-w-0 flex-1 rounded-xl border border-sky-300/15 bg-[#0A1428]/60 px-3 py-2.5 text-base text-white backdrop-blur-xl focus:border-[#38BDF8] focus:outline-none sm:flex-initial sm:px-3.5 sm:text-sm"
+          class="min-w-0 flex-1 rounded-xl border border-sky-300/15 bg-[#0A1428]/90 px-3 py-2.5 text-base text-white md:bg-[#0A1428]/60 md:backdrop-blur-xl focus:border-[#38BDF8] focus:outline-none sm:flex-initial sm:px-3.5 sm:text-sm"
         >
           <option value="POPULARITY_DESC" class="bg-[#0A1428]">Sort: Most Popular</option>
           <option value="TRENDING_DESC" class="bg-[#0A1428]">Sort: Trending Now</option>
@@ -276,7 +276,7 @@
           <option value="TITLE_ROMAJI" class="bg-[#0A1428]">Sort: Title A–Z</option>
         </select>
 
-        <div class="flex shrink-0 items-center rounded-xl border border-sky-300/15 bg-[#0A1428]/60 p-1 backdrop-blur-xl">
+        <div class="flex shrink-0 items-center rounded-xl border border-sky-300/15 bg-[#0A1428]/90 p-1 md:bg-[#0A1428]/60 md:backdrop-blur-xl">
           <button
             type="button"
             onclick={() => (viewMode = 'grid')}
@@ -307,7 +307,7 @@
 
     <!-- Glassy Format & Genre Filters -->
     <div class="flex flex-col gap-2.5 sm:gap-3">
-      <div class="no-scrollbar inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-sky-300/15 bg-[#0A1428]/55 p-1 backdrop-blur-xl sm:w-fit sm:flex-wrap sm:overflow-visible">
+      <div class="no-scrollbar inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-sky-300/15 bg-[#0A1428]/90 p-1 md:bg-[#0A1428]/55 md:backdrop-blur-xl sm:w-fit sm:flex-wrap sm:overflow-visible">
         {#each FORMATS as format (format.label)}
           <button
             type="button"
@@ -380,7 +380,7 @@
     </div>
 
     {#if errorMsg}
-      <div class="mt-8 rounded-2xl border border-sky-300/15 bg-[#0A1428]/60 px-6 py-12 text-center backdrop-blur-xl">
+      <div class="mt-8 rounded-2xl border border-sky-300/15 bg-[#0A1428]/90 px-6 py-12 text-center md:bg-[#0A1428]/60 md:backdrop-blur-xl">
         <p class="font-display text-lg font-bold text-white">Unable to load catalog results</p>
         <p class="mt-1 text-xs text-slate-300/65">{errorMsg}</p>
         <button
@@ -402,7 +402,7 @@
         {/each}
       </div>
     {:else if items.length === 0}
-      <div class="mt-8 rounded-2xl border border-sky-300/15 bg-[#0A1428]/60 px-6 py-16 text-center backdrop-blur-xl">
+      <div class="mt-8 rounded-2xl border border-sky-300/15 bg-[#0A1428]/90 px-6 py-16 text-center md:bg-[#0A1428]/60 md:backdrop-blur-xl">
         <p class="font-display text-xl font-bold text-white">No matching anime found</p>
         <p class="mt-2 text-sm text-slate-300/65">
           Try adjusting your search keywords or clearing genre and format filters.
@@ -464,7 +464,7 @@
                 aria-label={watchlistIds.has(work.id)
                   ? `Remove ${work.title} from watchlist`
                   : `Add ${work.title} to watchlist`}
-                class="absolute top-2 right-2 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-[#040814]/80 text-white backdrop-blur-md transition-colors hover:bg-[#0EA5E9] md:hidden"
+                class="absolute top-2 right-2 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-[#040814]/90 text-white transition-colors hover:bg-[#0EA5E9] md:hidden"
               >
                 {#if watchlistIds.has(work.id)}
                   <Check class="h-3.5 w-3.5 text-[#22D3EE]" />
@@ -554,7 +554,7 @@
         {/each}
       </div>
     {:else}
-      <div class="mt-7 overflow-x-auto rounded-2xl border border-sky-300/15 bg-[#0A1428]/60 backdrop-blur-xl">
+      <div class="mt-7 overflow-x-auto rounded-2xl border border-sky-300/15 bg-[#0A1428]/90 md:bg-[#0A1428]/60 md:backdrop-blur-xl">
         <table class="w-full min-w-[780px] border-collapse text-left text-sm">
           <thead>
             <tr class="border-b border-sky-300/15 text-xs font-semibold text-slate-400">

@@ -67,6 +67,12 @@
       const body = await fetchReleasesViaBrowser(params, (enriched) => {
         if (reqSeq === releaseReqSeq) {
           releases = enriched.items;
+          if (enriched.items.length > 0) {
+            loading = false;
+            viaSource = enriched.via;
+            scriptConfigured = enriched.scriptConfigured;
+            updatedAt = enriched.updatedAt;
+          }
         }
       });
 
@@ -297,7 +303,7 @@
         {#each visibleReleases as item (item.id)}
           {@const thumbUrl = item.episodeThumbnail}
           <article
-            class="group flex flex-col overflow-hidden rounded-2xl border border-sky-300/15 bg-[#081228]/80 shadow-[0_14px_36px_rgba(3,10,28,0.6)] backdrop-blur-xl transition-colors duration-200 hover:border-cyan-300/45 hover:bg-[#0B1936]/90"
+            class="group flex flex-col overflow-hidden rounded-2xl border border-sky-300/15 bg-[#081228]/94 shadow-[0_14px_36px_rgba(3,10,28,0.6)] md:bg-[#081228]/80 md:backdrop-blur-xl transition-colors duration-200 hover:border-cyan-300/45 hover:bg-[#0B1936]/95"
           >
             <!-- 16:9 Episode Thumbnail -->
             <button
@@ -343,13 +349,13 @@
 
               <!-- Episode Number Badge (Top Left) -->
               {#if item.episodeLabel}
-                <span class="absolute top-3 left-3 rounded-lg bg-[#040814]/85 px-2.5 py-1 font-mono text-xs font-bold tracking-wider text-[#38BDF8] ring-1 ring-sky-300/30 backdrop-blur-md tabular-nums">
+                <span class="absolute top-3 left-3 rounded-lg bg-[#040814]/92 px-2.5 py-1 font-mono text-xs font-bold tracking-wider text-[#38BDF8] ring-1 ring-sky-300/30 md:bg-[#040814]/85 md:backdrop-blur-md tabular-nums">
                   {item.episodeLabel}
                 </span>
               {/if}
 
               <!-- Elapsed Time Badge (Top Right) -->
-              <span class="absolute top-3 right-3 inline-flex items-center gap-1 rounded-lg bg-[#040814]/85 px-2.5 py-1 font-mono text-[11px] font-semibold text-emerald-300 ring-1 ring-emerald-400/30 backdrop-blur-md tabular-nums">
+              <span class="absolute top-3 right-3 inline-flex items-center gap-1 rounded-lg bg-[#040814]/92 px-2.5 py-1 font-mono text-[11px] font-semibold text-emerald-300 ring-1 ring-emerald-400/30 md:bg-[#040814]/85 md:backdrop-blur-md tabular-nums">
                 <Clock class="h-3 w-3" />
                 {formatRelativeElapsed(item.publishedAt, nowMs)}
               </span>

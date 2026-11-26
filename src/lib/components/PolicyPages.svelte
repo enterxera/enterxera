@@ -54,7 +54,7 @@
       {/each}
     </div>
 
-    <article class="rounded-3xl border border-sky-300/18 bg-[#09152E]/75 p-5 shadow-[0_24px_64px_rgba(3,10,28,0.68)] backdrop-blur-2xl sm:p-10">
+    <article class="rounded-3xl border border-sky-300/18 bg-[#09152E]/92 p-5 shadow-[0_24px_64px_rgba(3,10,28,0.68)] md:bg-[#09152E]/75 md:backdrop-blur-2xl sm:p-10">
       {#if view === 'about'}
         <div class="flex items-center gap-2.5 text-xs font-bold tracking-[0.14em] text-[#38BDF8] uppercase">
           <Sparkles class="h-4 w-4" />

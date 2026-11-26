@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { Film, Loader2, Search, Star, Tv, X } from 'lucide-svelte';
   import { fly } from 'svelte/transition';
+  import { lockBodyScroll, portal } from '../actions/portal';
   import {
     resolveMalIdFromBrowser,
     searchMalSuggestionsFromBrowser,
@@ -26,11 +28,26 @@
   let imageErrors = $state<Record<string, boolean>>({});
 
   let containerEl = $state<HTMLDivElement | null>(null);
+  let mobileOverlayEl = $state<HTMLDivElement | null>(null);
   let desktopInputEl = $state<HTMLInputElement | null>(null);
   let mobileInputEl = $state<HTMLInputElement | null>(null);
 
   let debounceTimer: ReturnType<typeof setTimeout> | undefined;
   let activeAbort: AbortController | null = null;
+
+  $effect(() => {
+    if (mobileExpanded) {
+      return lockBodyScroll();
+    }
+  });
+
+  function openMobileSearch() {
+    mobileExpanded = true;
+    dropdownOpen = true;
+    void tick().then(() => {
+      mobileInputEl?.focus();
+    });
+  }
 
   async function runSearch(searchText: string) {
     const trimmed = searchText.trim();
@@ -220,8 +237,7 @@
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       if (window.innerWidth < 768) {
-        mobileExpanded = true;
-        setTimeout(() => mobileInputEl?.focus(), 40);
+        openMobileSearch();
       } else {
         desktopInputEl?.focus();
         dropdownOpen = true;
@@ -232,8 +248,7 @@
     if (e.key === '/' && !isTyping) {
       e.preventDefault();
       if (window.innerWidth < 768) {
-        mobileExpanded = true;
-        setTimeout(() => mobileInputEl?.focus(), 40);
+        openMobileSearch();
       } else {
         desktopInputEl?.focus();
         dropdownOpen = true;
@@ -245,7 +260,10 @@
 <svelte:window
   onkeydown={handleGlobalKeydown}
   onclick={(e) => {
-    if (containerEl && !containerEl.contains(e.target as Node)) {
+    const target = e.target as Node;
+    const insideContainer = containerEl ? containerEl.contains(target) : false;
+    const insideMobileOverlay = mobileOverlayEl ? mobileOverlayEl.contains(target) : false;
+    if (!insideContainer && !insideMobileOverlay) {
       dropdownOpen = false;
       mobileExpanded = false;
     }
@@ -269,7 +287,7 @@
       aria-expanded={dropdownOpen && query.trim().length >= 2}
       aria-controls="global-search-suggestions"
       aria-activedescendant={activeIndex >= 0 ? `global-search-opt-${activeIndex}` : undefined}
-      class="w-full rounded-xl border border-sky-300/20 bg-[#0A1428]/80 py-2 pr-14 pl-9 text-xs text-white placeholder-slate-400 backdrop-blur-xl transition-colors focus:border-[#38BDF8]/65 focus:bg-[#0D1A35]"
+      class="w-full rounded-xl border border-sky-300/20 bg-[#0A1428]/85 py-2 pr-14 pl-9 text-xs text-white placeholder-slate-400 md:backdrop-blur-xl transition-colors focus:border-[#38BDF8]/65 focus:bg-[#0D1A35]"
     />
     {#if query}
       <button
@@ -289,18 +307,20 @@
     {/if}
   </div>
 
-  <!-- Mobile Search Toggle Button -->
+  <!-- Mobile Search Toggle Button (40px touch target) -->
   <button
     type="button"
-    onclick={() => {
-      mobileExpanded = !mobileExpanded;
+    onclick={(e) => {
+      e.stopPropagation();
       if (mobileExpanded) {
-        dropdownOpen = true;
-        setTimeout(() => mobileInputEl?.focus(), 40);
+        closeAll();
+      } else {
+        openMobileSearch();
       }
     }}
-    aria-label="Search anime"
-    class="flex h-9 w-9 items-center justify-center rounded-xl border border-sky-300/20 bg-[#0A1428]/80 text-sky-200 transition-colors hover:border-[#38BDF8]/50 hover:text-white md:hidden"
+    aria-label={mobileExpanded ? 'Close anime search' : 'Search anime'}
+    aria-expanded={mobileExpanded}
+    class="flex h-10 w-10 items-center justify-center rounded-xl border border-sky-300/20 bg-[#0A1428]/90 text-sky-200 transition-colors hover:border-[#38BDF8]/50 hover:text-white active:scale-[0.97] md:hidden"
   >
     {#if mobileExpanded}
       <X class="h-4 w-4" />
@@ -309,123 +329,169 @@
     {/if}
   </button>
 
-  <!-- Mobile Expanded Search Bar -->
+  <!-- Mobile Fullscreen Search Overlay (Portaled to document.body so header stacking/blur never traps it) -->
   {#if mobileExpanded}
     <div
-      transition:fly={{ y: -8, duration: 180 }}
-      class="fixed inset-x-3 top-[calc(3.75rem+env(safe-area-inset-top))] z-50 rounded-2xl border border-sky-300/25 bg-[#071126]/96 p-3 shadow-[0_20px_50px_rgba(2,6,23,0.92)] backdrop-blur-2xl sm:inset-x-4 md:hidden"
+      use:portal
+      bind:this={mobileOverlayEl}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Search anime"
+      transition:fly={{ y: -8, duration: 150 }}
+      onclick={(e) => {
+        if (e.target === mobileOverlayEl) {
+          closeAll();
+        }
+      }}
+      class="fixed inset-0 z-[95] flex flex-col bg-[#040814]/96 md:hidden"
     >
-      <div class="relative">
-        <Search class="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#38BDF8]" />
-        <input
-          bind:this={mobileInputEl}
-          type="text"
-          bind:value={query}
-          onfocus={() => (dropdownOpen = true)}
-          oninput={() => (dropdownOpen = true)}
-          onkeydown={handleKeydown}
-          placeholder="Search anime by title..."
-          aria-label="Global anime search"
-          class="w-full rounded-xl border border-sky-300/25 bg-[#0C1933] py-2.5 pr-9 pl-10 text-base text-white placeholder-slate-400 focus:border-[#38BDF8] sm:text-sm"
-        />
-        {#if query}
-          <button
-            type="button"
-            onclick={clearQuery}
-            aria-label="Clear search query"
-            class="absolute top-1/2 right-2.5 -translate-y-1/2 text-slate-400 hover:text-white"
-          >
-            <X class="h-4 w-4" />
-          </button>
-        {/if}
-      </div>
-
-      {#if query.trim().length >= 2}
-        <div class="mt-2.5 max-h-[65dvh] overflow-y-auto overscroll-contain">
-          {#if loading && suggestions.length === 0}
-            <div class="flex items-center gap-2.5 px-3 py-4 text-xs text-slate-300">
-              <Loader2 class="h-4 w-4 animate-spin text-[#38BDF8]" />
-              <span>Searching anime titles...</span>
-            </div>
-          {:else if errorMsg}
-            <div class="px-3 py-3 text-xs text-rose-300">{errorMsg}</div>
-          {:else if suggestions.length === 0}
-            <div class="px-3 py-4 text-xs text-slate-400">
-              No anime found matching "{query.trim()}".
-            </div>
-          {:else}
-            <ul role="listbox" class="space-y-1">
-              {#each suggestions as item, idx (item.id)}
-                {@const parts = splitTitleSeasonPart(
-                  item.title,
-                  item.mediaType === 'MOVIE' ? 'MOVIE' : 'TV',
-                  item.originalTitle
-                )}
-                <li>
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={idx === activeIndex}
-                    onclick={() => selectSuggestion(item)}
-                    disabled={Boolean(resolvingId)}
-                    class="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors {idx ===
-                    activeIndex
-                      ? 'bg-[#132952]'
-                      : 'hover:bg-[#0E2044]'}"
-                  >
-                    <div class="h-14 w-10 shrink-0 overflow-hidden rounded-lg border border-sky-300/15 bg-[#09152E]">
-                      {#if item.posterImage && !imageErrors[item.id]}
-                        <img
-                          src={item.posterImage}
-                          alt={item.title}
-                          referrerpolicy="no-referrer"
-                          onerror={() => (imageErrors[item.id] = true)}
-                          class="h-full w-full object-cover"
-                        />
-                      {:else}
-                        <div class="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#1D4ED8]/50 to-[#060E20] text-[#38BDF8]">
-                          {#if item.mediaType === 'MOVIE'}
-                            <Film class="h-4 w-4" />
-                          {:else}
-                            <Tv class="h-4 w-4" />
-                          {/if}
-                        </div>
-                      {/if}
-                    </div>
-                    <div class="min-w-0 flex-1">
-                      <div class="truncate font-display text-sm font-semibold text-white">
-                        {parts.baseTitle || item.title}
-                      </div>
-                      {#if parts.seasonPart}
-                        <div class="truncate text-[11px] font-bold tracking-wide text-[#38BDF8] uppercase">
-                          {parts.seasonPart}
-                        </div>
-                      {/if}
-                      <div class="mt-0.5 flex items-center gap-2 text-[11px] text-slate-400 tabular-nums">
-                        <span>{item.mediaType === 'MOVIE' ? 'Movie' : 'TV Series'}</span>
-                        {#if item.releaseYear}
-                          <span>·</span>
-                          <span>{item.releaseYear}</span>
-                        {/if}
-                        {#if item.score}
-                          <span>·</span>
-                          <span class="inline-flex items-center gap-0.5 text-[#38BDF8]">
-                            <Star class="h-3 w-3 fill-[#38BDF8]" />
-                            {(item.score / 20).toFixed(1)}
-                          </span>
-                        {/if}
-                      </div>
-                    </div>
-                    {#if resolvingId === item.id}
-                      <Loader2 class="h-4 w-4 shrink-0 animate-spin text-[#38BDF8]" />
-                    {/if}
-                  </button>
-                </li>
-              {/each}
-            </ul>
+      <div class="flex items-center gap-2 border-b border-sky-300/15 bg-[#060E20] px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3">
+        <div class="relative flex-1">
+          <Search class="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#38BDF8]" />
+          <input
+            bind:this={mobileInputEl}
+            type="search"
+            enterkeyhint="search"
+            bind:value={query}
+            onfocus={() => (dropdownOpen = true)}
+            oninput={() => (dropdownOpen = true)}
+            onkeydown={handleKeydown}
+            placeholder="Search anime by title..."
+            aria-label="Global anime search"
+            class="h-11 w-full rounded-xl border border-sky-300/25 bg-[#0C1933] pr-10 pl-10 text-base text-white placeholder-slate-400 focus:border-[#38BDF8] focus:outline-none"
+          />
+          {#if query}
+            <button
+              type="button"
+              onclick={clearQuery}
+              aria-label="Clear search query"
+              class="absolute top-1/2 right-1.5 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white"
+            >
+              <X class="h-4 w-4" />
+            </button>
           {/if}
         </div>
-      {/if}
+
+        <button
+          type="button"
+          onclick={closeAll}
+          class="inline-flex h-11 shrink-0 items-center justify-center rounded-xl border border-sky-300/15 bg-[#0B1936] px-3.5 text-xs font-semibold text-slate-200 active:bg-[#132952]"
+        >
+          Cancel
+        </button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto overscroll-contain px-3 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+        {#if query.trim().length < 2}
+          <div class="rounded-2xl border border-sky-300/12 bg-[#081228] px-4 py-6 text-center">
+            <Search class="mx-auto h-6 w-6 text-[#38BDF8]/70" />
+            <p class="mt-2 font-display text-sm font-semibold text-white">
+              Search official MAL catalog
+            </p>
+            <p class="mt-1 text-xs text-slate-400">
+              Type at least 2 characters to search anime series, movies, and seasons.
+            </p>
+          </div>
+        {:else if loading && suggestions.length === 0}
+          <div class="flex items-center gap-2.5 rounded-2xl border border-sky-300/12 bg-[#081228] px-4 py-5 text-xs text-slate-300">
+            <Loader2 class="h-4 w-4 animate-spin text-[#38BDF8]" />
+            <span>Searching anime titles...</span>
+          </div>
+        {:else if errorMsg}
+          <div class="rounded-2xl border border-rose-400/20 bg-[#121629] px-4 py-4 text-xs text-rose-300">
+            {errorMsg}
+          </div>
+        {:else if suggestions.length === 0}
+          <div class="rounded-2xl border border-sky-300/12 bg-[#081228] px-4 py-5 text-center text-xs text-slate-400">
+            No anime found matching "{query.trim()}".
+          </div>
+        {:else}
+          <ul role="listbox" class="space-y-1.5">
+            {#each suggestions as item, idx (item.id)}
+              {@const parts = splitTitleSeasonPart(
+                item.title,
+                item.mediaType === 'MOVIE' ? 'MOVIE' : 'TV',
+                item.originalTitle
+              )}
+              <li>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={idx === activeIndex}
+                  onclick={() => selectSuggestion(item)}
+                  disabled={Boolean(resolvingId)}
+                  class="flex min-h-[60px] w-full items-center gap-3 rounded-2xl border border-sky-300/10 bg-[#081228] px-3 py-2 text-left transition-colors active:bg-[#132952] {idx ===
+                  activeIndex
+                    ? 'border-cyan-300/35 bg-[#102348]'
+                    : 'hover:bg-[#0E2044]'}"
+                >
+                  <div class="h-14 w-10 shrink-0 overflow-hidden rounded-lg border border-sky-300/15 bg-[#09152E]">
+                    {#if item.posterImage && !imageErrors[item.id]}
+                      <img
+                        src={item.posterImage}
+                        alt={item.title}
+                        referrerpolicy="no-referrer"
+                        onerror={() => (imageErrors[item.id] = true)}
+                        class="h-full w-full object-cover"
+                      />
+                    {:else}
+                      <div class="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#1D4ED8]/50 to-[#060E20] text-[#38BDF8]">
+                        {#if item.mediaType === 'MOVIE'}
+                          <Film class="h-4 w-4" />
+                        {:else}
+                          <Tv class="h-4 w-4" />
+                        {/if}
+                      </div>
+                    {/if}
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <div class="truncate font-display text-sm font-semibold text-white">
+                      {parts.baseTitle || item.title}
+                    </div>
+                    {#if parts.seasonPart}
+                      <div class="truncate text-[11px] font-bold tracking-wide text-[#38BDF8] uppercase">
+                        {parts.seasonPart}
+                      </div>
+                    {/if}
+                    <div class="mt-0.5 flex items-center gap-2 text-[11px] text-slate-400 tabular-nums">
+                      <span>{item.mediaType === 'MOVIE' ? 'Movie' : 'TV Series'}</span>
+                      {#if item.releaseYear}
+                        <span>·</span>
+                        <span>{item.releaseYear}</span>
+                      {/if}
+                      {#if item.score}
+                        <span>·</span>
+                        <span class="inline-flex items-center gap-0.5 text-[#38BDF8]">
+                          <Star class="h-3 w-3 fill-[#38BDF8]" />
+                          {(item.score / 20).toFixed(1)}
+                        </span>
+                      {/if}
+                    </div>
+                  </div>
+                  {#if resolvingId === item.id}
+                    <Loader2 class="h-4 w-4 shrink-0 animate-spin text-[#38BDF8]" />
+                  {/if}
+                </button>
+              </li>
+            {/each}
+          </ul>
+
+          {#if onSearchCatalog}
+            <button
+              type="button"
+              onclick={() => {
+                const q = query.trim();
+                closeAll();
+                onSearchCatalog(q);
+              }}
+              class="mt-3 flex min-h-[44px] w-full items-center justify-between rounded-xl border border-cyan-300/25 bg-[#0B1B3B] px-4 py-2.5 text-xs font-semibold text-[#38BDF8] active:bg-[#132952]"
+            >
+              <span class="truncate">Browse all results for "{query.trim()}"</span>
+              <span aria-hidden="true">→</span>
+            </button>
+          {/if}
+        {/if}
+      </div>
     </div>
   {/if}
 
@@ -434,7 +500,7 @@
     <div
       id="global-search-suggestions"
       transition:fly={{ y: -6, duration: 160 }}
-      class="absolute top-full right-0 z-50 mt-2.5 hidden w-[390px] overflow-hidden rounded-2xl border border-sky-300/20 bg-[#071126]/95 shadow-[0_24px_60px_rgba(2,6,23,0.92)] backdrop-blur-2xl md:block lg:w-[430px]"
+      class="absolute top-full right-0 z-50 mt-2.5 hidden w-[390px] overflow-hidden rounded-2xl border border-sky-300/20 bg-[#071126]/95 shadow-[0_24px_60px_rgba(2,6,23,0.92)] md:block md:backdrop-blur-xl lg:w-[430px]"
     >
       {#if loading && suggestions.length === 0}
         <div class="flex items-center gap-2.5 px-4 py-5 text-xs text-slate-300">

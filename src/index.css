@@ -56,19 +56,17 @@
 }
 
 .gpu-layer {
-  transform: translate3d(0, 0, 0);
   backface-visibility: hidden;
 }
 
+@media (min-width: 768px) {
+  .gpu-layer {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
 .exe-carved-logo {
-  filter:
-    contrast(1.06)
-    brightness(1.04)
-    saturate(1.06)
-    drop-shadow(0 1px 0 rgba(255, 255, 255, 0.24))
-    drop-shadow(0 2px 3px rgba(2, 6, 23, 0.96))
-    drop-shadow(0 10px 24px rgba(2, 6, 23, 0.9))
-    drop-shadow(0 0 22px rgba(56, 189, 248, 0.2));
+  filter: drop-shadow(0 4px 12px rgba(2, 6, 23, 0.92));
 }
 
 .exe-carved-title {
@@ -76,11 +74,28 @@
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  filter:
-    drop-shadow(0 1px 0 rgba(2, 6, 23, 0.95))
-    drop-shadow(0 3px 0 rgba(15, 23, 42, 0.72))
-    drop-shadow(0 10px 24px rgba(2, 6, 23, 0.92))
-    drop-shadow(0 0 24px rgba(56, 189, 248, 0.18));
+  filter: drop-shadow(0 3px 10px rgba(2, 6, 23, 0.9));
+}
+
+@media (min-width: 768px) {
+  .exe-carved-logo {
+    filter:
+      contrast(1.06)
+      brightness(1.04)
+      saturate(1.06)
+      drop-shadow(0 1px 0 rgba(255, 255, 255, 0.24))
+      drop-shadow(0 2px 3px rgba(2, 6, 23, 0.96))
+      drop-shadow(0 10px 24px rgba(2, 6, 23, 0.9))
+      drop-shadow(0 0 22px rgba(56, 189, 248, 0.2));
+  }
+
+  .exe-carved-title {
+    filter:
+      drop-shadow(0 1px 0 rgba(2, 6, 23, 0.95))
+      drop-shadow(0 3px 0 rgba(15, 23, 42, 0.72))
+      drop-shadow(0 10px 24px rgba(2, 6, 23, 0.92))
+      drop-shadow(0 0 24px rgba(56, 189, 248, 0.18));
+  }
 }
 
 @keyframes exe-ken-burns {
@@ -92,9 +107,11 @@
   }
 }
 
-.animate-ken-burns {
-  will-change: transform;
-  animation: exe-ken-burns 9s cubic-bezier(0.25, 0.1, 0.25, 1) forwards;
+@media (min-width: 768px) {
+  .animate-ken-burns {
+    will-change: transform;
+    animation: exe-ken-burns 9s cubic-bezier(0.25, 0.1, 0.25, 1) forwards;
+  }
 }
 
 @keyframes exe-slide-progress {

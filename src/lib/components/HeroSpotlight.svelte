@@ -50,7 +50,9 @@
   });
 
   $effect(() => {
-    if (typeof Image === 'undefined' || heroWorks.length <= 1) return;
+    if (typeof Image === 'undefined' || typeof window === 'undefined' || heroWorks.length <= 1) return;
+    const navConn = (navigator as { connection?: { saveData?: boolean } }).connection;
+    if (window.innerWidth < 768 || navConn?.saveData) return;
     const next = heroWorks[(activeIndex + 1) % heroWorks.length];
     if (!next) return;
     const preloads: HTMLImageElement[] = [];
@@ -96,7 +98,7 @@
 
 <section id="top" class="relative w-full overflow-hidden bg-[#040814]">
   {#if loading || featuredWorks.length === 0}
-    <div class="relative flex min-h-[540px] w-full items-end bg-[#081024] px-4 pt-28 pb-10 sm:min-h-[600px] sm:px-6 sm:pt-32 sm:pb-12 lg:min-h-[680px] lg:px-10 lg:pb-14">
+    <div class="relative flex min-h-[470px] w-full items-end bg-[#081024] px-4 pt-28 pb-10 sm:min-h-[580px] sm:px-6 sm:pt-32 sm:pb-12 lg:min-h-[680px] lg:px-10 lg:pb-14">
       <div class="mx-auto w-full max-w-[1440px] space-y-4">
         <div class="h-4 w-48 animate-pulse rounded bg-sky-300/15"></div>
         <div class="h-14 w-2/3 max-w-xl animate-pulse rounded bg-sky-300/15"></div>
@@ -105,7 +107,7 @@
       </div>
     </div>
   {:else if currentWork}
-    <div class="relative min-h-[540px] w-full sm:min-h-[600px] lg:min-h-[680px]">
+    <div class="relative min-h-[470px] w-full sm:min-h-[580px] lg:min-h-[680px]">
       {#key currentWork.id}
         {@const bannerSrc = currentWork.bannerImage || currentWork.heroPoster || currentWork.coverImage}
         <div
@@ -151,7 +153,7 @@
       {/key}
 
       <div
-        class="relative z-10 mx-auto flex min-h-[540px] max-w-[1440px] flex-col justify-end px-4 pt-28 pb-8 sm:min-h-[600px] sm:px-6 sm:pt-32 sm:pb-10 lg:min-h-[680px] lg:px-10 lg:pb-14"
+        class="relative z-10 mx-auto flex min-h-[470px] max-w-[1440px] flex-col justify-end px-4 pt-28 pb-8 sm:min-h-[580px] sm:px-6 sm:pt-32 sm:pb-10 lg:min-h-[680px] lg:px-10 lg:pb-14"
       >
         <div class="flex flex-col justify-between gap-7 sm:gap-10 lg:flex-row lg:items-end">
           {#key currentWork.id}
@@ -263,7 +265,7 @@
                 <button
                   type="button"
                   onclick={() => onToggleWatchlist(currentWork)}
-                  class="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0D1E42]/80 px-5 py-3 text-xs font-semibold text-white whitespace-nowrap shrink-0 backdrop-blur-xl transition-colors duration-150 hover:bg-[#163066] sm:text-sm"
+                  class="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0D1E42]/92 px-5 py-3 text-xs font-semibold text-white whitespace-nowrap shrink-0 md:bg-[#0D1E42]/80 md:backdrop-blur-xl transition-colors duration-150 hover:bg-[#163066] sm:text-sm"
                 >
                   {#if watchlistIds.has(currentWork.id)}
                     <Check class="h-4 w-4 text-[#22D3EE]" />
@@ -287,7 +289,7 @@
                 type="button"
                 onclick={prevSlide}
                 aria-label="Previous trending anime"
-                class="flex h-9 w-9 items-center justify-center rounded-full bg-[#0D1E42]/80 text-white backdrop-blur-xl transition-colors hover:bg-[#0EA5E9]"
+                class="flex h-9 w-9 items-center justify-center rounded-full bg-[#0D1E42]/92 text-white md:bg-[#0D1E42]/80 md:backdrop-blur-xl transition-colors hover:bg-[#0EA5E9]"
               >
                 <ChevronLeft class="h-4 w-4" />
               </button>
@@ -295,13 +297,13 @@
                 type="button"
                 onclick={nextSlide}
                 aria-label="Next trending anime"
-                class="flex h-9 w-9 items-center justify-center rounded-full bg-[#0D1E42]/80 text-white backdrop-blur-xl transition-colors hover:bg-[#0EA5E9]"
+                class="flex h-9 w-9 items-center justify-center rounded-full bg-[#0D1E42]/92 text-white md:bg-[#0D1E42]/80 md:backdrop-blur-xl transition-colors hover:bg-[#0EA5E9]"
               >
                 <ChevronRight class="h-4 w-4" />
               </button>
             </div>
 
-            <div class="no-scrollbar flex w-full touch-pan-x items-center gap-2 overflow-x-auto pb-1 lg:grid lg:w-auto lg:grid-cols-5 lg:gap-2 lg:overflow-visible lg:pb-0">
+            <div class="no-scrollbar flex w-full overscroll-x-contain items-center gap-2 overflow-x-auto pb-1 lg:grid lg:w-auto lg:grid-cols-5 lg:gap-2 lg:overflow-visible lg:pb-0">
               {#each heroWorks as slide, idx (slide.id)}
                 {@const thumbSrc = slide.coverImage || slide.heroPoster}
                 <button

@@ -41,7 +41,9 @@ export async function loadClixIndex(): Promise<ClixIndexPayload | null> {
   if (typeof window === 'undefined') return null;
   if (inflightIndexLoad) return inflightIndexLoad;
 
-  inflightIndexLoad = fetch('/data/clix-index.json')
+  inflightIndexLoad = fetch('/data/clix-index.json', {
+    signal: AbortSignal.timeout(12000),
+  })
     .then(async (res) => {
       if (!res.ok) return null;
       const json = (await res.json()) as ClixIndexPayload;

@@ -287,7 +287,7 @@
     <!-- Top Header + Live Next Broadcast Spotlight -->
     <div class="grid grid-cols-1 gap-5 sm:gap-6 lg:grid-cols-12 lg:items-stretch">
       <!-- Left Title & Stats -->
-      <div class="flex flex-col justify-between rounded-3xl border border-sky-300/15 bg-[#081228]/80 p-4 shadow-[0_18px_46px_rgba(2,8,24,0.65)] backdrop-blur-2xl sm:p-6 lg:col-span-7 lg:p-7">
+      <div class="flex flex-col justify-between rounded-3xl border border-sky-300/15 bg-[#081228]/94 p-4 shadow-[0_18px_46px_rgba(2,8,24,0.65)] md:bg-[#081228]/80 md:backdrop-blur-2xl sm:p-6 lg:col-span-7 lg:p-7">
         <div>
           <div class="flex flex-wrap items-center gap-2 text-xs font-bold tracking-[0.14em] text-[#38BDF8] uppercase">
             <span class="inline-flex items-center gap-1.5">
@@ -367,7 +367,7 @@
       </div>
 
       <!-- Right: Next Broadcast Live Countdown Spotlight -->
-      <div class="relative overflow-hidden rounded-3xl border border-cyan-300/25 bg-gradient-to-br from-[#0A1838]/95 via-[#071128]/95 to-[#040814] p-4 shadow-[0_18px_46px_rgba(2,8,24,0.75)] backdrop-blur-2xl sm:p-6 lg:col-span-5">
+      <div class="relative overflow-hidden rounded-3xl border border-cyan-300/25 bg-gradient-to-br from-[#0A1838]/95 via-[#071128]/95 to-[#040814] p-4 shadow-[0_18px_46px_rgba(2,8,24,0.75)] md:backdrop-blur-2xl sm:p-6 lg:col-span-5">
         {#if nextUpcoming}
           {#if nextUpcoming.dominantColor}
             <div
@@ -492,7 +492,7 @@
     </div>
 
     <!-- 7-Day Interactive Selector Strip -->
-    <div class="mt-6 flex flex-col gap-3 rounded-2xl border border-sky-300/15 bg-[#081228]/75 p-3.5 backdrop-blur-xl lg:flex-row lg:items-center lg:justify-between">
+    <div class="mt-6 flex flex-col gap-3 rounded-2xl border border-sky-300/15 bg-[#081228]/94 p-3.5 md:bg-[#081228]/75 md:backdrop-blur-xl lg:flex-row lg:items-center lg:justify-between">
       <div class="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0 no-scrollbar">
         <button
           type="button"
@@ -676,7 +676,7 @@
                     ? Math.min(100, Math.round((entry.episode / entry.totalEpisodes) * 100))
                     : null}
                   <article
-                    class="group relative flex gap-3 overflow-hidden rounded-2xl border border-sky-300/15 bg-[#081228]/85 p-3 shadow-[0_12px_30px_rgba(3,10,28,0.55)] backdrop-blur-xl transition-all duration-150 hover:-translate-y-0.5 hover:border-cyan-300/45 hover:bg-[#0B1936]/95 sm:gap-4 sm:p-3.5"
+                    class="group relative flex gap-3 overflow-hidden rounded-2xl border border-sky-300/15 bg-[#081228]/94 p-3 shadow-[0_12px_30px_rgba(3,10,28,0.55)] md:bg-[#081228]/85 md:backdrop-blur-xl transition-colors duration-150 md:hover:-translate-y-0.5 hover:border-cyan-300/45 hover:bg-[#0B1936]/95 sm:gap-4 sm:p-3.5"
                   >
                     <!-- Poster -->
                     <button
@@ -831,7 +831,7 @@
           {#each filteredItems as entry (entry.id)}
             {@const aired = entry.airingAt * 1000 <= nowMs}
             {@const labels = formatDayShortLabel(entry.airingAt)}
-            <div class="group flex flex-col justify-between gap-3 rounded-2xl border border-sky-300/15 bg-[#081228]/85 p-3.5 backdrop-blur-xl transition-colors hover:border-cyan-300/45 sm:flex-row sm:items-center sm:gap-4 sm:p-4">
+            <div class="group flex flex-col justify-between gap-3 rounded-2xl border border-sky-300/15 bg-[#081228]/94 p-3.5 md:bg-[#081228]/85 md:backdrop-blur-xl transition-colors hover:border-cyan-300/45 sm:flex-row sm:items-center sm:gap-4 sm:p-4">
               <div class="flex items-center gap-3 min-w-0 sm:gap-4">
                 <div class="w-16 shrink-0 text-left sm:w-24 sm:text-center">
                   <div class="font-mono text-xs font-bold text-[#38BDF8] tabular-nums">

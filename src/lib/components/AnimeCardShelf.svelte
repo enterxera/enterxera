@@ -71,7 +71,7 @@
 
     <div
       bind:this={railEl}
-      class="no-scrollbar mt-5 flex touch-pan-x snap-x snap-mandatory gap-3.5 overflow-x-auto pb-4 sm:mt-6 sm:gap-5 lg:gap-6"
+      class="no-scrollbar mt-5 flex overscroll-x-contain gap-3.5 overflow-x-auto pb-4 sm:mt-6 sm:snap-x sm:snap-mandatory sm:gap-5 lg:gap-6"
     >
       {#if loading && works.length === 0}
         {#each [1, 2, 3, 4, 5, 6] as sk (sk)}
@@ -131,7 +131,7 @@
                 aria-label={watchlistIds.has(work.id)
                   ? `Remove ${work.title} from watchlist`
                   : `Add ${work.title} to watchlist`}
-                class="absolute top-2 right-2 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-[#040814]/80 text-white backdrop-blur-md transition-colors hover:bg-[#0EA5E9] md:hidden"
+                class="absolute top-2 right-2 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-[#040814]/90 text-white transition-colors hover:bg-[#0EA5E9] md:hidden"
               >
                 {#if watchlistIds.has(work.id)}
                   <Check class="h-3.5 w-3.5 text-[#22D3EE]" />

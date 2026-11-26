@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Download, Trash2, X } from 'lucide-svelte';
   import { fade, fly } from 'svelte/transition';
+  import { lockBodyScroll, portal } from '../actions/portal';
   import type { WatchStatus, WatchlistEntry } from '../../types/anilist';
 
   interface Props {
@@ -12,6 +13,12 @@
   }
 
   let { open, entries, onClose, onSelectAnimeId, onUpdateStatus }: Props = $props();
+
+  $effect(() => {
+    if (open) {
+      return lockBodyScroll();
+    }
+  });
 
   let statusFilter = $state<'All' | WatchStatus>('All');
 
@@ -36,18 +43,18 @@
 </script>
 
 {#if open}
-  <div class="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label="Watchlist drawer">
+  <div use:portal class="fixed inset-0 z-[95] flex justify-end" role="dialog" aria-modal="true" aria-label="Watchlist drawer">
     <button
       type="button"
       transition:fade={{ duration: 150 }}
       onclick={onClose}
       aria-label="Close watchlist backdrop"
-      class="absolute inset-0 bg-[#02050E]/80 backdrop-blur-sm"
+      class="absolute inset-0 bg-[#02050E]/82 md:backdrop-blur-sm"
     ></button>
 
     <aside
       transition:fly={{ x: 380, duration: 220 }}
-      class="relative z-10 flex h-[100dvh] w-full max-w-md flex-col border-l border-sky-300/20 bg-[#081226]/92 pt-[env(safe-area-inset-top)] shadow-2xl backdrop-blur-2xl"
+      class="relative z-10 flex h-[100dvh] w-full max-w-md flex-col border-l border-sky-300/20 bg-[#081226]/98 pt-[env(safe-area-inset-top)] shadow-2xl md:bg-[#081226]/92 md:backdrop-blur-xl"
     >
       <div class="flex items-center justify-between border-b border-sky-300/15 px-4 py-3.5 sm:px-6 sm:py-4">
         <div>
@@ -61,18 +68,18 @@
           type="button"
           onclick={onClose}
           aria-label="Close watchlist"
-          class="flex h-9 w-9 items-center justify-center rounded-xl bg-[#0D1E42] text-white transition-colors hover:bg-[#0EA5E9]"
+          class="flex h-10 w-10 items-center justify-center rounded-xl bg-[#0D1E42] text-white transition-colors hover:bg-[#0EA5E9]"
         >
           <X class="h-4 w-4" />
         </button>
       </div>
 
-      <div class="no-scrollbar flex items-center gap-1 overflow-x-auto border-b border-sky-300/15 px-4 py-2.5 sm:px-6 sm:py-3">
+      <div class="no-scrollbar flex items-center gap-1.5 overflow-x-auto border-b border-sky-300/15 px-4 py-2.5 sm:px-6 sm:py-3">
         {#each ['All', 'Watching', 'Completed', 'Plan to Watch'] as tab (tab)}
           <button
             type="button"
             onclick={() => (statusFilter = tab as typeof statusFilter)}
-            class="shrink-0 rounded-lg px-2.5 py-1 text-xs font-semibold whitespace-nowrap transition-colors {statusFilter ===
+            class="min-h-[36px] shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors {statusFilter ===
             tab
               ? 'bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white'
               : 'text-slate-300/70 hover:text-white'}"
@@ -82,7 +89,7 @@
         {/each}
       </div>
 
-      <div class="flex-1 overflow-y-auto px-4 py-3 sm:px-6 sm:py-4">
+      <div class="flex-1 overflow-y-auto overscroll-contain px-4 py-3 sm:px-6 sm:py-4">
         {#if filteredEntries.length === 0}
           <div class="py-16 text-center">
             <p class="font-display text-base font-bold text-white">Your Watchlist is empty</p>
@@ -136,7 +143,7 @@
                     type="button"
                     onclick={() => onUpdateStatus(item.id, null)}
                     aria-label={`Remove ${item.title} from watchlist`}
-                    class="p-1.5 text-slate-400 hover:text-[#38BDF8]"
+                    class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-white/5 hover:text-[#38BDF8]"
                   >
                     <Trash2 class="h-4 w-4" />
                   </button>
@@ -147,7 +154,7 @@
                     <button
                       type="button"
                       onclick={() => onUpdateStatus(item.id, st as WatchStatus)}
-                      class="rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors {item.status ===
+                      class="min-h-[34px] rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors {item.status ===
                       st
                         ? 'bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white'
                         : 'bg-[#0D1E42]/80 text-slate-300/80 hover:text-white'}"

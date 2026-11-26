@@ -313,7 +313,7 @@ async function fetchTmdbJson<T>(apiPath: string, env: ApiEnv): Promise<T | null>
   try {
     const res = await fetch(url.toString(), {
       headers,
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(6500),
     });
     if (!res.ok) return null;
     return (await res.json()) as T;
@@ -329,6 +329,8 @@ interface TmdbSearchCandidate {
   original_name?: string;
   original_title?: string;
   original_language?: string;
+  first_air_date?: string;
+  release_date?: string;
   genre_ids?: number[];
   popularity?: number;
 }
@@ -352,7 +354,9 @@ function isRelevantTmdbCandidate(
 
 function pickBestTmdbSearchMatch(
   results: TmdbSearchCandidate[],
-  queryTitle: string
+  queryTitle: string,
+  yearHint?: number | null,
+  isSequel = false
 ): number {
   if (results.length === 0) return 0;
   const relevant = results.filter((r) => isRelevantTmdbCandidate(r, queryTitle));
@@ -370,11 +374,23 @@ function pickBestTmdbSearchMatch(
     const exactMatch = names.some((n) => n === target) ? 1 : 0;
     const partialMatch =
       target.length >= 4 && names.some((n) => n.includes(target) || target.includes(n)) ? 1 : 0;
+    const dateRaw = r.first_air_date || r.release_date || '';
+    const yrMatch = dateRaw.match(/^(\d{4})/);
+    const candYear = yrMatch ? Number(yrMatch[1]) : null;
+    let yearBonus = 0;
+    if (yearHint && candYear) {
+      if (candYear === yearHint) yearBonus = 45;
+      else if (Math.abs(candYear - yearHint) === 1) yearBonus = 20;
+      else if (isSequel && candYear < yearHint && yearHint - candYear <= 15) yearBonus = 15;
+      else if (candYear > yearHint + 1) yearBonus = -60;
+      else if (!isSequel && yearHint - candYear >= 8) yearBonus = -35;
+    }
     const score =
       isAnim * 100 +
       isJa * 50 +
       exactMatch * 40 +
       partialMatch * 15 +
+      yearBonus +
       Math.min(10, Math.log10((r.popularity ?? 0) + 1));
     return { id: r.id, score };
   });
@@ -390,10 +406,16 @@ async function resolveTmdbId(
   titleHint?: string,
   imdbId?: string | null,
   romajiHint?: string | null,
-  skipRawId = false
+  skipRawId = false,
+  yearHint?: number | null,
+  isSequel = false
 ): Promise<number> {
   let tmdbId = !skipRawId && tmdbIdRaw ? Number(tmdbIdRaw) : 0;
   if (Number.isInteger(tmdbId) && tmdbId > 0) return tmdbId;
+
+  const resolveKey = `tmdb_resolved_id_v1:${mediaType}:${imdbId ?? ''}:${titleHint ?? ''}:${romajiHint ?? ''}:${yearHint ?? ''}:${isSequel ? '1' : '0'}`;
+  const cachedId = getCached<number>(resolveKey);
+  if (cachedId && cachedId > 0) return cachedId;
 
   if (imdbId) {
     const findRes = await fetchTmdbJson<{
@@ -404,7 +426,7 @@ async function resolveTmdbId(
       mediaType === 'movie'
         ? findRes?.movie_results?.[0]?.id ?? findRes?.tv_results?.[0]?.id ?? 0
         : findRes?.tv_results?.[0]?.id ?? findRes?.movie_results?.[0]?.id ?? 0;
-    if (tmdbId > 0) return tmdbId;
+    if (tmdbId > 0) return setCached(resolveKey, tmdbId, ANIZIP_TTL_MS);
   }
 
   const stripSeason = (raw: string) =>
@@ -435,8 +457,8 @@ async function resolveTmdbId(
       env
     );
     if (searchRes?.results && searchRes.results.length > 0) {
-      const picked = pickBestTmdbSearchMatch(searchRes.results, q);
-      if (picked > 0) return picked;
+      const picked = pickBestTmdbSearchMatch(searchRes.results, q, yearHint, isSequel);
+      if (picked > 0) return setCached(resolveKey, picked, ANIZIP_TTL_MS);
     }
   }
 
@@ -449,7 +471,8 @@ async function fetchTmdbArtwork(
   formatHint: string,
   titleHint?: string,
   imdbId?: string | null,
-  romajiHint?: string | null
+  romajiHint?: string | null,
+  yearHint?: number | null
 ): Promise<TmdbArtworkResult> {
   const empty: TmdbArtworkResult = {
     heroBackdrop: null,
@@ -465,9 +488,10 @@ async function fetchTmdbArtwork(
   if (!hasCreds) return empty;
 
   const seasonNum = extractSeasonNumber(titleHint, romajiHint);
+  const isSequel = isSeasonSequelOrPart(titleHint, romajiHint);
   const mediaType = formatHint === 'MOVIE' ? 'movie' : 'tv';
 
-  const cacheKey = `tmdb_art_v2:${mediaType}:${tmdbIdRaw || imdbId || titleHint || romajiHint || ''}:s${seasonNum}`;
+  const cacheKey = `tmdb_art_v2:${mediaType}:${tmdbIdRaw || imdbId || titleHint || romajiHint || ''}:s${seasonNum}:y${yearHint ?? ''}`;
   const cached = getCached<TmdbArtworkResult>(cacheKey);
   if (cached) return cached;
 
@@ -478,7 +502,9 @@ async function fetchTmdbArtwork(
     titleHint,
     imdbId,
     romajiHint,
-    false
+    false,
+    yearHint,
+    isSequel
   );
   if (!tmdbId) return setCached(cacheKey, empty, 60 * 60 * 1000);
 
@@ -801,13 +827,25 @@ async function fetchTmdbSeasonEpisodes(
   return setCached(cacheKey, eps, eps.length > 0 ? ANIZIP_TTL_MS : 10 * 60 * 1000);
 }
 
-async function fetchTmdbTvDetails(tmdbId: number, env: ApiEnv): Promise<TmdbTvDetails | null> {
+async function fetchTmdbTvDetails(
+  tmdbId: number,
+  env: ApiEnv,
+  waitUntil?: WaitUntilFn
+): Promise<TmdbTvDetails | null> {
   const cacheKey = `tmdb_tv_info_v1:${tmdbId}`;
   const cached = getCached<TmdbTvDetails | null>(cacheKey);
   if (cached !== null || apiCache.has(cacheKey)) return cached;
 
+  const edgeCached = await getEdgeCachedJson<TmdbTvDetails>(cacheKey);
+  if (edgeCached) {
+    return setCached(cacheKey, edgeCached, ANIZIP_TTL_MS);
+  }
+
   const data = await fetchTmdbJson<TmdbTvDetails>(`/tv/${tmdbId}?language=en-US`, env);
-  return setCached(cacheKey, data, data ? ANIZIP_TTL_MS : 10 * 60 * 1000);
+  if (data) {
+    await setEdgeCachedJson(cacheKey, data, 6 * 60 * 60, waitUntil);
+  }
+  return setCached(cacheKey, data, data ? ANIZIP_TTL_MS : 5 * 60 * 1000);
 }
 
 function parseDateMs(raw?: string | null): number | null {
@@ -994,7 +1032,7 @@ function selectCandidateTmdbSeasons(
 
 function buildTmdbStillUrl(stillPath: string | null | undefined): string | null {
   if (!stillPath) return null;
-  return `https://image.tmdb.org/t/p/w780${stillPath}`;
+  return `https://image.tmdb.org/t/p/w500${stillPath}`;
 }
 
 interface MatchTmdbEpisodeParams {
@@ -1007,6 +1045,8 @@ interface MatchTmdbEpisodeParams {
   inferredSeason?: number;
   singleSeasonOnly: boolean;
   sequenceHint?: { seasonNumber: number; nextEpisodeNumber: number } | null;
+  seriesStartDateHint?: string | null;
+  isSequel?: boolean;
 }
 
 function isAirDateCompatible(
@@ -1019,6 +1059,19 @@ function isAirDateCompatible(
   if (aMs === null || bMs === null) return true;
   const diffDays = Math.abs(aMs - bMs) / (1000 * 60 * 60 * 24);
   return diffDays <= maxDiffDays;
+}
+
+function isSeriesDateCompatible(
+  seriesStartDateHint: string | null | undefined,
+  tmdbAirDate: string | null | undefined,
+  isSequelOrLaterSeason: boolean
+): boolean {
+  if (!isSequelOrLaterSeason || !seriesStartDateHint || !tmdbAirDate) return true;
+  const startMs = parseDateMs(seriesStartDateHint);
+  const epMs = parseDateMs(tmdbAirDate);
+  if (startMs === null || epMs === null) return true;
+  // Never match episodes from a prior season aired > 28 days before this sequel/cour premiered
+  return epMs >= startMs - 28 * 24 * 60 * 60 * 1000;
 }
 
 function matchTmdbEpisodeEntry(
@@ -1045,6 +1098,9 @@ function matchTmdbEpisodeEntry(
 
   const normTitleHint = normalizeCleanTitle(opts.titleHint);
   const targetAirMs = parseDateMs(opts.airDateHint);
+  const isSequelOrLater = Boolean(
+    opts.isSequel || opts.seasonHint > 1 || (opts.inferredSeason ?? 1) > 1
+  );
 
   // Build candidate pool: include Season 0 only if seasonHint is 0 or no non-zero seasons match
   const nonZeroEntries: TmdbEpisodeItem[] = [];
@@ -1094,57 +1150,122 @@ function matchTmdbEpisodeEntry(
       if (epTitleNorm.length < 5 || /^episode\d+$/.test(epTitleNorm)) continue;
       if (!isAirDateCompatible(opts.airDateHint, ep.air_date, 45)) continue;
       const sim = titleBigramSimilarity(normTitleHint, epTitleNorm);
-      if (sim >= 0.86 && (!bestTitleMatch || sim > bestTitleMatch.sim)) {
+      if (sim >= 0.78 && (!bestTitleMatch || sim > bestTitleMatch.sim)) {
         bestTitleMatch = { ep, sim };
       }
     }
     if (bestTitleMatch) return bestTitleMatch.ep;
   }
 
-  // 3. Direct (seasonHint, episodeHint) ONLY if airDate does not conflict (>21 days mismatch = wrong season/arc)
+  // 2b. Relaxed Air-Date match (±14 days) when episode number or partial title agrees
+  if (targetAirMs !== null && searchPool.length > 0) {
+    const relaxedCandidates: Array<{ ep: TmdbEpisodeItem; score: number }> = [];
+    for (const ep of searchPool) {
+      const epMs = parseDateMs(ep.air_date);
+      if (epMs === null) continue;
+      const diffDays = Math.abs(epMs - targetAirMs) / (1000 * 60 * 60 * 24);
+      if (diffDays <= 14) {
+        const numMatches =
+          ep.episode_number === opts.episodeHint || ep.episode_number === opts.malEpNum;
+        const epTitleNorm = normalizeCleanTitle(ep.name);
+        const sim =
+          normTitleHint.length >= 4 && epTitleNorm.length >= 4
+            ? titleBigramSimilarity(normTitleHint, epTitleNorm)
+            : 0;
+        if (numMatches || sim >= 0.62) {
+          relaxedCandidates.push({
+            ep,
+            score: (14 - diffDays) * 5 + (numMatches ? 25 : 0) + sim * 40,
+          });
+        }
+      }
+    }
+    if (relaxedCandidates.length > 0) {
+      relaxedCandidates.sort((a, b) => b.score - a.score);
+      return relaxedCandidates[0].ep;
+    }
+  }
+
+  // 3. Direct (seasonHint, episodeHint) ONLY if airDate & series premiere date do not conflict
   const hintedSeasonEps = seasonsMap.get(opts.seasonHint) ?? [];
   const direct = hintedSeasonEps.find((e) => e.episode_number === opts.episodeHint);
-  if (direct && isAirDateCompatible(opts.airDateHint, direct.air_date, 21)) {
+  if (
+    direct &&
+    isAirDateCompatible(opts.airDateHint, direct.air_date, 21) &&
+    isSeriesDateCompatible(opts.seriesStartDateHint, direct.air_date, isSequelOrLater)
+  ) {
     return direct;
   }
 
-  // 4. Inferred TMDB season match (e.g. TVDB season shifted relative to TMDB season)
+  // 4. Absolute episode number in Season 1 when TMDB groups all cours into Season 1
+  const s1Eps = seasonsMap.get(1) ?? [];
+  if (opts.absHint && opts.absHint > opts.malEpNum) {
+    const absMatch = s1Eps.find((e) => e.episode_number === opts.absHint);
+    if (
+      absMatch &&
+      isAirDateCompatible(opts.airDateHint, absMatch.air_date, 21) &&
+      isSeriesDateCompatible(opts.seriesStartDateHint, absMatch.air_date, isSequelOrLater)
+    ) {
+      return absMatch;
+    }
+  }
+
+  // 5. Inferred TMDB season match (e.g. TVDB season shifted relative to TMDB season)
   if (opts.inferredSeason !== undefined && opts.inferredSeason !== opts.seasonHint) {
     const infEps = seasonsMap.get(opts.inferredSeason) ?? [];
     const infByMal = infEps.find((e) => e.episode_number === opts.malEpNum);
-    if (infByMal && isAirDateCompatible(opts.airDateHint, infByMal.air_date, 21)) {
+    if (
+      infByMal &&
+      isAirDateCompatible(opts.airDateHint, infByMal.air_date, 21) &&
+      isSeriesDateCompatible(opts.seriesStartDateHint, infByMal.air_date, isSequelOrLater)
+    ) {
       return infByMal;
     }
     const infByHint = infEps.find((e) => e.episode_number === opts.episodeHint);
-    if (infByHint && isAirDateCompatible(opts.airDateHint, infByHint.air_date, 21)) {
+    if (
+      infByHint &&
+      isAirDateCompatible(opts.airDateHint, infByHint.air_date, 21) &&
+      isSeriesDateCompatible(opts.seriesStartDateHint, infByHint.air_date, isSequelOrLater)
+    ) {
       return infByHint;
     }
   }
 
-  // 5. Sequential continuation from previous matched episode (helpful when an episode lacks airDate)
+  // 6. Sequential continuation from previous matched episode (helpful when an episode lacks airDate)
   if (opts.sequenceHint) {
     const seqEps = seasonsMap.get(opts.sequenceHint.seasonNumber) ?? [];
     const seqMatch = seqEps.find(
       (e) => e.episode_number === opts.sequenceHint!.nextEpisodeNumber
     );
-    if (seqMatch && isAirDateCompatible(opts.airDateHint, seqMatch.air_date, 21)) {
+    if (
+      seqMatch &&
+      isAirDateCompatible(opts.airDateHint, seqMatch.air_date, 21) &&
+      isSeriesDateCompatible(opts.seriesStartDateHint, seqMatch.air_date, isSequelOrLater)
+    ) {
       return seqMatch;
     }
   }
 
-  // 6. Absolute episode number in Season 1 (for shows where TMDB places everything in Season 1)
-  const s1Eps = seasonsMap.get(1) ?? [];
+  // 7. Absolute episode number fallback in Season 1 (when absHint === malEpNum)
   if (opts.absHint && opts.absHint > 0) {
     const absMatch = s1Eps.find((e) => e.episode_number === opts.absHint);
-    if (absMatch && isAirDateCompatible(opts.airDateHint, absMatch.air_date, 21)) {
+    if (
+      absMatch &&
+      isAirDateCompatible(opts.airDateHint, absMatch.air_date, 21) &&
+      isSeriesDateCompatible(opts.seriesStartDateHint, absMatch.air_date, isSequelOrLater)
+    ) {
       return absMatch;
     }
   }
 
-  // 7. Single-season Season 1 fallback ONLY when seasonHint <= 1 and air dates are compatible
+  // 8. Single-season Season 1 fallback ONLY when seasonHint <= 1 and air dates are compatible
   if (opts.singleSeasonOnly && opts.seasonHint <= 1) {
     const s1Fallback = s1Eps.find((e) => e.episode_number === opts.episodeHint);
-    if (s1Fallback && isAirDateCompatible(opts.airDateHint, s1Fallback.air_date, 21)) {
+    if (
+      s1Fallback &&
+      isAirDateCompatible(opts.airDateHint, s1Fallback.air_date, 21) &&
+      isSeriesDateCompatible(opts.seriesStartDateHint, s1Fallback.air_date, isSequelOrLater)
+    ) {
       return s1Fallback;
     }
   }
@@ -1166,7 +1287,7 @@ async function fetchAniZipRaw(
 
   for (const url of urls) {
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(5500) });
+      const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
       if (!res.ok) {
         if (res.status >= 500 || res.status === 429) failedTransiently = true;
         continue;
@@ -1218,9 +1339,14 @@ async function fetchAniZipEnrichment(
   const hasTmdbKey = Boolean(
     env.TMDB_READ_ACCESS_TOKEN?.trim() || env.TMDB_API_KEY?.trim()
   );
-  const cacheKey = `anizip_mal_tmdb_v4:${malId}:${includeEpisodes ? 'full' : 'logo'}:s${seasonNum}:${isSequel ? 'seq' : 's1'}:${hasTmdbKey ? 'tmdb' : 'std'}:${lightweightBulkMode ? 'bulk' : 'detail'}`;
+  const cacheKey = `anizip_mal_tmdb_v5:${malId}:${includeEpisodes ? 'full' : 'logo'}:s${seasonNum}:${isSequel ? 'seq' : 's1'}:${hasTmdbKey ? 'tmdb' : 'std'}:${lightweightBulkMode ? 'bulk' : 'detail'}`;
   const cached = getCached<AniZipEnrichment>(cacheKey);
   if (cached) return cached;
+
+  const edgeCached = await getEdgeCachedJson<AniZipEnrichment>(cacheKey);
+  if (edgeCached) {
+    return setCached(cacheKey, edgeCached, ANIZIP_TTL_MS);
+  }
 
   const empty: AniZipEnrichment = {
     titleLogo: null,
@@ -1252,9 +1378,27 @@ async function fetchAniZipEnrichment(
       tvdbId && !lightweightBulkMode
         ? fetchTvdbVerifiedClearlogos(tvdbId)
         : Promise.resolve<TvdbVerifiedLogos>({ english: [], nonEnglish: [] }),
-      fetchTmdbArtwork(env, azTmdbId, formatHint, titleHint, imdbId, romajiHint),
+      fetchTmdbArtwork(
+        env,
+        azTmdbId,
+        formatHint,
+        titleHint,
+        imdbId,
+        romajiHint,
+        startYearHint ?? null
+      ),
       includeEpisodes && hasTmdbKey
-        ? resolveTmdbId(env, azTmdbId, mediaType, titleHint, imdbId, romajiHint, false)
+        ? resolveTmdbId(
+            env,
+            azTmdbId,
+            mediaType,
+            titleHint,
+            imdbId,
+            romajiHint,
+            false,
+            startYearHint ?? null,
+            isSequel
+          )
         : Promise.resolve(0),
     ]);
 
@@ -1391,7 +1535,7 @@ async function fetchAniZipEnrichment(
             runtime: movieData?.runtime || azFirst?.runtime || azFirst?.length || null,
           });
         } else if (resolvedTmdbId > 0) {
-          let tvInfo = await fetchTmdbTvDetails(resolvedTmdbId, env);
+          let tvInfo = await fetchTmdbTvDetails(resolvedTmdbId, env, waitUntil);
 
           // If AniZip TMDB ID pointed to a wrong/missing TV record, retry via IMDB / title search
           if (!tvInfo && azTmdbId) {
@@ -1402,11 +1546,13 @@ async function fetchAniZipEnrichment(
               titleHint,
               imdbId,
               romajiHint,
-              true
+              true,
+              startYearHint ?? null,
+              isSequel
             );
             if (searchId > 0 && searchId !== resolvedTmdbId) {
               resolvedTmdbId = searchId;
-              tvInfo = await fetchTmdbTvDetails(resolvedTmdbId, env);
+              tvInfo = await fetchTmdbTvDetails(resolvedTmdbId, env, waitUntil);
             }
           }
 
@@ -1428,6 +1574,12 @@ async function fetchAniZipEnrichment(
               });
             }
           }
+
+          const derivedSeriesStartDate =
+            startDateHint ??
+            (startYearHint
+              ? `${startYearHint}-${String(startMonthHint ?? 1).padStart(2, '0')}-01`
+              : null);
 
           if (episodes.length === 0 && tvInfo) {
             const inferredSeason = inferTmdbSeasonFromDate(
@@ -1479,6 +1631,8 @@ async function fetchAniZipEnrichment(
                   inferredSeason,
                   singleSeasonOnly,
                   sequenceHint: lastMatchedSeq,
+                  seriesStartDateHint: derivedSeriesStartDate,
+                  isSequel,
                 });
 
                 if (tmdbEp) {
@@ -1503,6 +1657,41 @@ async function fetchAniZipEnrichment(
                   runtime: tmdbEp?.runtime || azEp.runtime || azEp.length || null,
                 });
               }
+
+              // If AniZip lags behind TMDB on a currently airing season, append newer aired TMDB episodes
+              if (
+                lastMatchedSeq &&
+                (!episodesHintCount || episodes.length < episodesHintCount)
+              ) {
+                const contSeasonEps = tmdbSeasonsMap.get(lastMatchedSeq.seasonNumber) ?? [];
+                const cutoffMs = Date.now() + 24 * 60 * 60 * 1000;
+                const maxToAdd = episodesHintCount
+                  ? Math.max(0, episodesHintCount - episodes.length)
+                  : 24;
+                const trailing = contSeasonEps
+                  .filter((ep) => {
+                    if (ep.episode_number < lastMatchedSeq!.nextEpisodeNumber) return false;
+                    const epMs = parseDateMs(ep.air_date);
+                    return epMs !== null && epMs <= cutoffMs;
+                  })
+                  .slice(0, maxToAdd);
+
+                for (const tmdbEp of trailing) {
+                  const nextNum = episodes.length + 1;
+                  const epTitle =
+                    tmdbEp.name && !/^Episode\s+\d+$/i.test(tmdbEp.name.trim())
+                      ? tmdbEp.name.trim()
+                      : `Episode ${nextNum}`;
+                  episodes.push({
+                    title: `Episode ${nextNum} - ${epTitle}`,
+                    thumbnail: buildTmdbStillUrl(tmdbEp.still_path),
+                    url: malUrl,
+                    site: tmdbEp.still_path ? 'TMDB Episode Guide' : 'Episode Guide',
+                    overview: tmdbEp.overview?.trim() || null,
+                    runtime: tmdbEp.runtime ?? null,
+                  });
+                }
+              }
             } else {
               const firstNonEmpty = (...candidates: Array<TmdbEpisodeItem[] | undefined>) =>
                 candidates.find((list) => Array.isArray(list) && list.length > 0) ?? [];
@@ -1515,30 +1704,34 @@ async function fetchAniZipEnrichment(
                 anyNonEmpty
               );
 
-              // If split cour shares one TMDB season, align start slice by series premiere date
+              // If split cour shares one TMDB season, align start slice by series premiere date (even when episodesHintCount is null while airing)
               let sliceStart = 0;
               const startMs =
                 parseDateMs(startDateHint) ??
                 (startYearHint
                   ? Date.UTC(startYearHint, Math.max(0, (startMonthHint ?? 1) - 1), 1)
                   : null);
-              if (
-                startMs !== null &&
-                episodesHintCount &&
-                episodesHintCount > 0 &&
-                rawSeasonEps.length > episodesHintCount + 2
-              ) {
-                const startIdx = rawSeasonEps.findIndex((ep) => {
-                  const epMs = parseDateMs(ep.air_date);
-                  return epMs !== null && epMs >= startMs - 10 * 24 * 60 * 60 * 1000;
-                });
-                if (startIdx >= 0) sliceStart = startIdx;
+              if (startMs !== null && rawSeasonEps.length > 1) {
+                const firstEpMs = parseDateMs(rawSeasonEps[0]?.air_date);
+                const needsCourAlign =
+                  (episodesHintCount &&
+                    episodesHintCount > 0 &&
+                    rawSeasonEps.length > episodesHintCount + 2) ||
+                  (firstEpMs !== null && startMs - firstEpMs > 45 * 24 * 60 * 60 * 1000);
+                if (needsCourAlign) {
+                  const startIdx = rawSeasonEps.findIndex((ep) => {
+                    const epMs = parseDateMs(ep.air_date);
+                    return epMs !== null && epMs >= startMs - 14 * 24 * 60 * 60 * 1000;
+                  });
+                  if (startIdx >= 0) sliceStart = startIdx;
+                }
               }
 
+              const afterSlice = sliceStart > 0 ? rawSeasonEps.slice(sliceStart) : rawSeasonEps;
               const seasonEps =
-                episodesHintCount && episodesHintCount > 0 && rawSeasonEps.length > episodesHintCount
-                  ? rawSeasonEps.slice(sliceStart, sliceStart + episodesHintCount)
-                  : rawSeasonEps;
+                episodesHintCount && episodesHintCount > 0 && afterSlice.length > episodesHintCount
+                  ? afterSlice.slice(0, episodesHintCount)
+                  : afterSlice;
 
               seasonEps.forEach((tmdbEp, idx) => {
                 const displayEpNum = sliceStart > 0 ? idx + 1 : tmdbEp.episode_number;
@@ -1578,12 +1771,23 @@ async function fetchAniZipEnrichment(
       }
     }
 
-    const ttlMs = failedTransiently && episodes.length === 0 ? 2 * 60 * 1000 : ANIZIP_TTL_MS;
-    return setCached(
-      cacheKey,
-      { titleLogo, heroBackdrop, bannerSrcSet, heroPoster, episodes },
-      ttlMs
-    );
+    const resultPayload: AniZipEnrichment = {
+      titleLogo,
+      heroBackdrop,
+      bannerSrcSet,
+      heroPoster,
+      episodes,
+    };
+    const isSolidResult =
+      episodes.some((e) => Boolean(e.thumbnail)) ||
+      Boolean(heroBackdrop) ||
+      Boolean(titleLogo) ||
+      (!failedTransiently && episodes.length > 0);
+    const ttlMs = isSolidResult ? ANIZIP_TTL_MS : 2 * 60 * 1000;
+    if (isSolidResult) {
+      await setEdgeCachedJson(cacheKey, resultPayload, 6 * 60 * 60, waitUntil);
+    }
+    return setCached(cacheKey, resultPayload, ttlMs);
   } catch {
     return setCached(cacheKey, empty, 2 * 60 * 1000);
   }
@@ -1927,10 +2131,18 @@ interface AniZipEpisodeMapRecord {
   >;
 }
 
-async function fetchAniZipEpisodeMap(malId: number): Promise<AniZipEpisodeMapRecord> {
+async function fetchAniZipEpisodeMap(
+  malId: number,
+  waitUntil?: WaitUntilFn
+): Promise<AniZipEpisodeMapRecord> {
   const cacheKey = `anizip_mal_ep_map_v3:${malId}`;
   const cached = getCached<AniZipEpisodeMapRecord>(cacheKey);
   if (cached) return cached;
+
+  const edgeCached = await getEdgeCachedJson<AniZipEpisodeMapRecord>(cacheKey);
+  if (edgeCached) {
+    return setCached(cacheKey, edgeCached, 6 * 60 * 60 * 1000);
+  }
 
   const inflight = inflightAniZipEpisodeMap.get(cacheKey);
   if (inflight) return inflight;
@@ -1939,7 +2151,7 @@ async function fetchAniZipEpisodeMap(malId: number): Promise<AniZipEpisodeMapRec
     const empty: AniZipEpisodeMapRecord = { tmdbId: null, imdbId: null, episodes: {} };
     try {
       const res = await fetch(`https://api.ani.zip/mappings?mal_id=${malId}`, {
-        signal: AbortSignal.timeout(5000),
+        signal: AbortSignal.timeout(8000),
       });
       if (!res.ok) return setCached(cacheKey, empty, 2 * 60 * 1000);
 
@@ -1974,15 +2186,15 @@ async function fetchAniZipEpisodeMap(malId: number): Promise<AniZipEpisodeMapRec
         }
       }
 
-      return setCached(
-        cacheKey,
-        {
-          tmdbId: data.mappings?.themoviedb_id ?? null,
-          imdbId: data.mappings?.imdb_id ?? null,
-          episodes,
-        },
-        6 * 60 * 60 * 1000
-      );
+      const record: AniZipEpisodeMapRecord = {
+        tmdbId: data.mappings?.themoviedb_id ?? null,
+        imdbId: data.mappings?.imdb_id ?? null,
+        episodes,
+      };
+      if (record.tmdbId || Object.keys(episodes).length > 0) {
+        await setEdgeCachedJson(cacheKey, record, 6 * 60 * 60, waitUntil);
+      }
+      return setCached(cacheKey, record, 6 * 60 * 60 * 1000);
     } catch {
       return setCached(cacheKey, empty, 2 * 60 * 1000);
     } finally {
@@ -2001,6 +2213,8 @@ async function resolveEpisodeStillAndTitle(
     title?: string;
     romajiTitle?: string | null;
     format?: string | null;
+    seasonYear?: number | null;
+    publishedAt?: number | null;
     bannerImage: string | null;
     coverImage: string | null;
     resolvedSeasonNum: number;
@@ -2014,9 +2228,27 @@ async function resolveEpisodeStillAndTitle(
   episodeThumbnail: string | null;
   isEpisodeStill: boolean;
 }> {
+  const relCacheKey = `rel_ep_still_v2:${series.animeId}:${episodeNumber ?? 0}`;
+  const cachedStill = getCached<{
+    episodeTitle: string | null;
+    episodeThumbnail: string | null;
+    isEpisodeStill: boolean;
+  }>(relCacheKey);
+  if (cachedStill && (cachedStill.isEpisodeStill || !allowNetworkEnrichment)) {
+    return cachedStill;
+  }
+  const edgeStill = await getEdgeCachedJson<{
+    episodeTitle: string | null;
+    episodeThumbnail: string | null;
+    isEpisodeStill: boolean;
+  }>(relCacheKey);
+  if (edgeStill && edgeStill.isEpisodeStill) {
+    return setCached(relCacheKey, edgeStill, 6 * 60 * 60 * 1000);
+  }
+
   const azCacheKey = `anizip_mal_ep_map_v3:${series.animeId}`;
   const azMap = allowNetworkEnrichment
-    ? await fetchAniZipEpisodeMap(series.animeId)
+    ? await fetchAniZipEpisodeMap(series.animeId, waitUntil)
     : getCached<AniZipEpisodeMapRecord>(azCacheKey) ?? {
         tmdbId: null,
         imdbId: null,
@@ -2047,10 +2279,19 @@ async function resolveEpisodeStillAndTitle(
       }
     }
 
+    const fallbackAirDate =
+      azEp?.airDate ??
+      (series.publishedAt && Number.isFinite(series.publishedAt)
+        ? new Date(series.publishedAt).toISOString().slice(0, 10)
+        : null);
+
     const hasTmdbCreds = Boolean(
       env.TMDB_READ_ACCESS_TOKEN?.trim() || env.TMDB_API_KEY?.trim()
     );
     if (allowNetworkEnrichment && hasTmdbCreds) {
+      const isSequel =
+        series.resolvedSeasonNum > 1 ||
+        isSeasonSequelOrPart(series.title, series.romajiTitle);
       const tmdbId = await resolveTmdbId(
         env,
         azMap.tmdbId,
@@ -2058,7 +2299,9 @@ async function resolveEpisodeStillAndTitle(
         series.title,
         azMap.imdbId,
         series.romajiTitle,
-        false
+        false,
+        series.seasonYear ?? null,
+        isSequel
       );
 
       if (tmdbId > 0) {
@@ -2075,7 +2318,7 @@ async function resolveEpisodeStillAndTitle(
             episodeTitle = movieData.title.trim();
           }
         } else {
-          const tvInfo = await fetchTmdbTvDetails(tmdbId, env);
+          const tvInfo = await fetchTmdbTvDetails(tmdbId, env, waitUntil);
           const nonZeroSeasons = (tvInfo?.seasons ?? []).filter(
             (s) => s.season_number > 0 && (s.episode_count ?? 0) > 0
           );
@@ -2120,8 +2363,9 @@ async function resolveEpisodeStillAndTitle(
             addValidSeason(series.resolvedSeasonNum);
             if (series.resolvedSeasonNum > 1) addValidSeason(series.resolvedSeasonNum - 1);
           }
-          if (azEp?.airDate) {
-            const epMs = parseDateMs(azEp.airDate);
+          const refAirDate = azEp?.airDate ?? fallbackAirDate;
+          if (refAirDate) {
+            const epMs = parseDateMs(refAirDate);
             if (epMs !== null) {
               let bestPrior = 0;
               let bestPriorMs = -Infinity;
@@ -2154,10 +2398,12 @@ async function resolveEpisodeStillAndTitle(
             episodeHint: targetEp,
             malEpNum: episodeNumber,
             absHint: azEp?.absoluteEpisodeNumber ?? null,
-            airDateHint: azEp?.airDate ?? null,
+            airDateHint: refAirDate,
             titleHint: episodeTitle,
             inferredSeason: series.resolvedSeasonNum > 0 ? series.resolvedSeasonNum : targetSeason,
             singleSeasonOnly,
+            seriesStartDateHint: series.seasonYear ? `${series.seasonYear}-01-01` : null,
+            isSequel,
           });
 
           if (tmdbEp) {
@@ -2174,7 +2420,14 @@ async function resolveEpisodeStillAndTitle(
     }
   }
 
-  return { episodeTitle, episodeThumbnail, isEpisodeStill };
+  const out = { episodeTitle, episodeThumbnail, isEpisodeStill };
+  if (isEpisodeStill) {
+    setCached(relCacheKey, out, 6 * 60 * 60 * 1000);
+    await setEdgeCachedJson(relCacheKey, out, 6 * 60 * 60, waitUntil);
+  } else if (allowNetworkEnrichment) {
+    setCached(relCacheKey, out, 5 * 60 * 1000);
+  }
+  return out;
 }
 
 const WIKI_USER_AGENT = 'EnterXEraAnime/1.0 (https://enterxera.app; dev@enterxera.app)';
@@ -3252,6 +3505,8 @@ export async function handleApiRequest(
           title?: string;
           romajiTitle?: string | null;
           format?: string | null;
+          seasonYear?: number | null;
+          publishedAt?: number | null;
           bannerImage: string | null;
           coverImage: string | null;
           resolvedSeasonNum: number;
@@ -3268,9 +3523,12 @@ export async function handleApiRequest(
           if (!item) {
             return { episodeTitle: null, episodeThumbnail: null, isEpisodeStill: false };
           }
-          const alreadyCached = Boolean(getCached(`anizip_mal_ep_map_v3:${item.animeId}`));
+          const alreadyCached = Boolean(
+            getCached(`anizip_mal_ep_map_v3:${item.animeId}`) ||
+              getCached(`rel_ep_still_v2:${item.animeId}:${item.episodeNumber ?? 0}`)
+          );
           let allowFetch = alreadyCached;
-          if (!allowFetch && enrichedSeriesBudget.size < 16) {
+          if (!allowFetch && enrichedSeriesBudget.size < 30) {
             enrichedSeriesBudget.add(item.animeId);
             allowFetch = true;
           } else if (enrichedSeriesBudget.has(item.animeId)) {

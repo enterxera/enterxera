@@ -122,7 +122,7 @@
         </div>
       </div>
     {:else if studios.length === 0}
-      <div class="rounded-3xl border border-sky-300/15 bg-[#09152E]/75 px-6 py-16 text-center backdrop-blur-xl">
+      <div class="rounded-3xl border border-sky-300/15 bg-[#09152E]/92 px-6 py-16 text-center md:bg-[#09152E]/75 md:backdrop-blur-xl">
         <p class="font-display text-lg font-bold text-white">
           No studios matched "{searchQuery.trim()}"
         </p>
@@ -146,7 +146,7 @@
           {#key activeStudio.id}
             <div
               in:fade={{ duration: 150 }}
-              class="rounded-3xl border border-sky-300/18 bg-[#09152E]/80 p-4 shadow-[0_20px_54px_rgba(3,10,28,0.68)] backdrop-blur-xl sm:p-8"
+              class="rounded-3xl border border-sky-300/18 bg-[#09152E]/92 p-4 shadow-[0_20px_54px_rgba(3,10,28,0.68)] md:bg-[#09152E]/80 md:backdrop-blur-xl sm:p-8"
             >
               <div class="flex flex-wrap items-center justify-between gap-4 border-b border-sky-300/12 pb-6">
                 <div class="flex flex-wrap items-center gap-4">
