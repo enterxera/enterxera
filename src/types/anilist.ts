@@ -297,6 +297,7 @@ export interface GlobalSearchResponse {
   query: string;
   source: 'tmdb' | 'anilist';
   items: GlobalSearchSuggestion[];
+  needsClientFallback?: boolean;
 }
 
 export interface NewReleaseItem {
@@ -343,3 +344,40 @@ export interface NewReleasesResponse {
   updatedAt: string;
   items: NewReleaseItem[];
 }
+
+export interface ParsedNyaaReleaseEntry {
+  id: string;
+  rawTitle: string;
+  animeTitle: string;
+  releaseGroup: string | null;
+  seasonNumber: number | null;
+  partNumber: number | null;
+  yearHint: number | null;
+  episodeNumber: number | null;
+  episodeLabel: string | null;
+  resolution: string | null;
+  videoCodec: string | null;
+  audioType: 'English Dub' | 'Dual Audio' | 'Multi-Sub' | 'Sub' | null;
+  sourceTag: string | null;
+  pubDate: string;
+  publishedAt: number;
+  category: string;
+  seriesKey: string;
+}
+
+export interface ParsedNyaaReleasesResponse {
+  via: 'apps-script' | 'nyaa-direct';
+  scriptConfigured: boolean;
+  uploader?: string | null;
+  totalFetched: number;
+  updatedAt: string;
+  entries: ParsedNyaaReleaseEntry[];
+  seriesRequests: Array<{
+    key: string;
+    animeTitle: string;
+    seasonNumber: number | null;
+    partNumber: number | null;
+    yearHint: number | null;
+  }>;
+}
+

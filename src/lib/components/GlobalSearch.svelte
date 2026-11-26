@@ -1,6 +1,10 @@
 <script lang="ts">
   import { Film, Loader2, Search, Star, Tv, X } from 'lucide-svelte';
   import { fly } from 'svelte/transition';
+  import {
+    resolveAniListIdFromBrowser,
+    searchAniListSuggestionsFromBrowser,
+  } from '../anilistClient';
   import { splitTitleSeasonPart } from '../utils/titleLogo';
   import type { GlobalSearchResponse, GlobalSearchSuggestion } from '../../types/anilist';
 
@@ -47,16 +51,36 @@
     errorMsg = null;
 
     try {
-      const res = await fetch(`/api/search?q=${encodeURIComponent(trimmed)}`, {
-        signal: controller.signal,
-      });
-      if (!res.ok) {
-        throw new Error(`Search unavailable (${res.status})`);
+      let resolvedItems: GlobalSearchSuggestion[] = [];
+      let needsBrowserSearch = false;
+
+      try {
+        const res = await fetch(`/api/search?q=${encodeURIComponent(trimmed)}`, {
+          signal: controller.signal,
+        });
+        if (res.ok) {
+          const data = (await res.json()) as GlobalSearchResponse;
+          if (data.needsClientFallback || (data.source === 'anilist' && data.items.length === 0)) {
+            needsBrowserSearch = true;
+          } else {
+            resolvedItems = data.items;
+          }
+        } else {
+          needsBrowserSearch = true;
+        }
+      } catch (fetchErr) {
+        if (controller.signal.aborted) return;
+        needsBrowserSearch = true;
+        void fetchErr;
       }
-      const data = (await res.json()) as GlobalSearchResponse;
+
+      if (needsBrowserSearch) {
+        resolvedItems = await searchAniListSuggestionsFromBrowser(trimmed, controller.signal);
+      }
+
       if (controller.signal.aborted) return;
-      suggestions = data.items;
-      activeIndex = data.items.length > 0 ? 0 : -1;
+      suggestions = resolvedItems;
+      activeIndex = resolvedItems.length > 0 ? 0 : -1;
     } catch (err) {
       if (controller.signal.aborted) return;
       suggestions = [];
@@ -99,20 +123,14 @@
     resolvingId = item.id;
     errorMsg = null;
     try {
-      const params = new URLSearchParams({
+      const anilistId = await resolveAniListIdFromBrowser({
         title: item.title,
+        originalTitle: item.originalTitle,
         mediaType: item.mediaType,
+        year: item.releaseYear,
       });
-      if (item.originalTitle) params.set('originalTitle', item.originalTitle);
-      if (item.releaseYear) params.set('year', String(item.releaseYear));
-
-      const res = await fetch(`/api/search/resolve?${params.toString()}`);
-      if (!res.ok) {
-        throw new Error('Could not match title in archive');
-      }
-      const data = (await res.json()) as { anilistId: number };
       closeAll();
-      onSelectAnimeId(data.anilistId);
+      onSelectAnimeId(anilistId);
     } catch {
       if (onSearchCatalog) {
         const q = item.title;

@@ -13,12 +13,13 @@
     X,
   } from 'lucide-svelte';
   import { reveal } from '../actions/reveal';
+  import { fetchReleasesViaBrowserAniList } from '../anilistClient';
   import {
     formatExactLocalReleaseTime,
     formatRelativeElapsed,
     getBrowserTimeZoneInfo,
   } from '../utils/localTime';
-  import type { NewReleaseItem, NewReleasesResponse } from '../../types/anilist';
+  import type { NewReleaseItem } from '../../types/anilist';
 
   interface Props {
     onSelectAnimeId: (id: number) => void;
@@ -73,7 +74,10 @@
   let nowMs = $state(Date.now());
   const tzInfo = getBrowserTimeZoneInfo();
 
+  let releaseReqSeq = 0;
+
   async function fetchReleases(force = false, overrideScriptUrl?: string) {
+    const reqSeq = ++releaseReqSeq;
     if (releases.length === 0) {
       loading = true;
     } else {
@@ -95,73 +99,26 @@
         params.set('scriptUrl', activeUrl.trim());
       }
 
-      const requestReleases = async (): Promise<NewReleasesResponse> => {
-        const res = await fetch(`/api/releases?${params.toString()}`, {
-          cache: 'no-store',
-          credentials: 'same-origin',
-          headers: { Accept: 'application/json' },
-        });
-        const rawText = await res.text();
-        const trimmed = rawText.trim();
-        if (!trimmed.startsWith('{')) {
-          const titleMatch = trimmed.match(/<title[^>]*>([^<]+)<\/title>/i);
-          const pageTitle = titleMatch ? titleMatch[1].trim() : 'HTML page';
-          const isCookieCheck =
-            res.url.includes('__cookie_check') || /cookie\s*check/i.test(pageTitle);
-          const isWarmup = /starting\s*server/i.test(pageTitle);
-          const err = new Error(
-            isCookieCheck
-              ? 'Preview session cookie expired (Cookie check). Click Reload Page to refresh your session.'
-              : isWarmup
-                ? `__WARMUP__:${res.status}`
-                : `Release API returned "${pageTitle}" (HTTP ${res.status}) instead of JSON.`
-          );
-          if (isCookieCheck) {
-            err.name = 'CookieCheckError';
-          }
-          throw err;
+      const body = await fetchReleasesViaBrowserAniList(params, (enriched) => {
+        if (reqSeq === releaseReqSeq) {
+          releases = enriched.items;
         }
-        const parsed = JSON.parse(trimmed) as NewReleasesResponse & { error?: string };
-        if (!res.ok) {
-          throw new Error(parsed.error || `Feed error (${res.status})`);
-        }
-        return parsed;
-      };
+      });
 
-      let body: NewReleasesResponse | null = null;
-      const retryDelays = [1200, 2200];
-      for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
-        try {
-          body = await requestReleases();
-          break;
-        } catch (err) {
-          const isWarmup = err instanceof Error && err.message.startsWith('__WARMUP__:');
-          if (isWarmup && attempt < retryDelays.length) {
-            await new Promise((r) => setTimeout(r, retryDelays[attempt]));
-            continue;
-          }
-          if (isWarmup) {
-            throw new Error(
-              'Server is still warming up. Please wait a moment and click Retry Sync.'
-            );
-          }
-          throw err;
-        }
-      }
-
-      if (!body) {
-        throw new Error('Unable to load new episode releases');
-      }
-
+      if (reqSeq !== releaseReqSeq) return;
       releases = body.items;
       viaSource = body.via;
       scriptConfigured = body.scriptConfigured;
       updatedAt = body.updatedAt;
     } catch (err) {
-      errorMsg = err instanceof Error ? err.message : 'Unable to load new episode releases';
+      if (reqSeq === releaseReqSeq) {
+        errorMsg = err instanceof Error ? err.message : 'Unable to load new episode releases';
+      }
     } finally {
-      loading = false;
-      refreshing = false;
+      if (reqSeq === releaseReqSeq) {
+        loading = false;
+        refreshing = false;
+      }
     }
   }
 

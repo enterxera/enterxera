@@ -273,8 +273,6 @@ export async function resolveWatchOrder(
 
   registerNodeWithRelations(anchorNode);
 
-  // Check if anchor is a companion/side entry with no direct PREQUEL/SEQUEL,
-  // and if so, anchor the spine walk at its PARENT series so users still see the full franchise order.
   const anchorEdges = getValidAnimeEdges(anchorNode);
   const hasDirectSpine = anchorEdges.some(
     (e) => e.relationType === 'PREQUEL' || e.relationType === 'SEQUEL'
@@ -301,7 +299,6 @@ export async function resolveWatchOrder(
   const alternativePairs = new Set<string>();
   const forkAlternativeNodes = new Map<number, { node: RawWatchOrderMediaNode; fromTitle: string }>();
 
-  // Record known ALTERNATIVE pairs from any loaded node
   const recordAlternativesFrom = (node: RawWatchOrderMediaNode) => {
     for (const { relationType, target } of getValidAnimeEdges(node)) {
       if (relationType === 'ALTERNATIVE') {
@@ -311,7 +308,6 @@ export async function resolveWatchOrder(
   };
   for (const n of nodesWithRelations.values()) recordAlternativesFrom(n);
 
-  // Iterative BFS: walk PREQUEL backwards from spineRootId and SEQUEL forwards from spineRootId
   let backwardFrontier: number[] = [spineRootId];
   let forwardFrontier: number[] = [spineRootId];
 
@@ -354,11 +350,8 @@ export async function resolveWatchOrder(
 
       if (sequelTargets.length === 0) continue;
 
-      // Guard against branching visual-novel/franchise forks (e.g. Fate/Zero S2 -> 4 Fate/stay night routes)
-      // while preserving 2-way parallel format adaptations (e.g. Mugen Train Movie + TV Recut).
       let isMultiRouteFork = false;
       if (sequelTargets.length >= 3) {
-        // Check if at least two sequel targets are distinct formats/routes
         isMultiRouteFork = true;
       }
 
@@ -379,13 +372,11 @@ export async function resolveWatchOrder(
       }
     }
 
-    // Fetch any newly discovered frontier nodes' relations on the next round
     backwardFrontier = nextBackward;
     forwardFrontier = nextForward;
     if (backwardFrontier.length === 0 && forwardFrontier.length === 0) break;
   }
 
-  // Ensure every spine node has its relations loaded so we can inspect edges & alternatives accurately
   const spineIdSet = new Set<number>([...backwardIds, ...forwardIds]);
   const missingSpineIds = [...spineIdSet].filter((id) => !nodesWithRelations.has(id));
   if (missingSpineIds.length > 0) {
@@ -396,7 +387,6 @@ export async function resolveWatchOrder(
     }
   }
 
-  // Build directed graph over spineIdSet: edge u -> v means u precedes v
   const adjacency = new Map<number, Set<number>>();
   const inDegree = new Map<number, number>();
   for (const id of spineIdSet) {
@@ -430,10 +420,8 @@ export async function resolveWatchOrder(
     .map((id) => allKnownNodes.get(id))
     .filter((n): n is RawWatchOrderMediaNode => Boolean(n));
 
-  // 1. Release Order (Broadcast / Theatrical Premiere Date ascending)
   const releaseSorted = [...spineNodes].sort(compareByStartDate);
 
-  // 2. Story / Chronological Order (Topological sort respecting PREQUEL -> SEQUEL, tie-broken by startDate)
   const remaining = new Set<number>(spineIdSet);
   const workingInDegree = new Map<number, number>(inDegree);
   const chronoSorted: RawWatchOrderMediaNode[] = [];
@@ -448,7 +436,6 @@ export async function resolveWatchOrder(
     if (zeroNodes.length > 0) {
       chosen = zeroNodes[0];
     } else {
-      // Deterministic cycle breaker: lowest in-degree, then earliest startDate
       const fallback = [...remaining]
         .map((id) => ({
           node: allKnownNodes.get(id)!,
@@ -486,12 +473,10 @@ export async function resolveWatchOrder(
   const ordersDiffer =
     releaseOrder.map((s) => s.id).join(',') !== chronologicalOrder.map((s) => s.id).join(',');
 
-  // Collect Companions (SIDE_STORY, SPIN_OFF, PARENT), Alternatives (ALTERNATIVE), and Summaries (SUMMARY)
   const companionsMap = new Map<number, WatchOrderCompanionItem>();
   const alternativesMap = new Map<number, WatchOrderCompanionItem>();
   const summariesMap = new Map<number, WatchOrderCompanionItem>();
 
-  // Prioritize anchorNode first so relatedToTitle is as direct as possible
   const inspectionOrder: RawWatchOrderMediaNode[] = [
     anchorNode,
     ...releaseSorted.filter((n) => n.id !== anchorNode.id),
@@ -524,7 +509,10 @@ export async function resolveWatchOrder(
 
       if (relationType === 'SIDE_STORY' || relationType === 'SPIN_OFF' || relationType === 'PARENT') {
         if (!companionsMap.has(target.id)) {
-          companionsMap.set(target.id, makeItem(relationType.replace(/_/g, ' ') as WatchOrderCompanionItem['relationType']));
+          companionsMap.set(
+            target.id,
+            makeItem(relationType.replace(/_/g, ' ') as WatchOrderCompanionItem['relationType'])
+          );
         }
       } else if (relationType === 'ALTERNATIVE') {
         if (!alternativesMap.has(target.id)) {

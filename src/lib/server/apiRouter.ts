@@ -1,20 +1,15 @@
 import type {
-  AniListStudioItem,
-  AnimeDetail,
-  AnimeSummary,
-  AiringScheduleItem,
-  CatalogPageResponse,
   GlobalSearchResponse,
   GlobalSearchSuggestion,
-  HomeFeedResponse,
-  NewReleaseItem,
-  NewReleasesResponse,
+  ParsedNyaaReleaseEntry,
+  ParsedNyaaReleasesResponse,
   SeasonEpisodesResponse,
   StreamingEpisodeItem,
-  WatchOrderResponse,
 } from '../../types/anilist';
-import { buildEditorialSynopsis } from './editorialSynopsis';
-import { resolveWatchOrder } from './watchOrder';
+import {
+  ANILIST_ENDPOINT,
+  parseEpisodeNumberFromTitle,
+} from '../shared/anilistHelpers';
 import {
   attachInSiteEpisodeStreams,
   resolveStreamingProviders,
@@ -28,7 +23,6 @@ export interface ApiEnv {
   PUBLIC_SITE_URL?: string;
 }
 
-const ANILIST_ENDPOINT = 'https://graphql.anilist.co';
 const CACHE_TTL_MS = 3 * 60 * 1000;
 const ANIZIP_TTL_MS = 12 * 60 * 60 * 1000;
 const TVDB_LOGO_TTL_MS = 24 * 60 * 60 * 1000;
@@ -70,129 +64,12 @@ function jsonResponse(
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, OPTIONS',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type',
       'Cache-Control': 'public, max-age=120, s-maxage=300',
       ...extraHeaders,
     },
   });
-}
-
-function cleanDescription(raw: string | null | undefined): string {
-  if (!raw) return 'No synopsis available for this title yet.';
-  return raw
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/p>/gi, '\n\n')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&quot;/g, '"')
-    .replace(/&#0*39;|&apos;/g, "'")
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
-
-interface RawMediaNode {
-  id: number;
-  idMal: number | null;
-  title: {
-    english: string | null;
-    romaji: string;
-    native: string | null;
-  };
-  format: string | null;
-  status: string | null;
-  description: string | null;
-  season: string | null;
-  seasonYear: number | null;
-  episodes: number | null;
-  duration: number | null;
-  averageScore: number | null;
-  meanScore: number | null;
-  popularity: number | null;
-  favourites: number | null;
-  trending: number | null;
-  genres: string[] | null;
-  source: string | null;
-  coverImage: {
-    extraLarge: string | null;
-    large: string | null;
-    color: string | null;
-  } | null;
-  bannerImage: string | null;
-  studios?: {
-    nodes?: Array<{ name: string }>;
-  };
-  nextAiringEpisode: {
-    airingAt: number;
-    episode: number;
-    timeUntilAiring: number;
-  } | null;
-  siteUrl: string;
-}
-
-function normalizeSummary(m: RawMediaNode): AnimeSummary {
-  const title = m.title.english || m.title.romaji || 'Untitled';
-  return {
-    id: m.id,
-    idMal: m.idMal ?? null,
-    title,
-    romajiTitle: m.title.romaji,
-    nativeTitle: m.title.native ?? null,
-    format: m.format ?? 'TV',
-    status: m.status ?? 'UNKNOWN',
-    description: cleanDescription(m.description),
-    season: m.season ?? null,
-    seasonYear: m.seasonYear ?? null,
-    episodes: m.episodes ?? null,
-    duration: m.duration ?? null,
-    averageScore: m.averageScore ?? null,
-    meanScore: m.meanScore ?? null,
-    popularity: m.popularity ?? 0,
-    favourites: m.favourites ?? 0,
-    trending: m.trending ?? 0,
-    genres: m.genres ?? [],
-    source: m.source ?? null,
-    coverImage: m.coverImage?.extraLarge || m.coverImage?.large || null,
-    coverColor: m.coverImage?.color ?? null,
-    bannerImage: m.bannerImage ?? null,
-    studios: (m.studios?.nodes ?? []).map((s) => s.name),
-    nextAiringEpisode: m.nextAiringEpisode ?? null,
-    siteUrl: m.siteUrl,
-  };
-}
-
-async function queryAniList<T>(
-  query: string,
-  variables: Record<string, unknown> = {}
-): Promise<T> {
-  const response = await fetch(ANILIST_ENDPOINT, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-    },
-    body: JSON.stringify({ query, variables }),
-  });
-
-  if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`AniList HTTP ${response.status}: ${errText.slice(0, 180)}`);
-  }
-
-  const json = (await response.json()) as {
-    data?: T;
-    errors?: Array<{ message: string }>;
-  };
-
-  if (json.errors && json.errors.length > 0) {
-    throw new Error(json.errors.map((e) => e.message).join('; '));
-  }
-  if (!json.data) {
-    throw new Error('AniList returned empty data');
-  }
-  return json.data;
 }
 
 interface AniZipEnrichment {
@@ -702,7 +579,6 @@ async function fetchAniZipEnrichment(
       data.images?.find((img) => img.coverType === 'Poster' && typeof img.url === 'string')
         ?.url ?? null;
 
-    // On bulk homepage requests, skip multi-page TVDB HTML scraping to stay well under edge subrequest limits
     const [tvdbLogos, tmdbArt] = await Promise.all([
       tvdbId && !lightweightBulkMode
         ? fetchTvdbVerifiedClearlogos(tvdbId)
@@ -820,11 +696,6 @@ function normalizeEpisodeTitleKey(title: string): string {
     .replace(/[^a-z0-9]/g, '');
 }
 
-function parseEpisodeNumberFromTitle(title: string): number {
-  const match = title.match(/Episode\s+(\d+(?:\.\d+)?)/i);
-  return match ? Number(match[1]) : Number.MAX_SAFE_INTEGER;
-}
-
 function resolveAccurateEpisodes(
   anilistRaw: Array<{ title: string; thumbnail: string | null; url: string; site: string }>,
   azEpisodes: AniZipEnrichment['episodes'],
@@ -890,67 +761,6 @@ function resolveAccurateEpisodes(
     sourceLabel: 'Individual episode guide not yet published for this entry',
   };
 }
-
-const SUMMARY_FIELDS = `
-  id
-  idMal
-  title {
-    english
-    romaji
-    native
-  }
-  format
-  status
-  description(asHtml: false)
-  season
-  seasonYear
-  episodes
-  duration
-  averageScore
-  meanScore
-  popularity
-  favourites
-  trending
-  genres
-  source
-  coverImage {
-    extraLarge
-    large
-    color
-  }
-  bannerImage
-  studios(isMain: true) {
-    nodes {
-      name
-    }
-  }
-  nextAiringEpisode {
-    airingAt
-    episode
-    timeUntilAiring
-  }
-  siteUrl
-`;
-
-const ALLOWED_FORMATS = new Set(['TV', 'MOVIE', 'OVA', 'ONA', 'SPECIAL', 'TV_SHORT']);
-const ALLOWED_SORTS = new Set([
-  'TRENDING_DESC',
-  'POPULARITY_DESC',
-  'SCORE_DESC',
-  'START_DATE_DESC',
-  'TITLE_ROMAJI',
-]);
-
-const PLATFORM_LICENSE_MAP: Record<string, string[]> = {
-  FREE_ALL: ['YouTube', 'Tubi TV', 'RetroCrush', 'Hoopla', 'CONtv'],
-  YouTube: ['YouTube'],
-  'Tubi TV': ['Tubi TV'],
-  RetroCrush: ['RetroCrush'],
-  Bilibili: ['Bilibili TV', 'Bilibili'],
-  iQ: ['iQ'],
-  Crunchyroll: ['Crunchyroll'],
-  Netflix: ['Netflix'],
-};
 
 interface RawNyaaFeedEntry {
   title: string;
@@ -1163,470 +973,6 @@ function parseNyaaReleaseTitle(rawTitle: string) {
   };
 }
 
-function extractSeriesStructure(
-  englishTitle: string | null,
-  romajiTitle: string,
-  parsedSeason: number | null,
-  parsedPart: number | null,
-  prequelTitle?: string | null
-) {
-  const display = (englishTitle || romajiTitle || '').trim();
-  const combined = `${englishTitle ?? ''} ${romajiTitle}`;
-
-  const ROMAN_VAL: Record<string, number> = { II: 2, III: 3, IV: 4, V: 5 };
-  const ORD_VAL: Record<string, number> = {
-    '1st': 1,
-    '2nd': 2,
-    '3rd': 3,
-    '4th': 4,
-    '5th': 5,
-    '6th': 6,
-  };
-
-  let seasonNum = parsedSeason;
-  if (!seasonNum) {
-    const sMatch = combined.match(/\b(?:Season\s*(\d+)|(\d+)(?:st|nd|rd|th)\s+Season)\b/i);
-    if (sMatch) {
-      seasonNum = Number(sMatch[1] || sMatch[2]);
-    } else {
-      const romanMatch = display.match(/\s+(II|III|IV|V)$/);
-      if (romanMatch) seasonNum = ROMAN_VAL[romanMatch[1]] ?? null;
-    }
-  }
-
-  let partNum = parsedPart;
-  if (!partNum) {
-    const pMatch = combined.match(
-      /\b(?:(?:Part|Cour)\s*(\d+|II|III|IV)|(\d+(?:st|nd|rd|th))\s+(?:Part|Cour))\b/i
-    );
-    if (pMatch) {
-      const rawP = pMatch[1] || pMatch[2];
-      partNum =
-        ORD_VAL[rawP.toLowerCase()] ?? ROMAN_VAL[rawP.toUpperCase()] ?? (Number(rawP) || null);
-    }
-  }
-
-  let base = display
-    .replace(
-      /\s*[:\-–]?\s*(?:(?:The\s+)?Final\s+Season(?:\s*(?:Part|Cour)\s*(?:\d+|II|III|IV))?|Season\s+\d+(?:\s*(?:Part|Cour)\s*(?:\d+|II|III|IV))?|\d+(?:st|nd|rd|th)\s+Season(?:\s*(?:Part|Cour)\s*(?:\d+|II|III|IV))?|(?:\d+(?:st|nd|rd|th)\s+)?(?:Part|Cour)\s+(?:\d+|II|III|IV)|\d+(?:st|nd|rd|th)\s+(?:Part|Cour))\s*$/i,
-      ''
-    )
-    .replace(/\s+(?:II|III|IV|V)$/, '')
-    .replace(/[-–:\s]+$/, '')
-    .trim();
-
-  if (base === display && prequelTitle && parsedSeason && parsedSeason > 1) {
-    const cleanedPrequel = prequelTitle
-      .replace(
-        /\s*[:\-–]?\s*(?:Season\s+\d+|\d+(?:st|nd|rd|th)\s+Season|(?:Part|Cour)\s+\d+|\d+(?:st|nd|rd|th)\s+(?:Part|Cour))\s*$/i,
-        ''
-      )
-      .trim();
-    if (cleanedPrequel && cleanedPrequel.length >= 3) {
-      base = cleanedPrequel;
-    }
-  }
-
-  const hasFinal = /\bFinal\s+Season\b/i.test(combined);
-  const seasonLabel = hasFinal
-    ? 'Final Season'
-    : seasonNum && seasonNum > 1
-      ? `Season ${seasonNum}`
-      : 'Season 1';
-  const partLabel = partNum && partNum > 1 ? `Part ${partNum}` : null;
-
-  return {
-    mainSeriesTitle: base || display,
-    seasonLabel,
-    partLabel,
-    resolvedSeasonNum: seasonNum ?? 1,
-  };
-}
-
-interface ResolvedReleaseSeries {
-  anime: NonNullable<NewReleaseItem['anime']>;
-  mainSeriesTitle: string;
-  seasonLabel: string | null;
-  partLabel: string | null;
-  resolvedSeasonNum: number;
-  streamingEpisodes: Array<{ title: string; thumbnail: string | null }>;
-}
-
-interface ReleaseMetaNode {
-  id: number;
-  idMal: number | null;
-  format: string | null;
-  status: string | null;
-  seasonYear: number | null;
-  averageScore: number | null;
-  popularity: number | null;
-  synonyms: string[] | null;
-  title: { english: string | null; romaji: string; native: string | null };
-  coverImage: { extraLarge: string | null; large: string | null; color: string | null } | null;
-  bannerImage: string | null;
-  studios?: { nodes?: Array<{ name: string }> };
-  streamingEpisodes?: Array<{ title: string; thumbnail: string | null }>;
-  relations?: {
-    edges?: Array<{
-      relationType: string;
-      node: {
-        id: number;
-        format: string | null;
-        title: { english: string | null; romaji: string };
-      } | null;
-    }>;
-  };
-}
-
-function diceSimilarity(a: string, b: string): number {
-  if (!a || !b) return 0;
-  if (a === b) return 1;
-  if (a.length < 2 || b.length < 2) return 0;
-  const bigrams = new Map<string, number>();
-  for (let i = 0; i < a.length - 1; i++) {
-    const bg = a.slice(i, i + 2);
-    bigrams.set(bg, (bigrams.get(bg) ?? 0) + 1);
-  }
-  let matches = 0;
-  for (let i = 0; i < b.length - 1; i++) {
-    const bg = b.slice(i, i + 2);
-    const count = bigrams.get(bg) ?? 0;
-    if (count > 0) {
-      bigrams.set(bg, count - 1);
-      matches++;
-    }
-  }
-  return (2 * matches) / (a.length - 1 + (b.length - 1));
-}
-
-function sanitizeAniListSearchString(rawTitle: string): string {
-  return rawTitle
-    .replace(/\s+(II|III|IV|V)$/, '')
-    .replace(/\s*[-–]\s*$/, '')
-    .trim();
-}
-
-function buildFallbackSearchString(rawTitle: string): string | null {
-  const noSuffix = rawTitle
-    .replace(
-      /\s*[:\-–]?\s*(?:Season\s+\d+|\d+(?:st|nd|rd|th)\s+Season|(?:Part|Cour)\s+\d+|\d+(?:st|nd|rd|th)\s+(?:Part|Cour))\s*$/i,
-      ''
-    )
-    .replace(/\(\d{4}\)/g, '')
-    .replace(/\s+(II|III|IV|V)$/, '')
-    .trim();
-
-  if (noSuffix && noSuffix !== rawTitle && noSuffix.length >= 3) {
-    return noSuffix;
-  }
-
-  const prefix = rawTitle.split(/[:\-–]/)[0]?.trim();
-  if (prefix && prefix.length >= 4 && prefix !== rawTitle) {
-    return prefix;
-  }
-
-  return null;
-}
-
-async function runAliasedAniListSearchBatch(
-  searches: Array<{ alias: string; search: string }>
-): Promise<Record<string, ReleaseMetaNode[]>> {
-  if (searches.length === 0) return {};
-  const out: Record<string, ReleaseMetaNode[]> = {};
-
-  const MEDIA_FIELDS = `
-    id
-    idMal
-    format
-    status
-    seasonYear
-    averageScore
-    popularity
-    synonyms
-    title { english romaji native }
-    coverImage { extraLarge large color }
-    bannerImage
-    studios(isMain: true) { nodes { name } }
-    streamingEpisodes { title thumbnail }
-    relations {
-      edges {
-        relationType
-        node {
-          id
-          format
-          title { english romaji }
-        }
-      }
-    }
-  `;
-
-  for (let i = 0; i < searches.length; i += 8) {
-    const chunk = searches.slice(i, i + 8);
-    const varDecls = chunk.map((_, idx) => `$q${idx}: String`).join(', ');
-    const fields = chunk
-      .map(
-        (item, idx) => `
-        ${item.alias}: Page(page: 1, perPage: 6) {
-          media(type: ANIME, isAdult: false, search: $q${idx}, sort: SEARCH_MATCH) {
-            ${MEDIA_FIELDS}
-          }
-        }`
-      )
-      .join('\n');
-
-    const variables: Record<string, string> = {};
-    chunk.forEach((item, idx) => {
-      variables[`q${idx}`] = item.search;
-    });
-
-    const gql = `query BatchReleaseMeta(${varDecls}) { ${fields} }`;
-
-    try {
-      const data = await queryAniList<Record<string, { media: ReleaseMetaNode[] }>>(
-        gql,
-        variables
-      );
-      for (const item of chunk) {
-        out[item.alias] = data[item.alias]?.media ?? [];
-      }
-    } catch {
-      for (const item of chunk) {
-        if (!out[item.alias]) out[item.alias] = [];
-      }
-    }
-
-    if (i + 8 < searches.length) {
-      await new Promise((r) => setTimeout(r, 150));
-    }
-  }
-
-  return out;
-}
-
-function pickBestReleaseCandidate(
-  candidates: ReleaseMetaNode[],
-  animeTitle: string,
-  seasonNumber: number | null,
-  partNumber: number | null,
-  yearHint: number | null
-): ResolvedReleaseSeries | null {
-  if (candidates.length === 0) return null;
-
-  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
-  const targetFull = norm(animeTitle);
-  const targetBase = norm(
-    animeTitle
-      .replace(
-        /\s*[:\-–]?\s*(?:Season\s+\d+|\d+(?:st|nd|rd|th)\s+Season|(?:Part|Cour)\s+\d+|\d+(?:st|nd|rd|th)\s+(?:Part|Cour))\s*$/i,
-        ''
-      )
-      .replace(/\(\d{4}\)/g, '')
-      .replace(/\s+(II|III|IV|V)$/, '')
-  );
-
-  const ranked = candidates.map((m) => {
-    const enRaw = m.title.english || '';
-    const roRaw = m.title.romaji || '';
-    const allLabels = [enRaw, roRaw, ...(m.synonyms ?? [])].filter(Boolean);
-    const normLabels = allLabels.map(norm);
-
-    let score = 0;
-
-    if (normLabels.some((l) => l === targetFull)) {
-      score += 180;
-    } else if (normLabels.some((l) => l === targetBase)) {
-      score += 120;
-    } else {
-      let bestSim = 0;
-      for (const lbl of normLabels) {
-        const simFull = diceSimilarity(lbl, targetFull);
-        const simBase = diceSimilarity(lbl, targetBase);
-        const sim = Math.max(simFull, simBase);
-        if (sim > bestSim) bestSim = sim;
-      }
-      if (bestSim >= 0.72) {
-        score += Math.round(bestSim * 135);
-      } else if (
-        normLabels.some(
-          (l) =>
-            (targetBase.length >= 4 && (l.includes(targetBase) || targetBase.includes(l))) ||
-            (targetFull.length >= 4 && (l.includes(targetFull) || targetFull.includes(l)))
-        )
-      ) {
-        score += 65;
-      }
-    }
-
-    const fullText = allLabels.join(' ');
-
-    if (seasonNumber && seasonNumber > 1) {
-      const romanMap: Record<number, string> = { 2: 'II', 3: 'III', 4: 'IV', 5: 'V' };
-      const roman = romanMap[seasonNumber] ?? '';
-      const seasonRegex = new RegExp(
-        `\\b(season\\s*${seasonNumber}|${seasonNumber}(?:nd|rd|th)\\s+season${roman ? `|${roman}` : ''})\\b`,
-        'i'
-      );
-      if (seasonRegex.test(fullText)) score += 95;
-      else score -= 75;
-    } else if (!seasonNumber && !/season|2nd|3rd|4th|\bII\b|\bIII\b/i.test(animeTitle)) {
-      if (/\b(season\s*[2-9]|[2-9](?:nd|rd|th)\s+season)\b/i.test(`${enRaw} ${roRaw}`)) {
-        score -= 55;
-      }
-    }
-
-    if (partNumber && partNumber > 1) {
-      const partRegex = new RegExp(
-        `\\b((?:part|cour)\\s*${partNumber}|${partNumber}(?:nd|rd|th)\\s+(?:part|cour))\\b`,
-        'i'
-      );
-      if (partRegex.test(fullText)) score += 95;
-      else score -= 50;
-    }
-
-    if (yearHint && m.seasonYear) {
-      if (m.seasonYear === yearHint) score += 120;
-      else if (Math.abs(m.seasonYear - yearHint) > 1) score -= 70;
-    }
-
-    if (m.format === 'TV' || m.format === 'ONA' || m.format === 'TV_SHORT') score += 18;
-    else if (m.format === 'SPECIAL' || m.format === 'MUSIC') score -= 35;
-
-    if (m.status === 'RELEASING') score += 26;
-    else if (m.seasonYear && m.seasonYear >= 2025) score += 12;
-
-    score += Math.min(18, Math.log10((m.popularity ?? 0) + 1) * 2.5);
-    return { m, score };
-  });
-
-  ranked.sort((a, b) => b.score - a.score);
-  const best = ranked[0].m;
-
-  const prequelEdge = best.relations?.edges?.find(
-    (e) =>
-      e.relationType === 'PREQUEL' &&
-      e.node &&
-      (e.node.format === 'TV' || e.node.format === 'ONA' || e.node.format === 'TV_SHORT')
-  );
-  const prequelTitle = prequelEdge?.node
-    ? prequelEdge.node.title.english || prequelEdge.node.title.romaji
-    : null;
-
-  const structure = extractSeriesStructure(
-    best.title.english,
-    best.title.romaji,
-    seasonNumber,
-    partNumber,
-    prequelTitle
-  );
-
-  return {
-    anime: {
-      id: best.id,
-      title: best.title.english || best.title.romaji,
-      romajiTitle: best.title.romaji,
-      coverImage: best.coverImage?.extraLarge || best.coverImage?.large || null,
-      bannerImage: best.bannerImage ?? null,
-      coverColor: best.coverImage?.color ?? null,
-      format: best.format ?? 'TV',
-      averageScore: best.averageScore ?? null,
-      seasonYear: best.seasonYear ?? null,
-      studios: (best.studios?.nodes ?? []).map((s) => s.name),
-    },
-    mainSeriesTitle: structure.mainSeriesTitle,
-    seasonLabel: structure.seasonLabel,
-    partLabel: structure.partLabel,
-    resolvedSeasonNum: structure.resolvedSeasonNum,
-    streamingEpisodes: best.streamingEpisodes ?? [],
-  };
-}
-
-async function resolveBatchReleaseAnimeMetadata(
-  requests: Array<{
-    key: string;
-    animeTitle: string;
-    seasonNumber: number | null;
-    partNumber: number | null;
-    yearHint: number | null;
-  }>
-): Promise<Map<string, ResolvedReleaseSeries | null>> {
-  const resolvedMap = new Map<string, ResolvedReleaseSeries | null>();
-  const uncached: Array<(typeof requests)[number] & { alias: string; cacheKey: string }> = [];
-
-  requests.forEach((reqItem, idx) => {
-    const cacheKey = `release_meta_v3:${reqItem.animeTitle.toLowerCase()}::s${reqItem.seasonNumber ?? 1}::p${reqItem.partNumber ?? 1}`;
-    const cached = getCached<ResolvedReleaseSeries | null>(cacheKey);
-    if (cached !== null || apiCache.has(cacheKey)) {
-      resolvedMap.set(reqItem.key, cached);
-    } else {
-      uncached.push({ ...reqItem, alias: `q${idx}`, cacheKey });
-    }
-  });
-
-  if (uncached.length === 0) return resolvedMap;
-
-  const pass1Queries = uncached.map((item) => ({
-    alias: item.alias,
-    search: sanitizeAniListSearchString(item.animeTitle),
-  }));
-  const pass1Results = await runAliasedAniListSearchBatch(pass1Queries);
-
-  const pass2Queries: Array<{ alias: string; search: string }> = [];
-  for (const item of uncached) {
-    const hits = pass1Results[item.alias] ?? [];
-    if (hits.length === 0) {
-      const fb = buildFallbackSearchString(item.animeTitle);
-      if (fb) pass2Queries.push({ alias: item.alias, search: fb });
-    }
-  }
-  const pass2Results =
-    pass2Queries.length > 0 ? await runAliasedAniListSearchBatch(pass2Queries) : {};
-
-  const pass3Queries: Array<{ alias: string; search: string }> = [];
-  for (const item of uncached) {
-    const p1 = pass1Results[item.alias]?.length ?? 0;
-    const p2 = pass2Results[item.alias]?.length ?? 0;
-    if (p1 === 0 && p2 === 0) {
-      const anchor = item.animeTitle
-        .replace(/[:\-–,].*$/, '')
-        .trim()
-        .split(/\s+/)[0]
-        ?.trim();
-      if (anchor && anchor.length >= 5) {
-        pass3Queries.push({ alias: item.alias, search: anchor });
-      }
-    }
-  }
-  const pass3Results =
-    pass3Queries.length > 0 ? await runAliasedAniListSearchBatch(pass3Queries) : {};
-
-  for (const item of uncached) {
-    const candidates =
-      (pass1Results[item.alias]?.length ?? 0) > 0
-        ? pass1Results[item.alias]
-        : (pass2Results[item.alias]?.length ?? 0) > 0
-          ? pass2Results[item.alias]
-          : pass3Results[item.alias] ?? [];
-
-    if (candidates.length === 0) {
-      setCached(item.cacheKey, null, 2 * 60 * 1000);
-      resolvedMap.set(item.key, null);
-      continue;
-    }
-
-    const best = pickBestReleaseCandidate(
-      candidates,
-      item.animeTitle,
-      item.seasonNumber,
-      item.partNumber,
-      item.yearHint
-    );
-    setCached(item.cacheKey, best, 12 * 60 * 60 * 1000);
-    resolvedMap.set(item.key, best);
-  }
-
-  return resolvedMap;
-}
-
 interface AniZipEpisodeMapRecord {
   tmdbId: string | number | null;
   tvdbFanart: string | null;
@@ -1710,7 +1056,13 @@ async function fetchAniZipEpisodeMap(anilistId: number): Promise<AniZipEpisodeMa
 
 async function resolveEpisodeStillAndTitle(
   env: ApiEnv,
-  series: ResolvedReleaseSeries,
+  series: {
+    animeId: number;
+    bannerImage: string | null;
+    coverImage: string | null;
+    resolvedSeasonNum: number;
+    streamingEpisodes: Array<{ title: string; thumbnail: string | null }>;
+  },
   episodeNumber: number | null,
   allowNetworkEnrichment: boolean
 ): Promise<{
@@ -1718,9 +1070,9 @@ async function resolveEpisodeStillAndTitle(
   episodeThumbnail: string | null;
   isEpisodeStill: boolean;
 }> {
-  const azCacheKey = `anizip_ep_map_v1:${series.anime.id}`;
+  const azCacheKey = `anizip_ep_map_v1:${series.animeId}`;
   const azMap = allowNetworkEnrichment
-    ? await fetchAniZipEpisodeMap(series.anime.id)
+    ? await fetchAniZipEpisodeMap(series.animeId)
     : getCached<AniZipEpisodeMapRecord>(azCacheKey) ?? {
         tmdbId: null,
         tvdbFanart: null,
@@ -1780,7 +1132,7 @@ async function resolveEpisodeStillAndTitle(
 
   if (!episodeThumbnail) {
     episodeThumbnail =
-      azMap.tvdbFanart || series.anime.bannerImage || series.anime.coverImage || null;
+      azMap.tvdbFanart || series.bannerImage || series.coverImage || null;
   }
 
   return { episodeTitle, episodeThumbnail, isEpisodeStill };
@@ -1936,126 +1288,6 @@ async function resolveStudioLogoPngUrl(
   }
 }
 
-interface RawStudioNode {
-  id: number;
-  name: string;
-  isAnimationStudio: boolean;
-  favourites: number;
-  siteUrl: string;
-  media?: {
-    nodes?: Array<{
-      id: number;
-      type: string;
-      isAdult: boolean;
-      title: { english: string | null; romaji: string };
-      coverImage?: { large: string | null };
-      averageScore: number | null;
-      seasonYear: number | null;
-      format: string | null;
-    }>;
-  };
-}
-
-function normalizeStudioNode(st: RawStudioNode): AniListStudioItem {
-  return {
-    id: st.id,
-    name: st.name,
-    favourites: st.favourites,
-    isAnimationStudio: st.isAnimationStudio,
-    siteUrl: st.siteUrl,
-    logoUrl: `/api/studio-logo/${st.id}?name=${encodeURIComponent(st.name)}`,
-    topMedia: (st.media?.nodes ?? [])
-      .filter((m) => m.type === 'ANIME' && !m.isAdult)
-      .map((m) => ({
-        id: m.id,
-        title: m.title.english || m.title.romaji,
-        coverImage: m.coverImage?.large ?? null,
-        averageScore: m.averageScore ?? null,
-        seasonYear: m.seasonYear ?? null,
-        format: m.format ?? null,
-      })),
-  };
-}
-
-async function fetchAniListStudiosRawPage(
-  alPage: number,
-  searchQuery?: string
-): Promise<{
-  hasNextPage: boolean;
-  total: number;
-  items: AniListStudioItem[];
-}> {
-  const cacheKey = `al_studio_raw_v1:${alPage}:${searchQuery?.toLowerCase() ?? ''}`;
-  const cached = getCached<{
-    hasNextPage: boolean;
-    total: number;
-    items: AniListStudioItem[];
-  }>(cacheKey);
-  if (cached) return cached;
-
-  const query = `
-    query TopStudios($page: Int, $perPage: Int, $search: String) {
-      Page(page: $page, perPage: $perPage) {
-        pageInfo {
-          total
-          hasNextPage
-        }
-        studios(sort: FAVOURITES_DESC, search: $search) {
-          id
-          name
-          isAnimationStudio
-          favourites
-          siteUrl
-          media(sort: POPULARITY_DESC, perPage: 4, isMain: true) {
-            nodes {
-              id
-              type
-              isAdult
-              title {
-                english
-                romaji
-              }
-              coverImage {
-                large
-              }
-              averageScore
-              seasonYear
-              format
-            }
-          }
-        }
-      }
-    }
-  `;
-
-  const variables: Record<string, unknown> = {
-    page: alPage,
-    perPage: 25,
-  };
-  if (searchQuery) variables.search = searchQuery;
-
-  const data = await queryAniList<{
-    Page: {
-      pageInfo: { total: number; hasNextPage: boolean };
-      studios: RawStudioNode[];
-    };
-  }>(query, variables);
-
-  const animItems = data.Page.studios
-    .filter((st) => st.isAnimationStudio)
-    .map(normalizeStudioNode);
-
-  return setCached(
-    cacheKey,
-    {
-      hasNextPage: Boolean(data.Page.pageInfo?.hasNextPage),
-      total: data.Page.pageInfo?.total ?? animItems.length,
-      items: animItems,
-    },
-    15 * 60 * 1000
-  );
-}
-
 export function buildRobotsTxt(requestOrigin: string, env: ApiEnv = {}): string {
   const baseUrl = env.PUBLIC_SITE_URL?.trim().replace(/\/+$/, '') || requestOrigin;
   return [
@@ -2098,7 +1330,7 @@ export async function handleApiRequest(
       status: 204,
       headers: {
         'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, OPTIONS',
+        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
         'Access-Control-Allow-Headers': 'Content-Type',
       },
     });
@@ -2112,8 +1344,9 @@ export async function handleApiRequest(
   if (pathname === '/api/health') {
     return jsonResponse(
       {
-        service: 'EnterXEra Anime × AniList Live Metadata API',
+        service: 'EnterXEra Anime Metadata & Enrichment API',
         upstream: ANILIST_ENDPOINT,
+        anilistMode: 'browser-ip',
         status: 'operational',
         timestamp: new Date().toISOString(),
       },
@@ -2122,174 +1355,238 @@ export async function handleApiRequest(
     );
   }
 
-  // /api/home
-  if (pathname === '/api/home') {
-    const cacheKey = 'home_feed';
-    const cached = getCached<HomeFeedResponse>(cacheKey);
-    if (cached) return jsonResponse(cached);
-
-    const query = `
-      query HomeFeed {
-        trending: Page(page: 1, perPage: 10) {
-          media(type: ANIME, isAdult: false, sort: TRENDING_DESC) {
-            ${SUMMARY_FIELDS}
-          }
-        }
-        simulcasts: Page(page: 1, perPage: 16) {
-          media(type: ANIME, isAdult: false, status: RELEASING, sort: POPULARITY_DESC) {
-            ${SUMMARY_FIELDS}
-          }
-        }
-        topRated: Page(page: 1, perPage: 16) {
-          media(type: ANIME, isAdult: false, sort: SCORE_DESC) {
-            ${SUMMARY_FIELDS}
-          }
-        }
-        upcoming: Page(page: 1, perPage: 12) {
-          media(type: ANIME, isAdult: false, status: NOT_YET_RELEASED, sort: POPULARITY_DESC) {
-            ${SUMMARY_FIELDS}
-          }
-        }
-      }
-    `;
-
+  // POST /api/enrich/artwork (TMDB / AniZip clearlogo & backdrop enrichment for Home Trending)
+  if (pathname === '/api/enrich/artwork' && request.method === 'POST') {
     try {
-      const data = await queryAniList<{
-        trending: { media: RawMediaNode[] };
-        simulcasts: { media: RawMediaNode[] };
-        topRated: { media: RawMediaNode[] };
-        upcoming: { media: RawMediaNode[] };
-      }>(query);
-
-      const trendingBase = data.trending.media.map(normalizeSummary);
-      const trendingArt = await Promise.allSettled(
-        trendingBase.map((item) =>
+      const body = (await request.json()) as {
+        items?: Array<{ id: number; title?: string; format?: string; romajiTitle?: string | null }>;
+      };
+      const items = Array.isArray(body.items) ? body.items.slice(0, 12) : [];
+      const results = await Promise.allSettled(
+        items.map((item) =>
           fetchAniZipEnrichment(
             env,
-            item.id,
+            Number(item.id),
             false,
             item.title,
-            item.format,
-            item.romajiTitle,
+            item.format ?? 'TV',
+            item.romajiTitle ?? null,
             true
           )
         )
       );
-      const trending = trendingBase.map((item, idx) => {
-        const resArt = trendingArt[idx];
-        const art = resArt.status === 'fulfilled' ? resArt.value : null;
-        return {
-          ...item,
-          titleLogo: art?.titleLogo ?? null,
-          bannerImage: art?.heroBackdrop || item.bannerImage,
-          bannerSrcSet: art?.bannerSrcSet ?? null,
-          heroPoster: art?.heroPoster || item.coverImage,
-        };
+
+      const artwork: Record<
+        string,
+        {
+          titleLogo: string | null;
+          heroBackdrop: string | null;
+          bannerSrcSet: string | null;
+          heroPoster: string | null;
+        }
+      > = {};
+
+      items.forEach((item, idx) => {
+        const res = results[idx];
+        if (res.status === 'fulfilled') {
+          artwork[String(item.id)] = {
+            titleLogo: res.value.titleLogo,
+            heroBackdrop: res.value.heroBackdrop,
+            bannerSrcSet: res.value.bannerSrcSet,
+            heroPoster: res.value.heroPoster,
+          };
+        }
       });
 
-      const payload: HomeFeedResponse = {
-        trending,
-        simulcasts: data.simulcasts.media.map(normalizeSummary),
-        topRated: data.topRated.media.map(normalizeSummary),
-        upcoming: data.upcoming.media.map(normalizeSummary),
-        source: 'EnterXEra Live Anime Feed',
-      };
-
-      return jsonResponse(setCached(cacheKey, payload));
-    } catch (err) {
-      return jsonResponse(
-        { error: err instanceof Error ? err.message : 'Failed to fetch AniList home feed' },
-        502,
-        { 'Cache-Control': 'no-store' }
-      );
+      return jsonResponse({ artwork });
+    } catch {
+      return jsonResponse({ error: 'Invalid artwork enrichment request' }, 400);
     }
   }
 
-  // /api/anime
-  if (pathname === '/api/anime') {
-    const q = (params.get('q') ?? '').trim();
-    const formatRaw = (params.get('format') ?? '').trim();
-    const genreRaw = (params.get('genre') ?? '').trim();
-    const platformRaw = (params.get('platform') ?? '').trim();
-    const sortRaw = (params.get('sort') ?? 'POPULARITY_DESC').trim();
-    const page = Math.max(1, Math.min(50, Number(params.get('page')) || 1));
-    const perPage = Math.max(1, Math.min(30, Number(params.get('perPage')) || 20));
-
-    const format = ALLOWED_FORMATS.has(formatRaw) ? formatRaw : undefined;
-    const genre = genreRaw && genreRaw !== 'All Genres' ? genreRaw : undefined;
-    const licensedBy = PLATFORM_LICENSE_MAP[platformRaw];
-    const sort = ALLOWED_SORTS.has(sortRaw) ? sortRaw : 'POPULARITY_DESC';
-
-    const cacheKey = `anime:${q}:${format ?? ''}:${genre ?? ''}:${platformRaw}:${sort}:${page}:${perPage}`;
-    const cached = getCached<CatalogPageResponse>(cacheKey);
-    if (cached) return jsonResponse(cached);
-
-    const query = `
-      query BrowseAnime(
-        $page: Int,
-        $perPage: Int,
-        $search: String,
-        $format: MediaFormat,
-        $genre: String,
-        $licensedBy: [String],
-        $sort: [MediaSort]
-      ) {
-        Page(page: $page, perPage: $perPage) {
-          pageInfo {
-            total
-            currentPage
-            lastPage
-            hasNextPage
-          }
-          media(
-            type: ANIME,
-            isAdult: false,
-            search: $search,
-            format: $format,
-            genre: $genre,
-            licensedBy_in: $licensedBy,
-            sort: $sort
-          ) {
-            ${SUMMARY_FIELDS}
-          }
-        }
-      }
-    `;
-
+  // POST /api/enrich/detail (TMDB / AniZip artwork + YouTube/free streaming providers + episode streams)
+  if (pathname === '/api/enrich/detail' && request.method === 'POST') {
     try {
-      const variables: Record<string, unknown> = {
-        page,
-        perPage,
-        sort: [sort],
-      };
-      if (q) variables.search = q;
-      if (format) variables.format = format;
-      if (genre) variables.genre = genre;
-      if (licensedBy) variables.licensedBy = licensedBy;
-
-      const data = await queryAniList<{
-        Page: {
-          pageInfo: CatalogPageResponse['pageInfo'];
-          media: RawMediaNode[];
-        };
-      }>(query, variables);
-
-      const payload: CatalogPageResponse = {
-        pageInfo: data.Page.pageInfo,
-        items: data.Page.media.map(normalizeSummary),
+      const body = (await request.json()) as {
+        id: number;
+        title: string;
+        romajiTitle?: string | null;
+        format?: string;
+        duration?: number | null;
+        episodes?: number | null;
+        streamingEpisodes?: Array<{
+          title: string;
+          thumbnail: string | null;
+          url: string;
+          site: string;
+        }>;
+        externalLinks?: RawExternalLink[];
       };
 
-      return jsonResponse(setCached(cacheKey, payload));
+      const mediaId = Number(body.id);
+      if (!Number.isInteger(mediaId) || mediaId <= 0) {
+        return jsonResponse({ error: 'Invalid AniList media ID' }, 400);
+      }
+
+      const [enrichment, streamingProviders] = await Promise.all([
+        fetchAniZipEnrichment(
+          env,
+          mediaId,
+          true,
+          body.title,
+          body.format ?? 'TV',
+          body.romajiTitle ?? null
+        ),
+        resolveStreamingProviders(body.externalLinks ?? []),
+      ]);
+
+      const resolvedEpisodes = resolveAccurateEpisodes(
+        body.streamingEpisodes ?? [],
+        enrichment.episodes,
+        body.duration ?? null,
+        body.episodes ?? null
+      );
+
+      const streamingEpisodes: StreamingEpisodeItem[] = attachInSiteEpisodeStreams(
+        resolvedEpisodes.episodes,
+        streamingProviders,
+        body.duration ?? null,
+        body.title
+      );
+
+      return jsonResponse({
+        titleLogo: enrichment.titleLogo,
+        heroBackdrop: enrichment.heroBackdrop,
+        bannerSrcSet: enrichment.bannerSrcSet,
+        heroPoster: enrichment.heroPoster,
+        streamingProviders,
+        streamingEpisodes,
+      });
     } catch (err) {
       return jsonResponse(
-        { error: err instanceof Error ? err.message : 'Failed to query AniList catalog' },
+        { error: err instanceof Error ? err.message : 'Failed to enrich series detail' },
         502,
         { 'Cache-Control': 'no-store' }
       );
     }
   }
 
-  // /api/search
+  // POST /api/enrich/episodes (Season switcher episode guide + in-site YouTube/provider streams)
+  if (pathname === '/api/enrich/episodes' && request.method === 'POST') {
+    try {
+      const body = (await request.json()) as {
+        id: number;
+        title: string;
+        romajiTitle?: string | null;
+        format?: string;
+        status?: string;
+        episodes?: number | null;
+        duration?: number | null;
+        siteUrl?: string;
+        streamingEpisodes?: Array<{
+          title: string;
+          thumbnail: string | null;
+          url: string;
+          site: string;
+        }>;
+        externalLinks?: RawExternalLink[];
+      };
+
+      const mediaId = Number(body.id);
+      if (!Number.isInteger(mediaId) || mediaId <= 0) {
+        return jsonResponse({ error: 'Invalid AniList media ID' }, 400);
+      }
+
+      const [enrichment, seasonProviders] = await Promise.all([
+        fetchAniZipEnrichment(
+          env,
+          mediaId,
+          true,
+          body.title,
+          body.format ?? 'TV',
+          body.romajiTitle ?? null
+        ),
+        resolveStreamingProviders(body.externalLinks ?? []),
+      ]);
+
+      const resolved = resolveAccurateEpisodes(
+        body.streamingEpisodes ?? [],
+        enrichment.episodes,
+        body.duration ?? null,
+        body.episodes ?? null
+      );
+
+      const episodesWithInSite = attachInSiteEpisodeStreams(
+        resolved.episodes,
+        seasonProviders,
+        body.duration ?? null,
+        body.title
+      );
+
+      const payload: SeasonEpisodesResponse = {
+        id: mediaId,
+        title: body.title,
+        titleLogo: enrichment.titleLogo,
+        format: body.format ?? 'TV',
+        status: body.status ?? 'UNKNOWN',
+        episodesCount: body.episodes ?? null,
+        duration: body.duration ?? null,
+        sourceLabel: resolved.sourceLabel,
+        siteUrl: body.siteUrl ?? `https://anilist.co/anime/${mediaId}`,
+        episodes: episodesWithInSite,
+      };
+
+      return jsonResponse(payload);
+    } catch (err) {
+      return jsonResponse(
+        { error: err instanceof Error ? err.message : 'Failed to enrich season episodes' },
+        502,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+  }
+
+  // POST /api/enrich/release-episodes (AniZip/TMDB stills & titles for browser-matched Nyaa releases)
+  if (pathname === '/api/enrich/release-episodes' && request.method === 'POST') {
+    try {
+      const body = (await request.json()) as {
+        requests?: Array<{
+          animeId: number;
+          bannerImage: string | null;
+          coverImage: string | null;
+          resolvedSeasonNum: number;
+          episodeNumber: number | null;
+          streamingEpisodes: Array<{ title: string; thumbnail: string | null }>;
+        } | null>;
+      };
+
+      const requests = Array.isArray(body.requests) ? body.requests.slice(0, 75) : [];
+      const enrichedSeriesBudget = new Set<number>();
+
+      const enrichments = await Promise.all(
+        requests.map(async (item) => {
+          if (!item) {
+            return { episodeTitle: null, episodeThumbnail: null, isEpisodeStill: false };
+          }
+          const alreadyCached = Boolean(getCached(`anizip_ep_map_v1:${item.animeId}`));
+          let allowFetch = alreadyCached;
+          if (!allowFetch && enrichedSeriesBudget.size < 16) {
+            enrichedSeriesBudget.add(item.animeId);
+            allowFetch = true;
+          } else if (enrichedSeriesBudget.has(item.animeId)) {
+            allowFetch = true;
+          }
+          return resolveEpisodeStillAndTitle(env, item, item.episodeNumber, allowFetch);
+        })
+      );
+
+      return jsonResponse({ enrichments });
+    } catch {
+      return jsonResponse({ error: 'Invalid release episode enrichment payload' }, 400);
+    }
+  }
+
+  // /api/search (Server-side TMDB search when credentials are present; browser falls back to AniList from user IP)
   if (pathname === '/api/search') {
     const q = (params.get('q') ?? '').trim();
     const hasTmdbCreds = Boolean(
@@ -2305,7 +1602,7 @@ export async function handleApiRequest(
       return jsonResponse(empty);
     }
 
-    const cacheKey = `global_search:${hasTmdbCreds ? 'tmdb' : 'al'}:${q.toLowerCase()}`;
+    const cacheKey = `global_search_tmdb:${q.toLowerCase()}`;
     const cached = getCached<GlobalSearchResponse>(cacheKey);
     if (cached) return jsonResponse(cached);
 
@@ -2406,166 +1703,20 @@ export async function handleApiRequest(
           return jsonResponse(setCached(cacheKey, payload, 2 * 60 * 1000));
         }
       } catch {
-        // Fall through to AniList search
+        // Fall through to client AniList search
       }
     }
 
-    const gql = `
-      query GlobalSearch($search: String) {
-        Page(page: 1, perPage: 8) {
-          media(type: ANIME, isAdult: false, search: $search, sort: SEARCH_MATCH) {
-            ${SUMMARY_FIELDS}
-          }
-        }
-      }
-    `;
-
-    try {
-      const data = await queryAniList<{ Page: { media: RawMediaNode[] } }>(gql, { search: q });
-      const items: GlobalSearchSuggestion[] = data.Page.media.map((m) => {
-        const summary = normalizeSummary(m);
-        return {
-          id: `anilist:${summary.id}`,
-          tmdbId: null,
-          anilistId: summary.id,
-          mediaType: summary.format === 'MOVIE' ? 'MOVIE' : 'TV',
-          title: summary.title,
-          originalTitle:
-            summary.romajiTitle && summary.romajiTitle !== summary.title
-              ? summary.romajiTitle
-              : null,
-          releaseYear: summary.seasonYear,
-          posterImage: summary.coverImage,
-          score: summary.averageScore,
-          overview: summary.description,
-          source: 'anilist',
-        };
-      });
-
-      const payload: GlobalSearchResponse = { query: q, source: 'anilist', items };
-      return jsonResponse(setCached(cacheKey, payload, 2 * 60 * 1000));
-    } catch (err) {
-      return jsonResponse(
-        { error: err instanceof Error ? err.message : 'Failed to search anime titles' },
-        502,
-        { 'Cache-Control': 'no-store' }
-      );
-    }
+    const fallback: GlobalSearchResponse = {
+      query: q,
+      source: 'anilist',
+      items: [],
+      needsClientFallback: true,
+    };
+    return jsonResponse(fallback, 200, { 'Cache-Control': 'no-store' });
   }
 
-  // /api/search/resolve
-  if (pathname === '/api/search/resolve') {
-    const title = (params.get('title') ?? '').trim();
-    const originalTitle = (params.get('originalTitle') ?? '').trim();
-    const mediaType = params.get('mediaType') === 'MOVIE' ? 'MOVIE' : 'TV';
-    const yearRaw = Number(params.get('year'));
-    const targetYear = Number.isInteger(yearRaw) && yearRaw > 1950 ? yearRaw : null;
-
-    if (!title && !originalTitle) {
-      return jsonResponse({ error: 'Missing title to resolve' }, 400);
-    }
-
-    const cacheKey = `resolve_al:${mediaType}:${title.toLowerCase()}:${originalTitle.toLowerCase()}:${targetYear ?? ''}`;
-    const cached = getCached<{ anilistId: number }>(cacheKey);
-    if (cached) return jsonResponse(cached);
-
-    const gql = `
-      query ResolveAnime($search: String) {
-        Page(page: 1, perPage: 8) {
-          media(type: ANIME, isAdult: false, search: $search, sort: SEARCH_MATCH) {
-            id
-            format
-            seasonYear
-            popularity
-            title {
-              english
-              romaji
-              native
-            }
-          }
-        }
-      }
-    `;
-
-    interface ResolveCandidate {
-      id: number;
-      format: string | null;
-      seasonYear: number | null;
-      popularity: number | null;
-      title: { english: string | null; romaji: string; native: string | null };
-    }
-
-    const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
-
-    try {
-      const candidates: ResolveCandidate[] = [];
-      for (const q of [title, originalTitle]) {
-        if (!q) continue;
-        const data = await queryAniList<{ Page: { media: ResolveCandidate[] } }>(gql, {
-          search: q,
-        });
-        for (const item of data.Page.media) {
-          if (!candidates.some((c) => c.id === item.id)) candidates.push(item);
-        }
-        if (candidates.length >= 6) break;
-      }
-
-      if (candidates.length === 0) {
-        return jsonResponse({ error: 'No matching anime entry found' }, 404);
-      }
-
-      const targetEn = norm(title);
-      const targetOrig = norm(originalTitle);
-
-      const ranked = candidates.map((c) => {
-        const names = [c.title.english, c.title.romaji, c.title.native]
-          .filter((n): n is string => Boolean(n))
-          .map(norm);
-        const exactMatch = names.some(
-          (n) => (targetEn && n === targetEn) || (targetOrig && n === targetOrig)
-        )
-          ? 120
-          : 0;
-        const partialMatch = names.some(
-          (n) =>
-            (targetEn && (n.includes(targetEn) || targetEn.includes(n))) ||
-            (targetOrig && (n.includes(targetOrig) || targetOrig.includes(n)))
-        )
-          ? 40
-          : 0;
-        const formatMatch =
-          mediaType === 'MOVIE'
-            ? c.format === 'MOVIE'
-              ? 35
-              : -15
-            : c.format !== 'MOVIE'
-              ? 25
-              : -10;
-        const yearMatch =
-          targetYear && c.seasonYear
-            ? c.seasonYear === targetYear
-              ? 30
-              : Math.abs(c.seasonYear - targetYear) <= 1
-                ? 12
-                : 0
-            : 0;
-        const pop = Math.min(15, Math.log10((c.popularity ?? 0) + 1) * 2);
-        return { id: c.id, score: exactMatch + partialMatch + formatMatch + yearMatch + pop };
-      });
-
-      ranked.sort((a, b) => b.score - a.score);
-      const resolved = setCached(cacheKey, { anilistId: ranked[0].id }, 6 * 60 * 60 * 1000);
-      return jsonResponse(resolved);
-    } catch (err) {
-      return jsonResponse(
-        { error: err instanceof Error ? err.message : 'Failed to resolve anime entry' },
-        502,
-        { 'Cache-Control': 'no-store' }
-      );
-    }
-  }
-
-  // /api/releases
+  // /api/releases (Fetches & parses Nyaa RSS / Google Apps Script RSS ONLY; browser resolves AniList metadata from user IP)
   if (pathname === '/api/releases') {
     const rawCat = (params.get('c') ?? '').trim();
     const category = /^\d+_\d+$/.test(rawCat) ? rawCat : '1_2';
@@ -2610,9 +1761,9 @@ export async function handleApiRequest(
       );
     }
 
-    const cacheKey = `nyaa_releases_v2:${activeScriptUrl ?? 'direct'}:${uploader ?? 'all'}:${category}:${filter}:${limit}`;
+    const cacheKey = `nyaa_parsed_v1:${activeScriptUrl ?? 'direct'}:${uploader ?? 'all'}:${category}:${filter}:${limit}`;
     if (!forceRefresh) {
-      const cached = getCached<NewReleasesResponse>(cacheKey);
+      const cached = getCached<ParsedNyaaReleasesResponse>(cacheKey);
       if (cached) {
         return jsonResponse(cached, 200, {
           'Cache-Control': 'no-store, no-cache, must-revalidate',
@@ -2702,12 +1853,14 @@ export async function handleApiRequest(
           entry: RawNyaaFeedEntry;
           parsed: ReturnType<typeof parseNyaaReleaseTitle>;
           publishedAt: number;
+          seriesKey: string;
         }
       >();
 
       for (const entry of rawEntries.slice(0, limit)) {
         const parsed = parseNyaaReleaseTitle(entry.title);
         const publishedAt = entry.pubDate ? Date.parse(entry.pubDate) || Date.now() : Date.now();
+        const seriesKey = `${parsed.animeTitle.toLowerCase()}::s${parsed.seasonNumber ?? 1}::p${parsed.partNumber ?? 1}`;
         const epDedupKey = [
           parsed.animeTitle.toLowerCase().replace(/[^a-z0-9]/g, ''),
           `s${parsed.seasonNumber ?? 1}`,
@@ -2717,12 +1870,12 @@ export async function handleApiRequest(
 
         const existing = dedupedRaw.get(epDedupKey);
         if (!existing || publishedAt < existing.publishedAt) {
-          dedupedRaw.set(epDedupKey, { entry, parsed, publishedAt });
+          dedupedRaw.set(epDedupKey, { entry, parsed, publishedAt, seriesKey });
         }
       }
 
       const uniqueEpisodes = [...dedupedRaw.values()];
-      const seriesRequests = new Map<
+      const seriesRequestsMap = new Map<
         string,
         {
           key: string;
@@ -2733,105 +1886,48 @@ export async function handleApiRequest(
         }
       >();
 
-      for (const { parsed } of uniqueEpisodes) {
-        const sKey = `${parsed.animeTitle.toLowerCase()}::s${parsed.seasonNumber ?? 1}::p${parsed.partNumber ?? 1}`;
-        if (!seriesRequests.has(sKey)) {
-          seriesRequests.set(sKey, {
-            key: sKey,
+      const entries: ParsedNyaaReleaseEntry[] = uniqueEpisodes.map(
+        ({ entry, parsed, publishedAt, seriesKey }, idx) => {
+          if (!seriesRequestsMap.has(seriesKey)) {
+            seriesRequestsMap.set(seriesKey, {
+              key: seriesKey,
+              animeTitle: parsed.animeTitle,
+              seasonNumber: parsed.seasonNumber,
+              partNumber: parsed.partNumber,
+              yearHint: parsed.yearHint,
+            });
+          }
+
+          return {
+            id: entry.infoHash || entry.guid || `${publishedAt}-${idx}`,
+            rawTitle: entry.title,
             animeTitle: parsed.animeTitle,
+            releaseGroup: parsed.releaseGroup,
             seasonNumber: parsed.seasonNumber,
             partNumber: parsed.partNumber,
             yearHint: parsed.yearHint,
-          });
+            episodeNumber: parsed.episodeNumber,
+            episodeLabel: parsed.episodeLabel,
+            resolution: parsed.resolution,
+            videoCodec: parsed.videoCodec,
+            audioType: parsed.audioType,
+            sourceTag: parsed.sourceTag,
+            pubDate: entry.pubDate,
+            publishedAt,
+            category: entry.category,
+            seriesKey,
+          };
         }
-      }
-
-      const seriesMap = await resolveBatchReleaseAnimeMetadata([...seriesRequests.values()]);
-
-      // Keep cold-cache network enrichments well within edge worker subrequest quotas
-      const enrichedSeriesBudget = new Set<number>();
-      const episodeEnrichments = await Promise.all(
-        uniqueEpisodes.map(async ({ parsed }) => {
-          const sKey = `${parsed.animeTitle.toLowerCase()}::s${parsed.seasonNumber ?? 1}::p${parsed.partNumber ?? 1}`;
-          const series = seriesMap.get(sKey) ?? null;
-          if (!series) {
-            return { episodeTitle: null, episodeThumbnail: null, isEpisodeStill: false };
-          }
-          const alreadyCached = Boolean(getCached(`anizip_ep_map_v1:${series.anime.id}`));
-          let allowFetch = alreadyCached;
-          if (!allowFetch && enrichedSeriesBudget.size < 16) {
-            enrichedSeriesBudget.add(series.anime.id);
-            allowFetch = true;
-          } else if (enrichedSeriesBudget.has(series.anime.id)) {
-            allowFetch = true;
-          }
-          return resolveEpisodeStillAndTitle(env, series, parsed.episodeNumber, allowFetch);
-        })
       );
 
-      const finalDeduped = new Map<string, NewReleaseItem>();
-
-      uniqueEpisodes.forEach(({ entry, parsed, publishedAt }, idx) => {
-        const sKey = `${parsed.animeTitle.toLowerCase()}::s${parsed.seasonNumber ?? 1}::p${parsed.partNumber ?? 1}`;
-        const series = seriesMap.get(sKey) ?? null;
-        const epMeta = episodeEnrichments[idx];
-        const fallbackStruct = extractSeriesStructure(
-          parsed.animeTitle,
-          parsed.animeTitle,
-          parsed.seasonNumber,
-          parsed.partNumber
-        );
-
-        const item: NewReleaseItem = {
-          id: entry.infoHash || entry.guid || `${publishedAt}-${idx}`,
-          rawTitle: entry.title,
-          animeTitle: parsed.animeTitle,
-          mainSeriesTitle: series?.mainSeriesTitle ?? fallbackStruct.mainSeriesTitle,
-          releaseGroup: parsed.releaseGroup,
-          seasonNumber: parsed.seasonNumber ?? series?.resolvedSeasonNum ?? null,
-          partNumber: parsed.partNumber,
-          seasonLabel: series?.seasonLabel ?? fallbackStruct.seasonLabel,
-          partLabel: series?.partLabel ?? fallbackStruct.partLabel,
-          episodeNumber: parsed.episodeNumber,
-          episodeLabel: parsed.episodeLabel,
-          episodeTitle: epMeta.episodeTitle,
-          episodeThumbnail: epMeta.episodeThumbnail,
-          isEpisodeStill: epMeta.isEpisodeStill,
-          resolution: parsed.resolution,
-          videoCodec: parsed.videoCodec,
-          audioType: parsed.audioType,
-          sourceTag: parsed.sourceTag,
-          pubDate: entry.pubDate,
-          publishedAt,
-          category: entry.category,
-          anime: series?.anime ?? null,
-        };
-
-        const postKey = series
-          ? `al:${series.anime.id}::${parsed.episodeLabel ?? item.id}`
-          : `raw:${parsed.animeTitle.toLowerCase().replace(/[^a-z0-9]/g, '')}::${parsed.episodeLabel ?? item.id}`;
-
-        const prev = finalDeduped.get(postKey);
-        if (!prev) {
-          finalDeduped.set(postKey, item);
-        } else if (item.publishedAt < prev.publishedAt) {
-          finalDeduped.set(postKey, {
-            ...prev,
-            publishedAt: item.publishedAt,
-            pubDate: item.pubDate,
-          });
-        }
-      });
-
-      const items = [...finalDeduped.values()].sort((a, b) => b.publishedAt - a.publishedAt);
-
-      const payload: NewReleasesResponse = {
+      const payload: ParsedNyaaReleasesResponse = {
         via,
         scriptConfigured: Boolean(activeScriptUrl),
         uploader,
         totalFetched: rawEntries.length,
         updatedAt: new Date().toISOString(),
-        items,
+        entries,
+        seriesRequests: [...seriesRequestsMap.values()],
       };
 
       return jsonResponse(setCached(cacheKey, payload, 2 * 60 * 1000), 200, {
@@ -2842,440 +1938,6 @@ export async function handleApiRequest(
         { error: err instanceof Error ? err.message : 'Failed to fetch Nyaa RSS releases' },
         502,
         { 'Cache-Control': 'no-store, no-cache, must-revalidate' }
-      );
-    }
-  }
-
-  // /api/anime/:id/watch-order
-  const watchOrderMatch = pathname.match(/^\/api\/anime\/(\d+)\/watch-order$/);
-  if (watchOrderMatch) {
-    const mediaId = Number(watchOrderMatch[1]);
-    if (!Number.isInteger(mediaId) || mediaId <= 0) {
-      return jsonResponse({ error: 'Invalid AniList media ID' }, 400);
-    }
-
-    const cacheKey = `watch_order_v1:${mediaId}`;
-    const cached = getCached<WatchOrderResponse>(cacheKey);
-    if (cached) return jsonResponse(cached);
-
-    try {
-      const watchOrder = await resolveWatchOrder(mediaId, queryAniList);
-      return jsonResponse(setCached(cacheKey, watchOrder, 6 * 60 * 60 * 1000));
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to resolve franchise watch order';
-      const status = msg === 'Anime series not found' ? 404 : 502;
-      return jsonResponse({ error: msg }, status, { 'Cache-Control': 'no-store' });
-    }
-  }
-
-  // /api/anime/:id/episodes
-  const episodesMatch = pathname.match(/^\/api\/anime\/(\d+)\/episodes$/);
-  if (episodesMatch) {
-    const mediaId = Number(episodesMatch[1]);
-    if (!Number.isInteger(mediaId) || mediaId <= 0) {
-      return jsonResponse({ error: 'Invalid AniList media ID' }, 400);
-    }
-
-    const cacheKey = `season_eps:${mediaId}`;
-    const cached = getCached<SeasonEpisodesResponse>(cacheKey);
-    if (cached) return jsonResponse(cached);
-
-    const query = `
-      query SeasonEpisodes($id: Int!) {
-        Media(id: $id, type: ANIME, isAdult: false) {
-          id
-          title {
-            english
-            romaji
-          }
-          format
-          status
-          episodes
-          duration
-          siteUrl
-          streamingEpisodes {
-            title
-            thumbnail
-            url
-            site
-          }
-          externalLinks {
-            id
-            url
-            site
-            type
-            language
-            color
-            icon
-          }
-        }
-      }
-    `;
-
-    try {
-      interface RawSeasonEpsNode {
-        id: number;
-        title: { english: string | null; romaji: string };
-        format: string | null;
-        status: string | null;
-        episodes: number | null;
-        duration: number | null;
-        siteUrl: string;
-        streamingEpisodes?: Array<{
-          title: string;
-          thumbnail: string | null;
-          url: string;
-          site: string;
-        }>;
-        externalLinks?: RawExternalLink[];
-      }
-
-      const data = await queryAniList<{ Media: RawSeasonEpsNode | null }>(query, { id: mediaId });
-
-      if (!data.Media) {
-        return jsonResponse({ error: 'Anime season not found' }, 404);
-      }
-
-      const m = data.Media;
-      const resolvedTitle = m.title.english || m.title.romaji;
-      const [enrichment, seasonProviders] = await Promise.all([
-        fetchAniZipEnrichment(env, mediaId, true, resolvedTitle, m.format ?? 'TV', m.title.romaji),
-        resolveStreamingProviders(m.externalLinks ?? []),
-      ]);
-      const resolved = resolveAccurateEpisodes(
-        m.streamingEpisodes ?? [],
-        enrichment.episodes,
-        m.duration ?? null,
-        m.episodes ?? null
-      );
-      const episodesWithInSite = attachInSiteEpisodeStreams(
-        resolved.episodes,
-        seasonProviders,
-        m.duration ?? null,
-        resolvedTitle
-      );
-
-      const payload: SeasonEpisodesResponse = {
-        id: m.id,
-        title: resolvedTitle,
-        titleLogo: enrichment.titleLogo,
-        format: m.format ?? 'TV',
-        status: m.status ?? 'UNKNOWN',
-        episodesCount: m.episodes ?? null,
-        duration: m.duration ?? null,
-        sourceLabel: resolved.sourceLabel,
-        siteUrl: m.siteUrl,
-        episodes: episodesWithInSite,
-      };
-
-      return jsonResponse(setCached(cacheKey, payload));
-    } catch (err) {
-      return jsonResponse(
-        { error: err instanceof Error ? err.message : 'Failed to fetch season episodes' },
-        502,
-        { 'Cache-Control': 'no-store' }
-      );
-    }
-  }
-
-  // /api/anime/:id
-  const detailMatch = pathname.match(/^\/api\/anime\/(\d+)$/);
-  if (detailMatch) {
-    const mediaId = Number(detailMatch[1]);
-    if (!Number.isInteger(mediaId) || mediaId <= 0) {
-      return jsonResponse({ error: 'Invalid AniList media ID' }, 400);
-    }
-
-    const cacheKey = `detail:${mediaId}`;
-    const cached = getCached<AnimeDetail>(cacheKey);
-    if (cached) return jsonResponse(cached);
-
-    const query = `
-      query AnimeDetail($id: Int!) {
-        Media(id: $id, type: ANIME, isAdult: false) {
-          ${SUMMARY_FIELDS}
-          tags {
-            name
-            rank
-            isMediaSpoiler
-          }
-          trailer {
-            id
-            site
-            thumbnail
-          }
-          staff(perPage: 12, sort: RELEVANCE) {
-            edges {
-              role
-              node {
-                id
-                name {
-                  full
-                  native
-                }
-              }
-            }
-          }
-          characters(perPage: 12, sort: ROLE) {
-            edges {
-              role
-              node {
-                id
-                name {
-                  full
-                  native
-                }
-                image {
-                  medium
-                }
-              }
-              voiceActors(language: JAPANESE, sort: RELEVANCE) {
-                id
-                name {
-                  full
-                  native
-                }
-                image {
-                  medium
-                }
-              }
-            }
-          }
-          relations {
-            edges {
-              relationType
-              node {
-                id
-                type
-                isAdult
-                title {
-                  english
-                  romaji
-                }
-                format
-                episodes
-                coverImage {
-                  large
-                }
-              }
-            }
-          }
-          streamingEpisodes {
-            title
-            thumbnail
-            url
-            site
-          }
-          externalLinks {
-            id
-            url
-            site
-            type
-            language
-            color
-            icon
-          }
-          recommendations(perPage: 12, sort: RATING_DESC) {
-            nodes {
-              mediaRecommendation {
-                ${SUMMARY_FIELDS}
-              }
-            }
-          }
-        }
-      }
-    `;
-
-    try {
-      interface RawDetailNode extends RawMediaNode {
-        tags?: Array<{ name: string; rank: number; isMediaSpoiler: boolean }>;
-        trailer?: { id: string; site: string; thumbnail: string | null } | null;
-        staff?: {
-          edges?: Array<{
-            role: string;
-            node: { id: number; name: { full: string; native: string | null } };
-          }>;
-        };
-        characters?: {
-          edges?: Array<{
-            role: string;
-            node: {
-              id: number;
-              name: { full: string; native: string | null };
-              image?: { medium: string | null };
-            };
-            voiceActors?: Array<{
-              id: number;
-              name: { full: string; native: string | null };
-              image?: { medium: string | null };
-            }>;
-          }>;
-        };
-        relations?: {
-          edges?: Array<{
-            relationType: string;
-            node: {
-              id: number;
-              type: string;
-              isAdult: boolean;
-              title: { english: string | null; romaji: string };
-              format: string | null;
-              episodes: number | null;
-              coverImage?: { large: string | null };
-            };
-          }>;
-        };
-        streamingEpisodes?: Array<{
-          title: string;
-          thumbnail: string | null;
-          url: string;
-          site: string;
-        }>;
-        externalLinks?: RawExternalLink[];
-        recommendations?: {
-          nodes?: Array<{
-            mediaRecommendation: RawMediaNode | null;
-          }>;
-        };
-      }
-
-      const data = await queryAniList<{ Media: RawDetailNode | null }>(query, { id: mediaId });
-
-      if (!data.Media) {
-        return jsonResponse({ error: 'Anime series not found' }, 404);
-      }
-
-      const m = data.Media;
-      const base = normalizeSummary(m);
-      const [enrichment, streamingProviders] = await Promise.all([
-        fetchAniZipEnrichment(env, mediaId, true, base.title, base.format, base.romajiTitle),
-        resolveStreamingProviders(m.externalLinks ?? []),
-      ]);
-      const resolvedEpisodes = resolveAccurateEpisodes(
-        m.streamingEpisodes ?? [],
-        enrichment.episodes,
-        base.duration,
-        base.episodes
-      );
-
-      const detail: AnimeDetail = {
-        ...base,
-        titleLogo: enrichment.titleLogo,
-        bannerImage: enrichment.heroBackdrop || base.bannerImage,
-        bannerSrcSet: enrichment.bannerSrcSet ?? null,
-        heroPoster: enrichment.heroPoster || base.coverImage,
-        tags: (m.tags ?? [])
-          .filter((t) => !t.isMediaSpoiler)
-          .slice(0, 8)
-          .map((t) => ({ name: t.name, rank: t.rank })),
-        trailer: m.trailer ?? null,
-        staff: (m.staff?.edges ?? []).map((edge) => ({
-          id: edge.node.id,
-          role: edge.role,
-          name: edge.node.name.full,
-          nativeName: edge.node.name.native ?? null,
-        })),
-        characters: (m.characters?.edges ?? []).map((edge) => {
-          const va = edge.voiceActors?.[0];
-          return {
-            characterId: edge.node.id,
-            characterName: edge.node.name.full,
-            characterNative: edge.node.name.native ?? null,
-            characterImage: edge.node.image?.medium ?? null,
-            role: edge.role,
-            voiceActorName: va?.name.full ?? null,
-            voiceActorNative: va?.name.native ?? null,
-            voiceActorImage: va?.image?.medium ?? null,
-          };
-        }),
-        relations: (m.relations?.edges ?? [])
-          .filter((edge) => edge.node.type === 'ANIME' && !edge.node.isAdult)
-          .slice(0, 12)
-          .map((edge) => ({
-            id: edge.node.id,
-            relationType: edge.relationType.replace(/_/g, ' '),
-            title: edge.node.title.english || edge.node.title.romaji,
-            format: edge.node.format ?? null,
-            episodes: edge.node.episodes ?? null,
-            coverImage: edge.node.coverImage?.large ?? null,
-          })),
-        streamingEpisodes: attachInSiteEpisodeStreams(
-          resolvedEpisodes.episodes,
-          streamingProviders,
-          base.duration,
-          base.title
-        ),
-        streamingProviders,
-        recommendations: (m.recommendations?.nodes ?? [])
-          .map((n) => n.mediaRecommendation)
-          .filter((rec): rec is RawMediaNode => Boolean(rec))
-          .map(normalizeSummary),
-      };
-
-      detail.editorialSynopsis = buildEditorialSynopsis(detail);
-
-      return jsonResponse(setCached(cacheKey, detail));
-    } catch (err) {
-      return jsonResponse(
-        { error: err instanceof Error ? err.message : 'Failed to fetch AniList detail' },
-        502,
-        { 'Cache-Control': 'no-store' }
-      );
-    }
-  }
-
-  // /api/schedule
-  if (pathname === '/api/schedule') {
-    const cacheKey = 'airing_schedule';
-    const cached = getCached<{ items: AiringScheduleItem[] }>(cacheKey);
-    if (cached) return jsonResponse(cached);
-
-    const nowSec = Math.floor(Date.now() / 1000);
-    const weekAheadSec = nowSec + 7 * 24 * 60 * 60;
-
-    const query = `
-      query WeeklySchedule($start: Int, $end: Int) {
-        Page(page: 1, perPage: 36) {
-          airingSchedules(airingAt_greater: $start, airingAt_lesser: $end, sort: TIME) {
-            id
-            airingAt
-            episode
-            media {
-              ${SUMMARY_FIELDS}
-              isAdult
-            }
-          }
-        }
-      }
-    `;
-
-    try {
-      interface RawScheduleNode {
-        id: number;
-        airingAt: number;
-        episode: number;
-        media: (RawMediaNode & { isAdult?: boolean }) | null;
-      }
-
-      const data = await queryAniList<{
-        Page: { airingSchedules: RawScheduleNode[] };
-      }>(query, { start: nowSec - 3600, end: weekAheadSec });
-
-      const items: AiringScheduleItem[] = data.Page.airingSchedules
-        .filter((s) => s.media && !s.media.isAdult)
-        .map((s) => ({
-          id: s.id,
-          airingAt: s.airingAt,
-          episode: s.episode,
-          media: normalizeSummary(s.media!),
-        }));
-
-      return jsonResponse(setCached(cacheKey, { items }, 5 * 60 * 1000));
-    } catch (err) {
-      return jsonResponse(
-        { error: err instanceof Error ? err.message : 'Failed to fetch AniList schedule' },
-        502,
-        { 'Cache-Control': 'no-store' }
       );
     }
   }
@@ -3328,69 +1990,6 @@ export async function handleApiRequest(
       });
     } catch {
       return new Response(null, { status: 502 });
-    }
-  }
-
-  // /api/studios
-  if (pathname === '/api/studios') {
-    const pageRaw = Number(params.get('page'));
-    const perPageRaw = Number(params.get('perPage'));
-    const page = Number.isFinite(pageRaw) && pageRaw >= 1 ? Math.min(200, Math.trunc(pageRaw)) : 1;
-    const perPage =
-      Number.isFinite(perPageRaw) && perPageRaw >= 1 ? Math.min(25, Math.trunc(perPageRaw)) : 20;
-    const searchQuery = (params.get('q') ?? '').trim();
-
-    const responseCacheKey = `studios_page_v3:${page}:${perPage}:${searchQuery.toLowerCase()}`;
-    const cached = getCached<{
-      page: number;
-      perPage: number;
-      hasNextPage: boolean;
-      totalEstimated: number;
-      items: AniListStudioItem[];
-    }>(responseCacheKey);
-    if (cached) return jsonResponse(cached);
-
-    try {
-      const startIndex = (page - 1) * perPage;
-      const neededCount = page * perPage + 1;
-      const collected: AniListStudioItem[] = [];
-      const seenIds = new Set<number>();
-
-      let alPage = 1;
-      let upstreamHasNext = true;
-      let totalEstimated = 0;
-
-      while (collected.length < neededCount && upstreamHasNext && alPage <= page + 12) {
-        const raw = await fetchAniListStudiosRawPage(alPage, searchQuery || undefined);
-        totalEstimated = raw.total;
-        upstreamHasNext = raw.hasNextPage;
-        for (const item of raw.items) {
-          if (!seenIds.has(item.id)) {
-            seenIds.add(item.id);
-            collected.push(item);
-          }
-        }
-        alPage++;
-      }
-
-      const items = collected.slice(startIndex, startIndex + perPage);
-      const hasNextPage = collected.length > startIndex + perPage || upstreamHasNext;
-
-      const payload = {
-        page,
-        perPage,
-        hasNextPage,
-        totalEstimated,
-        items,
-      };
-
-      return jsonResponse(setCached(responseCacheKey, payload, 10 * 60 * 1000));
-    } catch (err) {
-      return jsonResponse(
-        { error: err instanceof Error ? err.message : 'Failed to fetch AniList studios' },
-        502,
-        { 'Cache-Control': 'no-store' }
-      );
     }
   }
 

@@ -18,6 +18,11 @@ export const GET: RequestHandler = async (event) => {
   return handleApiRequest(event.request, resolveRuntimeEnv(platform));
 };
 
+export const POST: RequestHandler = async (event) => {
+  const platform = (event as { platform?: App.Platform }).platform;
+  return handleApiRequest(event.request, resolveRuntimeEnv(platform));
+};
+
 export const OPTIONS: RequestHandler = async (event) => {
   const platform = (event as { platform?: App.Platform }).platform;
   return handleApiRequest(event.request, resolveRuntimeEnv(platform));

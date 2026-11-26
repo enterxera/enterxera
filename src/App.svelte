@@ -12,13 +12,16 @@
   import SeriesDetailPage from './lib/components/SeriesDetailPage.svelte';
   import StudioChronicles from './lib/components/StudioChronicles.svelte';
   import WatchlistDrawer from './lib/components/WatchlistDrawer.svelte';
+  import {
+    fetchHomeFeedFromBrowser,
+    fetchScheduleFromBrowser,
+    fetchStudiosFromBrowser,
+  } from './lib/anilistClient';
   import type {
     AiringScheduleItem,
     AniListStudioItem,
     AnimeSummary,
     AppView,
-    HomeFeedResponse,
-    StudiosPageResponse,
     WatchStatus,
     WatchlistEntry,
   } from './types/anilist';
@@ -135,19 +138,7 @@
     }
 
     try {
-      const params = new URLSearchParams({
-        page: String(pageNum),
-        perPage: '20',
-      });
-      if (query.trim()) {
-        params.set('q', query.trim());
-      }
-
-      const res = await fetch(`/api/studios?${params.toString()}`);
-      if (!res.ok) {
-        throw new Error(`Failed to fetch studios (${res.status})`);
-      }
-      const data = (await res.json()) as StudiosPageResponse;
+      const data = await fetchStudiosFromBrowser(pageNum, 20, query.trim());
       if (token !== latestStudioRequestToken) return;
 
       if (append) {
@@ -192,25 +183,19 @@
     loadStudiosPage(1, studioSearchQuery, false);
 
     try {
-      const [homeRes, schedRes] = await Promise.all([
-        fetch('/api/home'),
-        fetch('/api/schedule'),
+      const [home, schedItems] = await Promise.all([
+        fetchHomeFeedFromBrowser((enrichedTrending) => {
+          trending = enrichedTrending;
+        }),
+        fetchScheduleFromBrowser().catch(() => [] as AiringScheduleItem[]),
       ]);
 
-      if (homeRes.ok) {
-        const home = (await homeRes.json()) as HomeFeedResponse;
-        trending = home.trending;
-        simulcasts = home.simulcasts;
-        topRated = home.topRated;
-      } else {
-        throw new Error(`Unable to load catalog feed (${homeRes.status})`);
-      }
+      trending = home.trending;
+      simulcasts = home.simulcasts;
+      topRated = home.topRated;
       loadingHome = false;
 
-      if (schedRes.ok) {
-        const schedData = (await schedRes.json()) as { items: AiringScheduleItem[] };
-        schedule = schedData.items;
-      }
+      schedule = schedItems;
       loadingSchedule = false;
     } catch (err) {
       apiError = err instanceof Error ? err.message : 'Unable to reach anime catalog';

@@ -140,7 +140,6 @@ export function buildEditorialSynopsis(input: EditorialSynopsisInput): Editorial
   const studioText = studios.length > 0 ? formatHumanList(studios.slice(0, 2)) : null;
   const sourcePhrase = source ? SOURCE_LABELS[source] ?? `${source.toLowerCase().replace(/_/g, ' ')} material` : null;
 
-  // Pick 2 distinct tonal phrases derived from genres
   const tonePhrases: string[] = [];
   for (const genre of genres.slice(0, 3)) {
     const bank = GENRE_TONE_PHRASES[genre];
@@ -153,13 +152,11 @@ export function buildEditorialSynopsis(input: EditorialSynopsisInput): Editorial
       ? formatHumanList(tonePhrases.slice(0, 2))
       : 'distinctive visual storytelling and character drama';
 
-  // Top themes (non-spoiler AniList tags ranked highest)
   const topTagNames = tags
     .filter((t) => t.rank >= 55)
     .slice(0, 3)
     .map((t) => t.name.toLowerCase());
 
-  // Main characters (prioritize MAIN role)
   const mainCharacters = characters
     .filter((c) => c.role.toUpperCase() === 'MAIN')
     .slice(0, 3)
@@ -169,12 +166,10 @@ export function buildEditorialSynopsis(input: EditorialSynopsisInput): Editorial
       ? mainCharacters
       : characters.slice(0, 2).map((c) => c.characterName);
 
-  // Key staff
   const director = staff.find((s) => /\bdirector\b/i.test(s.role) && !/sound|art|animation/i.test(s.role));
   const composer = staff.find((s) => /\bmusic\b|\bcomposer\b/i.test(s.role));
   const writer = staff.find((s) => /series composition|script|screenplay/i.test(s.role));
 
-  // Sentence 1: Hook & classification
   const openers = [
     `${title} is a ${seasonText} ${formatWord} that weaves together ${toneSummary}.`,
     `Blending ${toneSummary}, ${title} stands out within ${seasonText} as a compelling ${formatWord}.`,
@@ -182,7 +177,6 @@ export function buildEditorialSynopsis(input: EditorialSynopsisInput): Editorial
   ];
   const opener = pickVariant(openers, id);
 
-  // Sentence 2: Cast + Themes + Source roots
   const leadFragments: string[] = [];
   if (leadCharacters.length > 0) {
     leadFragments.push(
@@ -207,7 +201,6 @@ export function buildEditorialSynopsis(input: EditorialSynopsisInput): Editorial
 
   const summary = [opener, leadFragments.join('')].filter(Boolean).join(' ');
 
-  // Production brief paragraph
   const studioClause = studioText
     ? `Animated by ${studioText}`
     : 'Crafted by an experienced animation unit';
@@ -242,7 +235,6 @@ export function buildEditorialSynopsis(input: EditorialSynopsisInput): Editorial
 
   const productionBrief = `${creativeLine}${receptionLine}`;
 
-  // Franchise watch-order guide
   const prequels = relations.filter((r) => r.relationType === 'PREQUEL' || r.relationType === 'PARENT');
   const sequels = relations.filter((r) => r.relationType === 'SEQUEL');
   const sideEntries = relations.filter((r) =>
@@ -262,7 +254,6 @@ export function buildEditorialSynopsis(input: EditorialSynopsisInput): Editorial
     watchOrderGuide = `Watch Order Note: ${title} stands as a self-contained ${format.toLowerCase().replace(/_/g, ' ')} entry—no prior franchise viewing is required before watching Episode 1.`;
   }
 
-  // Concise structured highlights
   const highlights: string[] = [];
   if (genres.length > 0) {
     highlights.push(`Primary Profile: ${genres.slice(0, 3).join(' · ')}`);

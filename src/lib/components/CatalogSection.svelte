@@ -1,7 +1,8 @@
 <script lang="ts">
   import { Bookmark, Check, LayoutGrid, List, Play, Search, X } from 'lucide-svelte';
   import { reveal } from '../actions/reveal';
-  import type { AnimeSummary, CatalogPageResponse } from '../../types/anilist';
+  import { fetchCatalogFromBrowser } from '../anilistClient';
+  import type { AnimeSummary } from '../../types/anilist';
 
   interface Props {
     initialWorks: AnimeSummary[];
@@ -89,20 +90,15 @@
     errorMsg = null;
 
     try {
-      const params = new URLSearchParams();
-      if (searchQuery.trim()) params.set('q', searchQuery.trim());
-      if (selectedFormat) params.set('format', selectedFormat);
-      if (selectedGenre !== 'All Genres') params.set('genre', selectedGenre);
-      if (selectedPlatform) params.set('platform', selectedPlatform);
-      params.set('sort', sortBy);
-      params.set('page', String(pageToLoad));
-      params.set('perPage', '20');
-
-      const res = await fetch(`/api/anime?${params.toString()}`);
-      if (!res.ok) {
-        throw new Error(`Catalog API returned ${res.status}`);
-      }
-      const data = (await res.json()) as CatalogPageResponse;
+      const data = await fetchCatalogFromBrowser({
+        q: searchQuery.trim() || undefined,
+        format: selectedFormat || undefined,
+        genre: selectedGenre !== 'All Genres' ? selectedGenre : undefined,
+        platform: selectedPlatform || undefined,
+        sort: sortBy,
+        page: pageToLoad,
+        perPage: 20,
+      });
       items = append ? [...items, ...data.items] : data.items;
       currentPage = data.pageInfo.currentPage;
       hasNextPage = data.pageInfo.hasNextPage;

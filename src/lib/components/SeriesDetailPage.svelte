@@ -17,6 +17,11 @@
     X,
   } from 'lucide-svelte';
   import { fade, fly } from 'svelte/transition';
+  import {
+    fetchAnimeDetailFromBrowser,
+    fetchSeasonEpisodesFromBrowser,
+    fetchWatchOrderFromBrowser,
+  } from '../anilistClient';
   import { splitTitleSeasonPart } from '../utils/titleLogo';
   import WatchOrderSection from './WatchOrderSection.svelte';
   import WhereToWatchSection from './WhereToWatchSection.svelte';
@@ -142,11 +147,11 @@
       window.scrollTo(0, 0);
     }
 
-    fetch(`/api/anime/${id}`)
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`Unable to load series (${res.status})`);
-        return (await res.json()) as AnimeDetail;
-      })
+    fetchAnimeDetailFromBrowser(id, (enriched) => {
+      if (!cancelled && detail?.id === id) {
+        detail = enriched;
+      }
+    })
       .then((data) => {
         if (!cancelled) {
           detail = data;
@@ -160,11 +165,7 @@
         }
       });
 
-    fetch(`/api/anime/${id}/watch-order`)
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`Unable to load watch order (${res.status})`);
-        return (await res.json()) as WatchOrderResponse;
-      })
+    fetchWatchOrderFromBrowser(id)
       .then((data) => {
         if (!cancelled && woSeq === watchOrderRequestSeq) {
           watchOrder = data;
@@ -190,9 +191,7 @@
     loadingWatchOrder = true;
     watchOrderError = null;
     try {
-      const res = await fetch(`/api/anime/${id}/watch-order`);
-      if (!res.ok) throw new Error(`Unable to load watch order (${res.status})`);
-      const data = (await res.json()) as WatchOrderResponse;
+      const data = await fetchWatchOrderFromBrowser(id);
       if (woSeq === watchOrderRequestSeq) {
         watchOrder = data;
         loadingWatchOrder = false;
@@ -331,11 +330,7 @@
     loadingSeasonEpisodes = true;
 
     try {
-      const res = await fetch(`/api/anime/${seasonId}/episodes`);
-      if (!res.ok) {
-        throw new Error(`Unable to fetch episodes for this season (${res.status})`);
-      }
-      const data = (await res.json()) as SeasonEpisodesResponse;
+      const data = await fetchSeasonEpisodesFromBrowser(seasonId);
       if (reqSeq === seasonRequestSeq && detail) {
         seasonEpisodesData = data;
         loadingSeasonEpisodes = false;
