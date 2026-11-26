@@ -3,6 +3,7 @@
   import { reveal } from '../actions/reveal';
   import { fetchCatalogFromBrowser } from '../anilistClient';
   import { watchImg } from '../utils/imgAction';
+  import AnimeSkeletonScreen from './AnimeSkeletonScreen.svelte';
   import type { AnimeSummary } from '../../types/anilist';
 
   interface Props {
@@ -167,7 +168,7 @@
           {#if (spotlightWork.bannerImage || spotlightWork.coverImage)}
             {@const spotSrc = spotlightWork.bannerImage || spotlightWork.coverImage || ''}
             {#if !imageLoaded[spotSrc]}
-              <div class="absolute inset-0 animate-pulse bg-sky-300/10"></div>
+              <div class="exe-shimmer absolute inset-0"></div>
             {/if}
             <img
               use:watchImg={{
@@ -405,15 +406,10 @@
         </button>
       </div>
     {:else if loading && items.length === 0}
-      <div class="mt-6 grid grid-cols-2 gap-3.5 sm:mt-7 sm:grid-cols-3 sm:gap-5 lg:grid-cols-4 xl:grid-cols-5">
-        {#each Array.from({ length: 10 }, (_, i) => i) as sk (sk)}
-          <div>
-            <div class="aspect-[3/4] w-full animate-pulse rounded-2xl bg-sky-300/10"></div>
-            <div class="mt-3 h-4 w-3/4 animate-pulse rounded bg-sky-300/10"></div>
-            <div class="mt-1.5 h-3 w-1/2 animate-pulse rounded bg-sky-300/10"></div>
-          </div>
-        {/each}
-      </div>
+      <AnimeSkeletonScreen
+        variant={viewMode === 'table' ? 'catalog-table' : 'catalog-grid'}
+        label="Loading anime catalog..."
+      />
     {:else if items.length === 0}
       <div class="mt-8 rounded-2xl border border-sky-300/15 bg-[#0A1428]/90 px-6 py-16 text-center md:bg-[#0A1428]/60 md:backdrop-blur-xl">
         <p class="font-display text-xl font-bold text-white">No matching anime found</p>
@@ -444,7 +440,7 @@
                 {#if work.coverImage && !imageErrors[work.coverImage]}
                   {@const coverSrc = work.coverImage}
                   {#if !imageLoaded[coverSrc]}
-                    <div class="absolute inset-0 animate-pulse bg-sky-300/10"></div>
+                    <div class="exe-shimmer absolute inset-0"></div>
                   {/if}
                   <img
                     use:watchImg={{

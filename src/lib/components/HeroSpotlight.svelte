@@ -3,6 +3,7 @@
   import { fade, fly } from 'svelte/transition';
   import { watchImg } from '../utils/imgAction';
   import { splitTitleSeasonPart } from '../utils/titleLogo';
+  import AnimeSkeletonScreen from './AnimeSkeletonScreen.svelte';
   import type { AnimeSummary } from '../../types/anilist';
 
   interface Props {
@@ -102,14 +103,7 @@
 
 <section id="top" class="relative w-full overflow-hidden bg-[#040814]">
   {#if loading || featuredWorks.length === 0}
-    <div class="relative flex min-h-[470px] w-full items-end bg-[#081024] px-4 pt-28 pb-10 sm:min-h-[580px] sm:px-6 sm:pt-32 sm:pb-12 lg:min-h-[680px] lg:px-10 lg:pb-14">
-      <div class="mx-auto w-full max-w-[1440px] space-y-4">
-        <div class="h-4 w-48 animate-pulse rounded bg-sky-300/15"></div>
-        <div class="h-14 w-2/3 max-w-xl animate-pulse rounded bg-sky-300/15"></div>
-        <div class="h-4 w-72 animate-pulse rounded bg-sky-300/15"></div>
-        <div class="h-20 w-full max-w-lg animate-pulse rounded bg-sky-300/15"></div>
-      </div>
-    </div>
+    <AnimeSkeletonScreen variant="hero" label="Loading featured anime spotlight..." />
   {:else if currentWork}
     <div class="relative min-h-[470px] w-full sm:min-h-[580px] lg:min-h-[680px]">
       {#key currentWork.id}
@@ -121,7 +115,7 @@
         >
           {#if bannerSrc && !imageFailed[bannerSrc]}
             {#if !imageLoaded[bannerSrc]}
-              <div class="absolute inset-0 animate-pulse bg-[#081228]"></div>
+              <div class="exe-shimmer absolute inset-0"></div>
             {/if}
             <img
               use:watchImg={{
@@ -183,7 +177,7 @@
                   <h1 class="sr-only">{currentWork.title}</h1>
                   <div class="relative min-h-[64px]">
                     {#if !logoLoaded[logoSrc]}
-                      <div class="h-16 w-64 max-w-full animate-pulse rounded-xl bg-sky-300/15 sm:h-24 sm:w-80"></div>
+                      <div class="exe-shimmer-soft h-16 w-64 max-w-full rounded-xl sm:h-24 sm:w-80"></div>
                     {/if}
                     <img
                       use:watchImg={{
@@ -324,7 +318,7 @@
                   <div class="relative aspect-[3/4] w-full bg-[#0A1428]">
                     {#if thumbSrc && !thumbFailed[thumbSrc]}
                       {#if !thumbLoaded[thumbSrc]}
-                        <div class="absolute inset-0 animate-pulse bg-sky-300/15"></div>
+                        <div class="exe-shimmer absolute inset-0"></div>
                       {/if}
                       <img
                         use:watchImg={{

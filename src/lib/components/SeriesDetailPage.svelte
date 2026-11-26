@@ -29,6 +29,7 @@
   } from '../shared/streamingHelpers';
   import { watchImg } from '../utils/imgAction';
   import { splitTitleSeasonPart } from '../utils/titleLogo';
+  import AnimeSkeletonScreen from './AnimeSkeletonScreen.svelte';
   import CountdownClock from './CountdownClock.svelte';
   import WatchOrderSection from './WatchOrderSection.svelte';
   import WhereToWatchSection from './WhereToWatchSection.svelte';
@@ -554,24 +555,7 @@
 
 <div in:fade={{ duration: 220 }} class="min-h-screen pb-24">
   {#if loading && !detail}
-    <!-- Crunchyroll-style Full-Page Blue Glassy Skeleton -->
-    <div class="relative min-h-[540px] bg-[#060E20] pt-28 pb-14 sm:pt-24 lg:min-h-[560px] lg:pt-28 lg:pb-16">
-      <div class="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10">
-        <div class="h-8 w-36 animate-pulse rounded-xl bg-sky-300/15"></div>
-        <div class="mt-8 flex flex-col gap-6 sm:mt-10 sm:gap-8 lg:flex-row lg:items-end">
-          <div class="hidden aspect-[2/3] w-52 animate-pulse rounded-2xl bg-sky-300/15 lg:block"></div>
-          <div class="flex-1 space-y-4">
-            <div class="h-4 w-56 animate-pulse rounded bg-sky-300/15"></div>
-            <div class="h-12 w-3/4 max-w-2xl animate-pulse rounded-lg bg-sky-300/15 sm:h-14"></div>
-            <div class="h-5 w-72 max-w-full animate-pulse rounded bg-sky-300/15"></div>
-            <div class="mt-6 flex flex-wrap gap-3">
-              <div class="h-12 w-full animate-pulse rounded-xl bg-sky-400/20 sm:w-52"></div>
-              <div class="h-12 w-44 animate-pulse rounded-xl bg-sky-300/15"></div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
+    <AnimeSkeletonScreen variant="detail" label="Loading anime series dossier..." />
   {:else if errorMsg}
     <div class="mx-auto flex min-h-[70dvh] max-w-2xl flex-col items-center justify-center px-4 pt-28 text-center sm:px-6">
       <div class="w-full rounded-3xl border border-sky-300/20 bg-[#08132B]/94 p-6 md:bg-[#08132B]/75 md:backdrop-blur-2xl sm:p-10">
@@ -624,7 +608,7 @@
           <!-- Crisp GPU-composited hero backdrop -->
           {#if detailBannerSrc && !bannerFailedMap[detailBannerSrc]}
             {#if !bannerLoadedMap[detailBannerSrc]}
-              <div class="absolute inset-0 animate-pulse bg-[#081228]"></div>
+              <div class="exe-shimmer absolute inset-0"></div>
             {/if}
             <img
               use:watchImg={{
@@ -701,7 +685,7 @@
                 <div class="relative aspect-[2/3] w-28 shrink-0 overflow-hidden rounded-2xl border border-sky-300/25 bg-[#08132B] shadow-[0_24px_60px_rgba(2,10,30,0.9)] sm:w-36 lg:w-56">
                   {#if detailPosterSrc && !posterFailedMap[detailPosterSrc]}
                     {#if !posterLoadedMap[detailPosterSrc]}
-                      <div class="absolute inset-0 animate-pulse bg-sky-300/12"></div>
+                      <div class="exe-shimmer absolute inset-0"></div>
                     {/if}
                     <img
                       use:watchImg={{
@@ -736,7 +720,7 @@
                     <h1 class="sr-only">{detail.title}</h1>
                     <div class="relative mt-2 min-h-[48px]">
                       {#if !logoLoadedMap[mobLogoUrl]}
-                        <div class="h-12 w-48 max-w-full animate-pulse rounded-lg bg-sky-300/15"></div>
+                        <div class="exe-shimmer-soft h-12 w-48 max-w-full rounded-lg"></div>
                       {/if}
                       <img
                         use:watchImg={{
@@ -798,7 +782,7 @@
                       <h1 class="sr-only">{detail.title}</h1>
                       <div class="relative min-h-[56px]">
                         {#if !logoLoadedMap[deskLogoUrl]}
-                          <div class="h-14 w-72 max-w-full animate-pulse rounded-xl bg-sky-300/15"></div>
+                          <div class="exe-shimmer-soft h-14 w-72 max-w-full rounded-xl"></div>
                         {/if}
                         <img
                           use:watchImg={{
@@ -1521,18 +1505,7 @@
       {/if}
 
       {#if loadingSeasonEpisodes || (activeEpisodeSeasonId === detail.id && enrichingEpisodes && orderedStreamingEpisodes.length === 0)}
-        <div class="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-4">
-          {#each Array.from({ length: 8 }, (_, idx) => idx) as idx (idx)}
-            <div class="overflow-hidden rounded-2xl border border-sky-300/15 bg-[#09152E]/85">
-              <div class="aspect-[16/9] w-full animate-pulse bg-sky-300/10"></div>
-              <div class="space-y-2.5 p-4">
-                <div class="h-3 w-28 animate-pulse rounded bg-sky-300/15"></div>
-                <div class="h-4 w-5/6 animate-pulse rounded bg-sky-300/15"></div>
-                <div class="h-3 w-2/3 animate-pulse rounded bg-sky-300/10"></div>
-              </div>
-            </div>
-          {/each}
-        </div>
+        <AnimeSkeletonScreen variant="episodes" label="Loading episode guide..." />
       {:else if seasonEpisodesError}
         <div class="mt-6 rounded-2xl border border-sky-300/15 bg-[#09152E]/85 p-6 text-center sm:p-8">
           <p class="font-display text-lg font-bold text-white">
@@ -1608,7 +1581,7 @@
                   {#if ep.thumbnail && !episodeFailedMap[ep.thumbnail]}
                     {@const epThumb = ep.thumbnail}
                     {#if !episodeLoadedMap[epThumb]}
-                      <div class="absolute inset-0 animate-pulse bg-sky-300/10"></div>
+                      <div class="exe-shimmer absolute inset-0"></div>
                     {/if}
                     <img
                       use:watchImg={{
@@ -1684,7 +1657,7 @@
                   {#if ep.thumbnail && !episodeFailedMap[ep.thumbnail]}
                     {@const epThumbOut = ep.thumbnail}
                     {#if !episodeLoadedMap[epThumbOut]}
-                      <div class="absolute inset-0 animate-pulse bg-sky-300/10"></div>
+                      <div class="exe-shimmer absolute inset-0"></div>
                     {/if}
                     <img
                       use:watchImg={{

@@ -22,6 +22,7 @@
     formatRelativeElapsed,
     getBrowserTimeZoneInfo,
   } from '../utils/localTime';
+  import AnimeSkeletonScreen from './AnimeSkeletonScreen.svelte';
   import type { NewReleaseItem } from '../../types/anilist';
 
   interface Props {
@@ -380,18 +381,7 @@
         </div>
       </div>
     {:else if loading && releases.length === 0}
-      <div class="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-        {#each [1, 2, 3, 4, 5, 6] as sk (sk)}
-          <div class="overflow-hidden rounded-2xl border border-sky-300/12 bg-[#081228]/70">
-            <div class="aspect-video w-full animate-pulse bg-sky-300/10"></div>
-            <div class="space-y-2.5 p-4">
-              <div class="h-3.5 w-32 animate-pulse rounded bg-sky-300/10"></div>
-              <div class="h-4 w-4/5 animate-pulse rounded bg-sky-300/10"></div>
-              <div class="h-3 w-3/5 animate-pulse rounded bg-sky-300/10"></div>
-            </div>
-          </div>
-        {/each}
-      </div>
+      <AnimeSkeletonScreen variant="releases" label="Loading latest anime episode releases..." />
     {:else if visibleReleases.length === 0}
       <div class="mt-6 rounded-2xl border border-sky-300/15 bg-[#081228]/60 px-6 py-10 text-center">
         <p class="text-sm text-slate-300">No episodes match your current filter.</p>
@@ -427,7 +417,7 @@
             >
               {#if thumbUrl && !imageErrors[imgKey]}
                 {#if !imageLoaded[imgKey]}
-                  <div class="absolute inset-0 animate-pulse bg-sky-300/10"></div>
+                  <div class="exe-shimmer absolute inset-0"></div>
                 {/if}
                 <img
                   use:watchImg={{

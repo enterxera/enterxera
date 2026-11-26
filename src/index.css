@@ -129,9 +129,80 @@
   animation: exe-slide-progress 7000ms linear forwards;
 }
 
+@keyframes exe-shimmer-sweep {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+.exe-shimmer,
+.exe-shimmer-soft,
+.exe-shimmer-light {
+  position: relative;
+  overflow: hidden;
+}
+
+.exe-shimmer {
+  background-color: #0b1836;
+}
+
+.exe-shimmer-soft {
+  background-color: rgba(56, 189, 248, 0.1);
+}
+
+.exe-shimmer-light {
+  background-color: rgba(203, 213, 225, 0.65);
+}
+
+.exe-shimmer::after,
+.exe-shimmer-soft::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translate3d(-100%, 0, 0);
+  background: linear-gradient(
+    105deg,
+    transparent 0%,
+    rgba(37, 99, 235, 0.08) 28%,
+    rgba(56, 189, 248, 0.18) 48%,
+    rgba(186, 230, 253, 0.22) 52%,
+    rgba(56, 189, 248, 0.08) 72%,
+    transparent 100%
+  );
+  will-change: transform;
+  pointer-events: none;
+  animation: exe-shimmer-sweep 1.55s cubic-bezier(0.25, 0.1, 0.25, 1) infinite;
+}
+
+.exe-shimmer-light::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translate3d(-100%, 0, 0);
+  background: linear-gradient(
+    105deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.65) 50%,
+    transparent 100%
+  );
+  will-change: transform;
+  pointer-events: none;
+  animation: exe-shimmer-sweep 1.55s cubic-bezier(0.25, 0.1, 0.25, 1) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-ken-burns,
   .animate-slide-progress {
     animation: none !important;
+  }
+
+  .exe-shimmer::after,
+  .exe-shimmer-soft::after,
+  .exe-shimmer-light::after {
+    animation: none !important;
+    display: none;
   }
 }

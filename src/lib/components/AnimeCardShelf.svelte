@@ -3,6 +3,7 @@
   import { reveal } from '../actions/reveal';
   import { watchImg } from '../utils/imgAction';
   import { splitTitleSeasonPart } from '../utils/titleLogo';
+  import AnimeSkeletonScreen from './AnimeSkeletonScreen.svelte';
   import type { AnimeSummary } from '../../types/anilist';
 
   interface Props {
@@ -69,19 +70,17 @@
       </div>
     </div>
 
-    <div
-      bind:this={railEl}
-      class="no-scrollbar mt-5 flex overscroll-x-contain gap-3.5 overflow-x-auto pb-4 sm:mt-6 sm:snap-x sm:snap-mandatory sm:gap-5 lg:gap-6"
-    >
-      {#if loading && works.length === 0}
-        {#each [1, 2, 3, 4, 5, 6] as sk (sk)}
-          <div class="w-[154px] shrink-0 snap-start sm:w-[210px] lg:w-[238px]">
-            <div class="aspect-[3/4] w-full animate-pulse rounded-2xl bg-sky-300/10"></div>
-            <div class="mt-3 h-4 w-3/4 animate-pulse rounded bg-sky-300/10"></div>
-            <div class="mt-1.5 h-3 w-1/2 animate-pulse rounded bg-sky-300/10"></div>
-          </div>
-        {/each}
-      {:else}
+    {#if loading && works.length === 0}
+      <AnimeSkeletonScreen
+        variant="shelf"
+        {showRank}
+        label={`Loading ${title}...`}
+      />
+    {:else}
+      <div
+        bind:this={railEl}
+        class="no-scrollbar mt-5 flex overscroll-x-contain gap-3.5 overflow-x-auto pb-4 sm:mt-6 sm:snap-x sm:snap-mandatory sm:gap-5 lg:gap-6"
+      >
         {#each works as work, idx (work.id)}
           {@const parts = splitTitleSeasonPart(work.title, work.format, work.romajiTitle)}
           <article class="group relative w-[154px] shrink-0 snap-start sm:w-[210px] lg:w-[238px]">
@@ -97,7 +96,7 @@
                 {#if work.coverImage && !imageErrors[work.coverImage]}
                   {@const coverSrc = work.coverImage}
                   {#if !imageLoaded[coverSrc]}
-                    <div class="absolute inset-0 animate-pulse bg-sky-300/10"></div>
+                    <div class="exe-shimmer absolute inset-0"></div>
                   {/if}
                   <img
                     use:watchImg={{
@@ -239,7 +238,7 @@
             </div>
           </article>
         {/each}
-      {/if}
-    </div>
+      </div>
+    {/if}
   </div>
 </section>

@@ -3,6 +3,7 @@
   import { fade } from 'svelte/transition';
   import { reveal } from '../actions/reveal';
   import { watchImg } from '../utils/imgAction';
+  import AnimeSkeletonScreen from './AnimeSkeletonScreen.svelte';
   import type { AniListStudioItem } from '../../types/anilist';
 
   interface Props {
@@ -113,14 +114,7 @@
     </div>
 
     {#if loading && studios.length === 0}
-      <div class="space-y-6">
-        <div class="h-64 animate-pulse rounded-3xl bg-[#0A1428]/60"></div>
-        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {#each Array(8) as _, i (i)}
-            <div class="h-24 animate-pulse rounded-2xl bg-[#0A1428]/50"></div>
-          {/each}
-        </div>
-      </div>
+      <AnimeSkeletonScreen variant="studios" label="Loading animation studios..." />
     {:else if studios.length === 0}
       <div class="rounded-3xl border border-sky-300/15 bg-[#09152E]/92 px-6 py-16 text-center md:bg-[#09152E]/75 md:backdrop-blur-xl">
         <p class="font-display text-lg font-bold text-white">
@@ -155,7 +149,7 @@
                     {#if activeStudio.logoUrl && !logoErrors[activeStudio.logoUrl]}
                       {@const activeLogoUrl = activeStudio.logoUrl}
                       {#if !logoLoaded[activeLogoUrl]}
-                        <div class="h-8 w-24 animate-pulse rounded bg-slate-200"></div>
+                        <div class="exe-shimmer-light h-8 w-24 rounded"></div>
                       {/if}
                       <img
                         use:watchImg={{
@@ -294,7 +288,7 @@
                 {#if studio.logoUrl && !logoErrors[studio.logoUrl]}
                   {@const gridLogoUrl = studio.logoUrl}
                   {#if !logoLoaded[gridLogoUrl]}
-                    <div class="h-6 w-11 animate-pulse rounded bg-slate-200"></div>
+                    <div class="exe-shimmer-light h-6 w-11 rounded"></div>
                   {/if}
                   <img
                     use:watchImg={{

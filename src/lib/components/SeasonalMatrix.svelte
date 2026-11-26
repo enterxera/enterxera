@@ -25,6 +25,7 @@
     getBrowserTimeZone,
     getBrowserTimeZoneInfo,
   } from '../utils/localTime';
+  import AnimeSkeletonScreen from './AnimeSkeletonScreen.svelte';
   import CountdownClock from './CountdownClock.svelte';
   import type { AnimeScheduleCalendarItem, CalendarAirType } from '../../types/anilist';
 
@@ -474,18 +475,10 @@
             </div>
           </div>
         {:else if loading}
-          <div class="flex h-full flex-col justify-between gap-4">
-            <div class="h-6 w-32 animate-pulse rounded-lg bg-sky-300/15"></div>
-            <div class="flex items-center gap-4">
-              <div class="h-28 w-20 animate-pulse rounded-2xl bg-sky-300/15"></div>
-              <div class="flex-1 space-y-2.5">
-                <div class="h-3.5 w-28 animate-pulse rounded bg-sky-300/15"></div>
-                <div class="h-5 w-4/5 animate-pulse rounded bg-sky-300/15"></div>
-                <div class="h-3.5 w-2/3 animate-pulse rounded bg-sky-300/15"></div>
-              </div>
-            </div>
-            <div class="h-9 w-full animate-pulse rounded-xl bg-sky-300/10"></div>
-          </div>
+          <AnimeSkeletonScreen
+            variant="calendar-spotlight"
+            label="Loading next broadcast spotlight..."
+          />
         {:else}
           <div class="flex h-full flex-col items-center justify-center py-6 text-center">
             <Radio class="h-8 w-8 text-[#38BDF8]/70" />
@@ -629,11 +622,7 @@
         </button>
       </div>
     {:else if loading && items.length === 0}
-      <div class="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-        {#each [1, 2, 3, 4, 5, 6] as sk (sk)}
-          <div class="h-40 animate-pulse rounded-2xl border border-sky-300/12 bg-[#081228]/70"></div>
-        {/each}
-      </div>
+      <AnimeSkeletonScreen variant="calendar-grid" label="Loading weekly simulcast calendar..." />
     {:else if filteredItems.length === 0}
       <div class="mt-6 rounded-2xl border border-sky-300/15 bg-[#081228]/60 px-6 py-12 text-center">
         <Tv class="mx-auto h-8 w-8 text-sky-300/50" />
@@ -692,7 +681,7 @@
                       {#if entry.coverImage && !imageErrors[entry.coverImage]}
                         {@const cardImg = entry.coverImage}
                         {#if !imageLoaded[cardImg]}
-                          <div class="absolute inset-0 animate-pulse bg-sky-300/10"></div>
+                          <div class="exe-shimmer absolute inset-0"></div>
                         {/if}
                         <img
                           use:watchImg={{
