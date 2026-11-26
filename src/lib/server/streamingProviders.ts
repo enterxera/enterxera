@@ -196,7 +196,7 @@ async function fetchYouTubeOEmbed(url: string): Promise<YouTubeOEmbedMeta> {
   }
 }
 
-async function fetchYouTubePlaylistFeed(
+export async function fetchYouTubePlaylistFeed(
   playlistId: string
 ): Promise<YouTubePlaylistFeedResult> {
   const cached = youtubePlaylistFeedCache.get(playlistId);

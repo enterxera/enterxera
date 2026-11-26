@@ -62,7 +62,21 @@
     return null;
   }
 
+  function extractYouTubePlaylistId(rawEmbed: string, rawWatch: string): string | null {
+    for (const candidate of [rawEmbed, rawWatch]) {
+      try {
+        const parsed = new URL(candidate);
+        const list = parsed.searchParams.get('list')?.trim();
+        if (list && /^[A-Za-z0-9_-]{8,64}$/.test(list)) return list;
+      } catch {
+        // Ignore malformed URL
+      }
+    }
+    return null;
+  }
+
   let videoId = $derived(extractYouTubeVideoId(embedUrl, youtubeWatchUrl));
+  let playlistId = $derived(extractYouTubePlaylistId(embedUrl, youtubeWatchUrl));
   let isAsiaChannel = $derived(
     /\b(muse|ani-one|tropics|its anime|it's anime)\b/i.test(providerName)
   );
@@ -89,6 +103,7 @@
   // Reset error & resolve Cloudflare-native Singapore stream when embed or mode changes
   $effect(() => {
     const currentVideoId = videoId;
+    const currentPlaylistId = playlistId;
     const sgOn = singaporeMode;
     // Re-trigger when embedUrl changes
     void embedUrl;
@@ -97,7 +112,7 @@
     nativeVideoFailed = false;
     sgStreamError = null;
 
-    if (!sgOn || !currentVideoId) {
+    if (!sgOn || (!currentVideoId && !currentPlaylistId)) {
       sgStream = null;
       loadingSgStream = false;
       return;
@@ -105,10 +120,13 @@
 
     let cancelled = false;
     loadingSgStream = true;
-    fetchSingaporeStream(currentVideoId)
+    fetchSingaporeStream(currentVideoId || 'videoseries', currentPlaylistId)
       .then((res) => {
         if (!cancelled) {
           sgStream = res;
+          if (!res.streamUrl && !res.embedUrl && res.error) {
+            sgStreamError = res.error;
+          }
           loadingSgStream = false;
         }
       })
@@ -251,11 +269,10 @@
           <AlertTriangle class="mt-0.5 h-5 w-5 shrink-0 text-amber-300" />
           <div class="min-w-0 text-xs leading-relaxed text-slate-200">
             <div class="font-bold text-white">
-              Regional / Embed Restriction Detected (YouTube Code {embedErrorCode})
+              YouTube Embed Blocked or Territory-Locked (Code {embedErrorCode})
             </div>
             <p class="mt-0.5 text-slate-300/85">
-              {providerName || 'This channel'} may be geo-blocked in your current territory
-              {regionInfo?.country ? ` (${regionInfo.country})` : ''}.
+              {providerName || 'This channel'} either disabled external iframe embedding for this episode (plays normally on YouTube directly) or restricted this license outside SG/MY/ID/TH/VN{regionInfo?.country ? ` (detected: ${regionInfo.country})` : ''}.
             </p>
           </div>
         </div>
@@ -270,16 +287,26 @@
               class="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#059669] to-[#06B6D4] px-3.5 py-2 text-xs font-bold text-white shadow hover:brightness-110"
             >
               <Globe class="h-3.5 w-3.5" />
-              <span>Enable Singapore Mode</span>
+              <span>Try Singapore Mode</span>
+            </button>
+          {/if}
+          {#if onSwitchAlternateProvider}
+            <button
+              type="button"
+              onclick={onSwitchAlternateProvider}
+              class="inline-flex items-center gap-1.5 rounded-xl bg-[#0D1E42] px-3.5 py-2 text-xs font-semibold text-cyan-300 hover:bg-[#163066] hover:text-white"
+            >
+              <RefreshCw class="h-3.5 w-3.5" />
+              <span>Try Alternate Provider</span>
             </button>
           {/if}
           <a
-            href={youtubeWatchUrl}
+            href={sgStream?.fallbackYoutubeUrl || youtubeWatchUrl}
             target="_blank"
             rel="noopener noreferrer"
-            class="inline-flex items-center gap-1.5 rounded-xl bg-[#0D1E42] px-3.5 py-2 text-xs font-semibold text-[#38BDF8] hover:bg-[#163066] hover:text-white"
+            class="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] px-3.5 py-2 text-xs font-bold text-white shadow hover:brightness-110"
           >
-            <span>Open on YouTube</span>
+            <span>Watch Directly on YouTube</span>
             <ExternalLink class="h-3.5 w-3.5" />
           </a>
         </div>

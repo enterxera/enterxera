@@ -17,6 +17,7 @@ import {
 } from '../shared/anilistHelpers';
 import {
   attachInSiteEpisodeStreams,
+  fetchYouTubePlaylistFeed,
   resolveStreamingProviders,
   type RawExternalLink,
 } from './streamingProviders';
@@ -934,7 +935,8 @@ function parseNyaaRssXml(xml: string, maxItems = 75): RawNyaaFeedEntry[] {
 
 function validateAppsScriptUrl(raw: string): string | null {
   try {
-    const u = new URL(raw.trim());
+    const cleaned = raw.trim().replace(/^["']+|["']+$/g, '').trim();
+    const u = new URL(cleaned);
     if (u.protocol !== 'https:') return null;
     const host = u.hostname.toLowerCase();
     if (
@@ -2099,16 +2101,27 @@ export async function handleApiRequest(
     }
   }
 
-  // /api/sg-stream?v=VIDEO_ID (Built-in Cloudflare Singapore Mode stream resolver — zero external config required)
+  // /api/sg-stream?v=VIDEO_ID&list=PLAYLIST_ID (Built-in Cloudflare Singapore Mode stream resolver — zero external config required)
   if (pathname === '/api/sg-stream') {
-    const videoId = (params.get('v') ?? '').trim();
-    if (!/^[A-Za-z0-9_-]{6,20}$/.test(videoId)) {
+    let videoId = (params.get('v') ?? '').trim();
+    const playlistId = (params.get('list') ?? '').trim();
+
+    if ((!videoId || videoId === 'videoseries') && /^[A-Za-z0-9_-]{8,64}$/.test(playlistId)) {
+      const feed = await fetchYouTubePlaylistFeed(playlistId);
+      if (feed.videos.length > 0) {
+        videoId = feed.videos[0].videoId;
+      }
+    }
+
+    if (!/^[A-Za-z0-9_-]{6,20}$/.test(videoId) || videoId === 'videoseries') {
       return jsonResponse({ error: 'Invalid YouTube video ID' }, 400, {
         'Cache-Control': 'no-store',
       });
     }
 
-    const fallbackYoutubeUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
+    const fallbackYoutubeUrl = playlistId
+      ? `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&list=${encodeURIComponent(playlistId)}`
+      : `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
     const optionalProxyBase = validateSingaporeProxyUrl(env.SG_YOUTUBE_PROXY_URL);
     const extraAllowedHost = optionalProxyBase ? new URL(optionalProxyBase).hostname : null;
 
@@ -2205,7 +2218,7 @@ export async function handleApiRequest(
       }
     }
 
-    // 4. Return SG embed mode without failing
+    // 4. Return SG embed mode with honest restriction reason
     const sgEmbedFallback: SingaporeStreamResponse = {
       videoId,
       configured: true,
@@ -2213,6 +2226,8 @@ export async function handleApiRequest(
       streamUrl: null,
       embedUrl: null,
       fallbackYoutubeUrl,
+      error:
+        'YouTube blocked automated stream extraction or disabled external embedding for this episode. Watch directly on YouTube or switch provider/WARP.',
     };
     return jsonResponse(sgEmbedFallback, 200, { 'Cache-Control': 'no-store' });
   }
@@ -2738,6 +2753,17 @@ export async function handleApiRequest(
       if (activeScriptUrl) {
         const attemptRelay = async (includeFormatJson: boolean): Promise<RawNyaaFeedEntry[]> => {
           const targetUrl = new URL(activeScriptUrl);
+          if (/\/dev$/i.test(targetUrl.pathname)) {
+            throw new Error(
+              'NYAA_APPS_SCRIPT_URL points to a /dev test deployment (which always requires Google Sign-in). Use the /exec Web App URL instead.'
+            );
+          }
+          if (targetUrl.hostname.toLowerCase() === 'script.googleusercontent.com') {
+            throw new Error(
+              'NYAA_APPS_SCRIPT_URL points to a temporary script.googleusercontent.com echo URL instead of the permanent https://script.google.com/macros/s/.../exec Web App URL.'
+            );
+          }
+
           targetUrl.searchParams.set('c', category);
           targetUrl.searchParams.set('f', filter);
           if (uploader) targetUrl.searchParams.set('u', uploader);
@@ -2747,17 +2773,65 @@ export async function handleApiRequest(
             targetUrl.searchParams.delete('format');
           }
 
-          const scriptRes = await fetch(targetUrl.toString(), {
-            redirect: 'follow',
-            headers: { Accept: 'application/json, application/xml, text/xml, */*' },
-            signal: AbortSignal.timeout(12000),
-          });
+          let currentUrl = targetUrl.toString();
+          let scriptRes: Response | null = null;
+          for (let hop = 0; hop < 5; hop++) {
+            const res = await fetch(currentUrl, {
+              redirect: 'manual',
+              headers: {
+                Accept: 'application/json, application/xml, text/xml, */*',
+                'User-Agent': 'Mozilla/5.0 (compatible; EnterXEra-RSS-Relay/1.0)',
+              },
+              signal: AbortSignal.timeout(12000),
+            });
 
-          if (!scriptRes.ok) {
-            throw new Error(`Apps Script relay returned HTTP ${scriptRes.status}`);
+            if (res.status >= 300 && res.status < 400) {
+              const loc = res.headers.get('location');
+              if (!loc) {
+                scriptRes = res;
+                break;
+              }
+              const nextUrl = new URL(loc, currentUrl);
+              if (nextUrl.hostname.toLowerCase() === 'accounts.google.com') {
+                throw new Error(
+                  'Apps Script redirected to accounts.google.com (Google Sign-in). Set "Who has access" to "Anyone" and use the /exec URL.'
+                );
+              }
+              currentUrl = nextUrl.toString();
+              continue;
+            }
+
+            scriptRes = res;
+            break;
+          }
+
+          if (!scriptRes) {
+            throw new Error('Apps Script relay exceeded redirect limit');
           }
 
           const bodyText = await scriptRes.text();
+          if (!scriptRes.ok) {
+            const finalHost = (() => {
+              try {
+                return new URL(currentUrl).hostname;
+              } catch {
+                return 'upstream';
+              }
+            })();
+            const titleMatch = bodyText.match(/<title[^>]*>([^<]+)<\/title>/i);
+            const plainSnippet = bodyText
+              .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+              .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+              .replace(/<[^>]+>/g, ' ')
+              .replace(/\s+/g, ' ')
+              .trim()
+              .slice(0, 140);
+            const detail = titleMatch ? titleMatch[1].trim() : plainSnippet;
+            throw new Error(
+              `Apps Script relay returned HTTP ${scriptRes.status} from ${finalHost}${detail ? ` (${detail})` : ''}`
+            );
+          }
+
           return parseRelayBody(bodyText);
         };
 

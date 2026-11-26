@@ -1471,13 +1471,21 @@ export async function fetchRegionStatus(): Promise<RegionStatusResponse> {
   return promise;
 }
 
-export async function fetchSingaporeStream(videoId: string): Promise<SingaporeStreamResponse> {
+export async function fetchSingaporeStream(
+  videoId: string,
+  playlistId?: string | null
+): Promise<SingaporeStreamResponse> {
   const cleanId = videoId.trim();
-  const cacheKey = `sg_stream_v1:${cleanId}`;
+  const cleanList = playlistId?.trim() || '';
+  const cacheKey = `sg_stream_v2:${cleanId}:${cleanList}`;
   const cached = getClientCached<SingaporeStreamResponse>(cacheKey);
   if (cached) return cached;
 
-  const res = await fetch(`/api/sg-stream?v=${encodeURIComponent(cleanId)}`);
+  const qs = new URLSearchParams();
+  if (cleanId) qs.set('v', cleanId);
+  if (cleanList) qs.set('list', cleanList);
+
+  const res = await fetch(`/api/sg-stream?${qs.toString()}`);
   if (!res.ok) {
     throw new Error(`Singapore stream lookup returned HTTP ${res.status}`);
   }
