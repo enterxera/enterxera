@@ -36,10 +36,10 @@
 </script>
 
 <div
-  class="inline-flex items-stretch rounded-2xl border border-cyan-300/25 bg-[#040B1B]/85 shadow-[0_10px_28px_rgba(2,8,24,0.65)] backdrop-blur-xl {size ===
+  class="inline-flex max-w-full items-stretch rounded-2xl border border-cyan-300/25 bg-[#040B1B]/85 shadow-[0_10px_28px_rgba(2,8,24,0.65)] backdrop-blur-xl {size ===
   'sm'
-    ? 'px-1.5 py-1.5'
-    : 'px-2 py-2'}"
+    ? 'px-1 py-1 sm:px-1.5 sm:py-1.5'
+    : 'px-1.5 py-1.5 sm:px-2 sm:py-2'}"
   aria-label="Next episode countdown"
 >
   {#each parts as unit, idx (unit.label)}
@@ -51,13 +51,13 @@
     {/if}
     <div
       class="flex flex-col items-center justify-center {size === 'sm'
-        ? 'min-w-[46px] px-2 py-0.5'
-        : 'min-w-[58px] px-2.5 py-1'}"
+        ? 'min-w-[40px] px-1.5 py-0.5 sm:min-w-[46px] sm:px-2'
+        : 'min-w-[48px] px-1.5 py-0.5 sm:min-w-[58px] sm:px-2.5 sm:py-1'}"
     >
       <span
         class="font-mono font-bold tracking-tight tabular-nums {size === 'sm'
-          ? 'text-base leading-none'
-          : 'text-xl leading-none sm:text-2xl'} {unit.accent
+          ? 'text-sm leading-none sm:text-base'
+          : 'text-lg leading-none sm:text-2xl'} {unit.accent
           ? 'text-[#22D3EE] drop-shadow-[0_0_10px_rgba(34,211,238,0.45)]'
           : 'text-white'}"
       >

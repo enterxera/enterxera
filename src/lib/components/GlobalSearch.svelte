@@ -313,7 +313,7 @@
   {#if mobileExpanded}
     <div
       transition:fly={{ y: -8, duration: 180 }}
-      class="fixed inset-x-4 top-[68px] z-50 rounded-2xl border border-sky-300/25 bg-[#071126]/95 p-3 shadow-[0_20px_50px_rgba(2,6,23,0.92)] backdrop-blur-2xl md:hidden"
+      class="fixed inset-x-3 top-[calc(3.75rem+env(safe-area-inset-top))] z-50 rounded-2xl border border-sky-300/25 bg-[#071126]/96 p-3 shadow-[0_20px_50px_rgba(2,6,23,0.92)] backdrop-blur-2xl sm:inset-x-4 md:hidden"
     >
       <div class="relative">
         <Search class="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#38BDF8]" />
@@ -326,7 +326,7 @@
           onkeydown={handleKeydown}
           placeholder="Search anime by title..."
           aria-label="Global anime search"
-          class="w-full rounded-xl border border-sky-300/25 bg-[#0C1933] py-2.5 pr-9 pl-10 text-sm text-white placeholder-slate-400 focus:border-[#38BDF8]"
+          class="w-full rounded-xl border border-sky-300/25 bg-[#0C1933] py-2.5 pr-9 pl-10 text-base text-white placeholder-slate-400 focus:border-[#38BDF8] sm:text-sm"
         />
         {#if query}
           <button
@@ -341,7 +341,7 @@
       </div>
 
       {#if query.trim().length >= 2}
-        <div class="mt-2.5 max-h-[60vh] overflow-y-auto">
+        <div class="mt-2.5 max-h-[65dvh] overflow-y-auto overscroll-contain">
           {#if loading && suggestions.length === 0}
             <div class="flex items-center gap-2.5 px-3 py-4 text-xs text-slate-300">
               <Loader2 class="h-4 w-4 animate-spin text-[#38BDF8]" />

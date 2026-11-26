@@ -47,9 +47,9 @@
 
     <aside
       transition:fly={{ x: 380, duration: 220 }}
-      class="relative z-10 flex h-full w-full max-w-md flex-col border-l border-sky-300/20 bg-[#081226]/90 shadow-2xl backdrop-blur-2xl"
+      class="relative z-10 flex h-[100dvh] w-full max-w-md flex-col border-l border-sky-300/20 bg-[#081226]/92 pt-[env(safe-area-inset-top)] shadow-2xl backdrop-blur-2xl"
     >
-      <div class="flex items-center justify-between border-b border-sky-300/15 px-6 py-4">
+      <div class="flex items-center justify-between border-b border-sky-300/15 px-4 py-3.5 sm:px-6 sm:py-4">
         <div>
           <h2 class="font-display text-lg font-bold text-white">Your Watchlist</h2>
           <p class="font-mono text-xs text-slate-400 tabular-nums">
@@ -67,12 +67,12 @@
         </button>
       </div>
 
-      <div class="flex items-center gap-1 border-b border-sky-300/15 px-6 py-3">
+      <div class="no-scrollbar flex items-center gap-1 overflow-x-auto border-b border-sky-300/15 px-4 py-2.5 sm:px-6 sm:py-3">
         {#each ['All', 'Watching', 'Completed', 'Plan to Watch'] as tab (tab)}
           <button
             type="button"
             onclick={() => (statusFilter = tab as typeof statusFilter)}
-            class="rounded-lg px-2.5 py-1 text-xs font-semibold whitespace-nowrap transition-colors {statusFilter ===
+            class="shrink-0 rounded-lg px-2.5 py-1 text-xs font-semibold whitespace-nowrap transition-colors {statusFilter ===
             tab
               ? 'bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white'
               : 'text-slate-300/70 hover:text-white'}"
@@ -82,7 +82,7 @@
         {/each}
       </div>
 
-      <div class="flex-1 overflow-y-auto px-6 py-4">
+      <div class="flex-1 overflow-y-auto px-4 py-3 sm:px-6 sm:py-4">
         {#if filteredEntries.length === 0}
           <div class="py-16 text-center">
             <p class="font-display text-base font-bold text-white">Your Watchlist is empty</p>
@@ -163,7 +163,7 @@
       </div>
 
       {#if entries.length > 0}
-        <div class="border-t border-sky-300/15 p-6">
+        <div class="border-t border-sky-300/15 px-4 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:px-6 sm:pt-5 sm:pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
           <button
             type="button"
             onclick={exportWatchlist}

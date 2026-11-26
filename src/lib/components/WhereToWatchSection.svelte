@@ -29,7 +29,7 @@
 </script>
 
 {#if providers.length > 0}
-  <section id="detail-where-to-watch" class="mx-auto max-w-[1440px] px-6 pt-14 lg:px-10">
+  <section id="detail-where-to-watch" class="mx-auto max-w-[1440px] px-4 pt-10 sm:px-6 sm:pt-14 lg:px-10">
     <div class="flex flex-col justify-between gap-3 border-b border-sky-300/15 pb-5 sm:flex-row sm:items-end">
       <div>
         <div class="flex flex-wrap items-center gap-3">
@@ -59,7 +59,7 @@
     <!-- Inline Official YouTube Licensed Playlist Player -->
     {#if activeEmbedProvider && activeEmbedProvider.embedUrl}
       <div class="mt-6 overflow-hidden rounded-3xl border border-cyan-300/35 bg-[#061026]/95 shadow-[0_24px_70px_rgba(2,10,30,0.85)]">
-        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-sky-300/15 px-5 py-3.5">
+        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-sky-300/15 px-4 py-3 sm:px-5 sm:py-3.5">
           <div class="min-w-0">
             <div class="flex flex-wrap items-center gap-2 text-[11px] font-bold tracking-wider text-emerald-300 uppercase">
               <ShieldCheck class="h-3.5 w-3.5" />

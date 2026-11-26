@@ -282,12 +282,12 @@
   });
 </script>
 
-<section id="calendar" use:reveal class="relative py-10 lg:py-14">
-  <div class="mx-auto max-w-[1440px] px-6 lg:px-10">
+<section id="calendar" use:reveal class="relative py-8 sm:py-10 lg:py-14">
+  <div class="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10">
     <!-- Top Header + Live Next Broadcast Spotlight -->
-    <div class="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-stretch">
+    <div class="grid grid-cols-1 gap-5 sm:gap-6 lg:grid-cols-12 lg:items-stretch">
       <!-- Left Title & Stats -->
-      <div class="flex flex-col justify-between rounded-3xl border border-sky-300/15 bg-[#081228]/80 p-6 shadow-[0_18px_46px_rgba(2,8,24,0.65)] backdrop-blur-2xl lg:col-span-7 lg:p-7">
+      <div class="flex flex-col justify-between rounded-3xl border border-sky-300/15 bg-[#081228]/80 p-4 shadow-[0_18px_46px_rgba(2,8,24,0.65)] backdrop-blur-2xl sm:p-6 lg:col-span-7 lg:p-7">
         <div>
           <div class="flex flex-wrap items-center gap-2 text-xs font-bold tracking-[0.14em] text-[#38BDF8] uppercase">
             <span class="inline-flex items-center gap-1.5">
@@ -367,7 +367,7 @@
       </div>
 
       <!-- Right: Next Broadcast Live Countdown Spotlight -->
-      <div class="relative overflow-hidden rounded-3xl border border-cyan-300/25 bg-gradient-to-br from-[#0A1838]/95 via-[#071128]/95 to-[#040814] p-6 shadow-[0_18px_46px_rgba(2,8,24,0.75)] backdrop-blur-2xl lg:col-span-5">
+      <div class="relative overflow-hidden rounded-3xl border border-cyan-300/25 bg-gradient-to-br from-[#0A1838]/95 via-[#071128]/95 to-[#040814] p-4 shadow-[0_18px_46px_rgba(2,8,24,0.75)] backdrop-blur-2xl sm:p-6 lg:col-span-5">
         {#if nextUpcoming}
           {#if nextUpcoming.dominantColor}
             <div
@@ -537,15 +537,15 @@
       </div>
 
       <!-- Search, Stream Filter, View Mode & Refresh -->
-      <div class="flex flex-wrap items-center gap-2.5">
-        <div class="relative flex-1 sm:w-56 sm:flex-none">
+      <div class="flex flex-wrap items-center gap-2 sm:gap-2.5">
+        <div class="relative w-full sm:w-56 sm:flex-none">
           <Search class="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#38BDF8]" />
           <input
             type="text"
             bind:value={searchQuery}
             placeholder="Filter anime, studio, genre..."
             aria-label="Filter calendar anime"
-            class="w-full rounded-xl border border-sky-300/20 bg-[#050C1D]/90 py-2 pr-8 pl-8 text-xs text-white placeholder-slate-400 focus:border-[#38BDF8]/60"
+            class="w-full rounded-xl border border-sky-300/20 bg-[#050C1D]/90 py-2 pr-8 pl-8 text-base text-white placeholder-slate-400 focus:border-[#38BDF8]/60 sm:text-xs"
           />
           {#if searchQuery}
             <button
@@ -562,7 +562,7 @@
         <select
           bind:value={streamFilter}
           aria-label="Filter by streaming platform"
-          class="rounded-xl border border-sky-300/20 bg-[#050C1D]/90 px-3 py-2 text-xs font-semibold text-slate-200 focus:border-[#38BDF8]/60"
+          class="min-w-0 flex-1 rounded-xl border border-sky-300/20 bg-[#050C1D]/90 px-3 py-2 text-base font-semibold text-slate-200 focus:border-[#38BDF8]/60 sm:flex-initial sm:text-xs"
         >
           <option value="all">All Platforms</option>
           {#each availableStreams as st (st)}
@@ -676,13 +676,13 @@
                     ? Math.min(100, Math.round((entry.episode / entry.totalEpisodes) * 100))
                     : null}
                   <article
-                    class="group relative flex gap-4 overflow-hidden rounded-2xl border border-sky-300/15 bg-[#081228]/85 p-3.5 shadow-[0_12px_30px_rgba(3,10,28,0.55)] backdrop-blur-xl transition-all duration-150 hover:-translate-y-0.5 hover:border-cyan-300/45 hover:bg-[#0B1936]/95"
+                    class="group relative flex gap-3 overflow-hidden rounded-2xl border border-sky-300/15 bg-[#081228]/85 p-3 shadow-[0_12px_30px_rgba(3,10,28,0.55)] backdrop-blur-xl transition-all duration-150 hover:-translate-y-0.5 hover:border-cyan-300/45 hover:bg-[#0B1936]/95 sm:gap-4 sm:p-3.5"
                   >
                     <!-- Poster -->
                     <button
                       type="button"
                       onclick={() => onSelectEntry(entry)}
-                      class="relative h-36 w-24 shrink-0 overflow-hidden rounded-xl border border-sky-300/15 bg-[#040814]"
+                      class="relative h-32 w-20 shrink-0 overflow-hidden rounded-xl border border-sky-300/15 bg-[#040814] sm:h-36 sm:w-24"
                     >
                       {#if entry.coverImage && !imageErrors[entry.id]}
                         {#if !imageLoaded[entry.id]}
@@ -831,9 +831,9 @@
           {#each filteredItems as entry (entry.id)}
             {@const aired = entry.airingAt * 1000 <= nowMs}
             {@const labels = formatDayShortLabel(entry.airingAt)}
-            <div class="group flex flex-col justify-between gap-4 rounded-2xl border border-sky-300/15 bg-[#081228]/85 p-4 backdrop-blur-xl transition-colors hover:border-cyan-300/45 sm:flex-row sm:items-center">
-              <div class="flex items-center gap-4 min-w-0">
-                <div class="w-24 shrink-0 text-left sm:text-center">
+            <div class="group flex flex-col justify-between gap-3 rounded-2xl border border-sky-300/15 bg-[#081228]/85 p-3.5 backdrop-blur-xl transition-colors hover:border-cyan-300/45 sm:flex-row sm:items-center sm:gap-4 sm:p-4">
+              <div class="flex items-center gap-3 min-w-0 sm:gap-4">
+                <div class="w-16 shrink-0 text-left sm:w-24 sm:text-center">
                   <div class="font-mono text-xs font-bold text-[#38BDF8] tabular-nums">
                     {formatTimeOnly(entry.airingAt)}
                   </div>

@@ -29,7 +29,7 @@
     </div>
   </div>
 {:else}
-  <span class="group inline-flex items-center gap-3 select-none whitespace-nowrap shrink-0">
+  <span class="group inline-flex items-center gap-2 select-none whitespace-nowrap shrink-0 sm:gap-3">
     <!-- Transparent 3D Carved / Chiseled E-X-E Crystalline Emblem -->
     <span
       style={`width: ${size}px; height: ${size}px;`}
@@ -181,10 +181,10 @@
 
     {#if showWordmark}
       <span class="flex flex-col leading-none drop-shadow-[0_2px_4px_rgba(2,6,23,0.95)]">
-        <span class="font-display text-[19px] font-bold tracking-tight text-white">
+        <span class="font-display text-[17px] font-bold tracking-tight text-white sm:text-[19px]">
           <span class="bg-gradient-to-b from-white via-slate-100 to-sky-100 bg-clip-text text-transparent">Enter</span><span class="bg-gradient-to-br from-[#A855F7] via-[#38BDF8] to-[#22D3EE] bg-clip-text text-transparent">X</span><span class="bg-gradient-to-b from-white via-slate-100 to-sky-100 bg-clip-text text-transparent">Era</span>
         </span>
-        <span class="mt-0.5 font-display text-[9px] font-semibold tracking-[0.36em] text-[#38BDF8] uppercase drop-shadow-[0_1px_4px_rgba(2,6,23,0.95)]">
+        <span class="mt-0.5 font-display text-[8px] font-semibold tracking-[0.32em] text-[#38BDF8] uppercase drop-shadow-[0_1px_4px_rgba(2,6,23,0.95)] sm:text-[9px] sm:tracking-[0.36em]">
           Anime
         </span>
       </span>

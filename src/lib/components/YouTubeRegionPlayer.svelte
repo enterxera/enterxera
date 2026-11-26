@@ -111,7 +111,7 @@
     {/key}
 
     {#if embedErrorCode !== null}
-      <div class="absolute inset-x-4 bottom-4 z-20 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300/40 bg-[#08132B]/95 p-4 shadow-2xl backdrop-blur-xl">
+      <div class="relative z-20 mx-3 mt-3 mb-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300/40 bg-[#08132B]/95 p-3.5 shadow-2xl backdrop-blur-xl sm:absolute sm:inset-x-4 sm:bottom-4 sm:m-0 sm:p-4">
         <div class="flex min-w-0 items-start gap-3">
           <AlertTriangle class="mt-0.5 h-5 w-5 shrink-0 text-amber-300" />
           <div class="min-w-0 text-xs leading-relaxed text-slate-200">

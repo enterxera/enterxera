@@ -156,12 +156,12 @@
   }
 </script>
 
-<section id="browse" use:reveal class="relative py-12 lg:py-16">
-  <div class="mx-auto max-w-[1440px] px-6 lg:px-10">
+<section id="browse" use:reveal class="relative py-8 sm:py-12 lg:py-16">
+  <div class="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10">
     <!-- Frosted Sapphire Spotlight Card -->
     {#if spotlightWork}
       <div
-        class="relative mb-16 grid grid-cols-1 overflow-hidden rounded-3xl border border-sky-300/15 bg-[#0A1428]/55 shadow-[0_24px_64px_rgba(3,10,28,0.8)] backdrop-blur-2xl lg:grid-cols-12"
+        class="relative mb-10 grid grid-cols-1 overflow-hidden rounded-3xl border border-sky-300/15 bg-[#0A1428]/55 shadow-[0_24px_64px_rgba(3,10,28,0.8)] backdrop-blur-2xl sm:mb-14 lg:grid-cols-12"
       >
         <div class="relative aspect-[16/9] overflow-hidden lg:col-span-7 lg:aspect-auto lg:min-h-[340px]">
           <img
@@ -178,7 +178,7 @@
           ></div>
         </div>
 
-        <div class="flex flex-col justify-center p-7 sm:p-10 lg:col-span-5">
+        <div class="flex flex-col justify-center p-5 sm:p-8 lg:col-span-5 lg:p-10">
           <div class="text-xs font-bold tracking-wider text-[#38BDF8] uppercase">
             Featured Spotlight · {spotlightWork.format}
           </div>
@@ -240,8 +240,8 @@
         </p>
       </div>
 
-      <div class="flex flex-wrap items-center gap-3">
-        <div class="relative min-w-[240px] flex-1 sm:w-80 sm:flex-initial">
+      <div class="flex flex-wrap items-center gap-2.5 sm:gap-3">
+        <div class="relative w-full sm:w-72 md:w-80">
           <Search
             class="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-sky-300/60"
           />
@@ -250,7 +250,7 @@
             bind:value={searchQuery}
             placeholder="Search any anime (e.g. Frieren, One Piece)..."
             aria-label="Search anime catalog"
-            class="w-full rounded-xl border border-sky-300/15 bg-[#0A1428]/60 py-2.5 pr-9 pl-10 text-sm text-white backdrop-blur-xl placeholder:text-slate-400 focus:border-[#38BDF8] focus:outline-none"
+            class="w-full rounded-xl border border-sky-300/15 bg-[#0A1428]/60 py-2.5 pr-9 pl-10 text-base text-white backdrop-blur-xl placeholder:text-slate-400 focus:border-[#38BDF8] focus:outline-none sm:text-sm"
           />
           {#if searchQuery}
             <button
@@ -267,7 +267,7 @@
         <select
           bind:value={sortBy}
           aria-label="Sort catalog"
-          class="rounded-xl border border-sky-300/15 bg-[#0A1428]/60 px-3.5 py-2.5 text-sm text-white backdrop-blur-xl focus:border-[#38BDF8] focus:outline-none"
+          class="min-w-0 flex-1 rounded-xl border border-sky-300/15 bg-[#0A1428]/60 px-3 py-2.5 text-base text-white backdrop-blur-xl focus:border-[#38BDF8] focus:outline-none sm:flex-initial sm:px-3.5 sm:text-sm"
         >
           <option value="POPULARITY_DESC" class="bg-[#0A1428]">Sort: Most Popular</option>
           <option value="TRENDING_DESC" class="bg-[#0A1428]">Sort: Trending Now</option>
@@ -276,7 +276,7 @@
           <option value="TITLE_ROMAJI" class="bg-[#0A1428]">Sort: Title A–Z</option>
         </select>
 
-        <div class="flex items-center rounded-xl border border-sky-300/15 bg-[#0A1428]/60 p-1 backdrop-blur-xl">
+        <div class="flex shrink-0 items-center rounded-xl border border-sky-300/15 bg-[#0A1428]/60 p-1 backdrop-blur-xl">
           <button
             type="button"
             onclick={() => (viewMode = 'grid')}
@@ -306,8 +306,8 @@
     </div>
 
     <!-- Glassy Format & Genre Filters -->
-    <div class="flex flex-col gap-3">
-      <div class="inline-flex w-fit flex-wrap items-center gap-1 rounded-xl border border-sky-300/15 bg-[#0A1428]/55 p-1 backdrop-blur-xl">
+    <div class="flex flex-col gap-2.5 sm:gap-3">
+      <div class="no-scrollbar inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-sky-300/15 bg-[#0A1428]/55 p-1 backdrop-blur-xl sm:w-fit sm:flex-wrap sm:overflow-visible">
         {#each FORMATS as format (format.label)}
           <button
             type="button"
@@ -322,7 +322,7 @@
         {/each}
       </div>
 
-      <div class="flex flex-wrap items-center gap-1.5">
+      <div class="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
         {#each GENRES as genre (genre)}
           <button
             type="button"
@@ -336,8 +336,8 @@
           </button>
         {/each}
       </div>
-      <div class="flex flex-wrap items-center gap-1.5">
-        <span class="mr-1 font-mono text-[10px] font-bold tracking-wider text-emerald-300 uppercase">
+      <div class="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
+        <span class="mr-1 shrink-0 font-mono text-[10px] font-bold tracking-wider text-emerald-300 uppercase">
           Streaming:
         </span>
         {#each PLATFORMS as plat (plat.label)}
@@ -392,7 +392,7 @@
         </button>
       </div>
     {:else if loading && items.length === 0}
-      <div class="mt-7 grid grid-cols-2 gap-6 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+      <div class="mt-6 grid grid-cols-2 gap-3.5 sm:mt-7 sm:grid-cols-3 sm:gap-5 lg:grid-cols-4 xl:grid-cols-5">
         {#each Array.from({ length: 10 }, (_, i) => i) as sk (sk)}
           <div>
             <div class="aspect-[3/4] w-full animate-pulse rounded-2xl bg-sky-300/10"></div>
@@ -416,11 +416,11 @@
         </button>
       </div>
     {:else if viewMode === 'grid'}
-      <div class="mt-7 grid grid-cols-2 gap-6 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+      <div class="mt-6 grid grid-cols-2 gap-3.5 sm:mt-7 sm:grid-cols-3 sm:gap-5 lg:grid-cols-4 xl:grid-cols-5">
         {#each items as work (work.id)}
           <article class="group relative flex flex-col">
             <div
-              class="gpu-layer relative aspect-[3/4] w-full overflow-hidden rounded-2xl border border-sky-300/15 bg-[#09152E]/85 shadow-[0_12px_28px_rgba(3,10,28,0.65)] transition-transform duration-200 ease-out group-hover:-translate-y-1 group-hover:border-cyan-300/45"
+              class="gpu-layer relative aspect-[3/4] w-full overflow-hidden rounded-2xl border border-sky-300/15 bg-[#09152E]/85 shadow-[0_12px_28px_rgba(3,10,28,0.65)] transition-transform duration-200 ease-out md:group-hover:-translate-y-1 md:group-hover:border-cyan-300/45"
             >
               <button
                 type="button"
@@ -455,8 +455,26 @@
                 {/if}
               </button>
 
+              <button
+                type="button"
+                onclick={(e) => {
+                  e.stopPropagation();
+                  onToggleWatchlist(work);
+                }}
+                aria-label={watchlistIds.has(work.id)
+                  ? `Remove ${work.title} from watchlist`
+                  : `Add ${work.title} to watchlist`}
+                class="absolute top-2 right-2 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-[#040814]/80 text-white backdrop-blur-md transition-colors hover:bg-[#0EA5E9] md:hidden"
+              >
+                {#if watchlistIds.has(work.id)}
+                  <Check class="h-3.5 w-3.5 text-[#22D3EE]" />
+                {:else}
+                  <Bookmark class="h-3.5 w-3.5" />
+                {/if}
+              </button>
+
               <div
-                class="pointer-events-none absolute inset-0 flex flex-col justify-between bg-gradient-to-t from-[#040917]/95 via-[#07122B]/90 to-[#0A1836]/82 p-4 opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100"
+                class="pointer-events-none absolute inset-0 hidden flex-col justify-between bg-gradient-to-t from-[#040917]/95 via-[#07122B]/90 to-[#0A1836]/82 p-4 opacity-0 transition-opacity duration-150 md:flex md:group-hover:pointer-events-auto md:group-hover:opacity-100"
               >
                 <div>
                   <button

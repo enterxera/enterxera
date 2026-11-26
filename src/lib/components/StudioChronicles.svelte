@@ -68,8 +68,8 @@
   }
 </script>
 
-<section id="studios" use:reveal class="relative py-10 lg:py-14">
-  <div class="mx-auto max-w-[1440px] px-6 lg:px-10">
+<section id="studios" use:reveal class="relative py-8 sm:py-10 lg:py-14">
+  <div class="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10">
     <!-- Header + Search Control -->
     <div class="flex flex-col gap-5 pb-8 md:flex-row md:items-end md:justify-between">
       <div>
@@ -97,7 +97,7 @@
           oninput={(e) => onSearchChange((e.currentTarget as HTMLInputElement).value)}
           placeholder="Search studios (e.g. MAPPA, ufotable)..."
           aria-label="Search animation studios"
-          class="w-full rounded-xl border border-sky-300/20 bg-[#09152E]/85 py-2.5 pr-9 pl-10 text-sm text-white placeholder-slate-400/75 outline-none transition-colors focus:border-cyan-300/55 focus:bg-[#0D1C3A]"
+          class="w-full rounded-xl border border-sky-300/20 bg-[#09152E]/85 py-2.5 pr-9 pl-10 text-base text-white placeholder-slate-400/75 outline-none transition-colors focus:border-cyan-300/55 focus:bg-[#0D1C3A] sm:text-sm"
         />
         {#if searchQuery.trim()}
           <button
@@ -146,12 +146,12 @@
           {#key activeStudio.id}
             <div
               in:fade={{ duration: 150 }}
-              class="rounded-3xl border border-sky-300/18 bg-[#09152E]/80 p-6 shadow-[0_20px_54px_rgba(3,10,28,0.68)] backdrop-blur-xl sm:p-8"
+              class="rounded-3xl border border-sky-300/18 bg-[#09152E]/80 p-4 shadow-[0_20px_54px_rgba(3,10,28,0.68)] backdrop-blur-xl sm:p-8"
             >
               <div class="flex flex-wrap items-center justify-between gap-4 border-b border-sky-300/12 pb-6">
                 <div class="flex flex-wrap items-center gap-4">
                   <!-- Prominent Official Studio PNG Logo Plaque -->
-                  <div class="relative flex h-16 max-w-[190px] min-w-[104px] items-center justify-center overflow-hidden rounded-xl bg-white/95 px-4 py-2 shadow-[0_8px_24px_rgba(2,6,23,0.55)] ring-1 ring-sky-200/40">
+                  <div class="relative flex h-14 max-w-[152px] min-w-[92px] items-center justify-center overflow-hidden rounded-xl bg-white/95 px-3 py-2 shadow-[0_8px_24px_rgba(2,6,23,0.55)] ring-1 ring-sky-200/40 sm:h-16 sm:max-w-[190px] sm:min-w-[104px] sm:px-4">
                     {#if activeStudio.logoUrl && !logoErrors[activeStudio.id]}
                       {#if !logoLoaded[activeStudio.id]}
                         <div class="h-8 w-24 animate-pulse rounded bg-slate-200"></div>
@@ -164,7 +164,7 @@
                         }}
                         src={activeStudio.logoUrl}
                         alt=""
-                        class="max-h-12 max-w-[160px] object-contain transition-opacity duration-200 {logoLoaded[activeStudio.id] ? 'opacity-100' : 'absolute opacity-0'}"
+                        class="max-h-10 max-w-[128px] object-contain transition-opacity duration-200 sm:max-h-12 sm:max-w-[160px] {logoLoaded[activeStudio.id] ? 'opacity-100' : 'absolute opacity-0'}"
                       />
                     {:else}
                       <span class="font-display text-lg font-extrabold tracking-tight text-slate-900">

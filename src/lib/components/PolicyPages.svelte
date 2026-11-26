@@ -36,15 +36,15 @@
   }
 </script>
 
-<section in:fade={{ duration: 160 }} class="relative py-12 lg:py-16">
-  <div class="mx-auto max-w-[1120px] px-6 lg:px-10">
+<section in:fade={{ duration: 160 }} class="relative py-8 sm:py-12 lg:py-16">
+  <div class="mx-auto max-w-[1120px] px-4 sm:px-6 lg:px-10">
     <!-- Top Tab Switcher -->
-    <div class="mb-8 flex flex-wrap items-center gap-2 border-b border-sky-300/15 pb-5">
+    <div class="no-scrollbar mb-6 flex flex-nowrap items-center gap-2 overflow-x-auto border-b border-sky-300/15 pb-4 sm:mb-8 sm:flex-wrap sm:overflow-visible sm:pb-5">
       {#each POLICY_TABS as tab (tab.key)}
         <button
           type="button"
           onclick={() => onNavigateView(tab.key)}
-          class="rounded-xl px-4 py-2 text-xs font-bold tracking-wide uppercase transition-colors {view ===
+          class="shrink-0 rounded-xl px-4 py-2 text-xs font-bold tracking-wide whitespace-nowrap uppercase transition-colors {view ===
           tab.key
             ? 'bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white shadow-[0_8px_22px_rgba(14,165,233,0.3)]'
             : 'border border-sky-300/15 bg-[#09152E]/75 text-slate-300 hover:border-cyan-300/35 hover:text-white'}"
@@ -54,7 +54,7 @@
       {/each}
     </div>
 
-    <article class="rounded-3xl border border-sky-300/18 bg-[#09152E]/75 p-7 shadow-[0_24px_64px_rgba(3,10,28,0.68)] backdrop-blur-2xl sm:p-10">
+    <article class="rounded-3xl border border-sky-300/18 bg-[#09152E]/75 p-5 shadow-[0_24px_64px_rgba(3,10,28,0.68)] backdrop-blur-2xl sm:p-10">
       {#if view === 'about'}
         <div class="flex items-center gap-2.5 text-xs font-bold tracking-[0.14em] text-[#38BDF8] uppercase">
           <Sparkles class="h-4 w-4" />
@@ -236,7 +236,7 @@
                   required
                   bind:value={senderName}
                   placeholder="Alex Takahashi"
-                  class="mt-1.5 w-full rounded-xl border border-sky-300/20 bg-[#050D20] px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-[#38BDF8] focus:outline-none"
+                  class="mt-1.5 w-full rounded-xl border border-sky-300/20 bg-[#050D20] px-3.5 py-2.5 text-base text-white placeholder-slate-500 focus:border-[#38BDF8] focus:outline-none sm:text-sm"
                 />
               </div>
               <div>
@@ -249,7 +249,7 @@
                   required
                   bind:value={senderEmail}
                   placeholder="you@example.com"
-                  class="mt-1.5 w-full rounded-xl border border-sky-300/20 bg-[#050D20] px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-[#38BDF8] focus:outline-none"
+                  class="mt-1.5 w-full rounded-xl border border-sky-300/20 bg-[#050D20] px-3.5 py-2.5 text-base text-white placeholder-slate-500 focus:border-[#38BDF8] focus:outline-none sm:text-sm"
                 />
               </div>
             </div>
@@ -261,7 +261,7 @@
               <select
                 id="contact-subject"
                 bind:value={subject}
-                class="mt-1.5 w-full rounded-xl border border-sky-300/20 bg-[#050D20] px-3.5 py-2.5 text-sm text-white focus:border-[#38BDF8] focus:outline-none"
+                class="mt-1.5 w-full rounded-xl border border-sky-300/20 bg-[#050D20] px-3.5 py-2.5 text-base text-white focus:border-[#38BDF8] focus:outline-none sm:text-sm"
               >
                 <option value="General Feedback">General Feedback</option>
                 <option value="Metadata Correction">Metadata / MAL ID Correction</option>
@@ -280,7 +280,7 @@
                 required
                 bind:value={message}
                 placeholder="Write your message here..."
-                class="mt-1.5 w-full rounded-xl border border-sky-300/20 bg-[#050D20] px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-[#38BDF8] focus:outline-none"
+                class="mt-1.5 w-full rounded-xl border border-sky-300/20 bg-[#050D20] px-3.5 py-2.5 text-base text-white placeholder-slate-500 focus:border-[#38BDF8] focus:outline-none sm:text-sm"
               ></textarea>
             </div>
 

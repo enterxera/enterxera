@@ -39,17 +39,17 @@
   }
 </script>
 
-<section {id} use:reveal class="relative py-10 lg:py-12">
-  <div class="mx-auto max-w-[1440px] px-6 lg:px-10">
+<section {id} use:reveal class="relative py-8 sm:py-10 lg:py-12">
+  <div class="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10">
     <div class="flex items-end justify-between gap-4">
       <div>
-        <h2 class="font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
+        <h2 class="font-display text-xl font-bold tracking-tight text-white sm:text-2xl md:text-3xl">
           {title}
         </h2>
-        <p class="mt-1 text-sm text-slate-300/65">{subtitle}</p>
+        <p class="mt-1 text-xs text-slate-300/65 sm:text-sm">{subtitle}</p>
       </div>
 
-      <div class="flex items-center gap-2 shrink-0">
+      <div class="hidden shrink-0 items-center gap-2 sm:flex">
         <button
           type="button"
           onclick={() => scrollRail(-1)}
@@ -71,11 +71,11 @@
 
     <div
       bind:this={railEl}
-      class="no-scrollbar mt-6 flex gap-6 overflow-x-auto pb-4"
+      class="no-scrollbar mt-5 flex touch-pan-x snap-x snap-mandatory gap-3.5 overflow-x-auto pb-4 sm:mt-6 sm:gap-5 lg:gap-6"
     >
       {#if loading && works.length === 0}
         {#each [1, 2, 3, 4, 5, 6] as sk (sk)}
-          <div class="w-[215px] shrink-0 sm:w-[238px]">
+          <div class="w-[154px] shrink-0 snap-start sm:w-[210px] lg:w-[238px]">
             <div class="aspect-[3/4] w-full animate-pulse rounded-2xl bg-sky-300/10"></div>
             <div class="mt-3 h-4 w-3/4 animate-pulse rounded bg-sky-300/10"></div>
             <div class="mt-1.5 h-3 w-1/2 animate-pulse rounded bg-sky-300/10"></div>
@@ -84,9 +84,9 @@
       {:else}
         {#each works as work, idx (work.id)}
           {@const parts = splitTitleSeasonPart(work.title, work.format, work.romajiTitle)}
-          <article class="group relative w-[215px] shrink-0 sm:w-[238px]">
+          <article class="group relative w-[154px] shrink-0 snap-start sm:w-[210px] lg:w-[238px]">
             <div
-              class="gpu-layer relative aspect-[3/4] w-full overflow-hidden rounded-2xl border border-sky-300/15 bg-[#09152E]/85 shadow-[0_12px_28px_rgba(3,10,28,0.65)] transition-transform duration-200 ease-out group-hover:-translate-y-1 group-hover:border-cyan-300/45"
+              class="gpu-layer relative aspect-[3/4] w-full overflow-hidden rounded-2xl border border-sky-300/15 bg-[#09152E]/85 shadow-[0_12px_28px_rgba(3,10,28,0.65)] transition-transform duration-200 ease-out md:group-hover:-translate-y-1 md:group-hover:border-cyan-300/45"
             >
               <button
                 type="button"
@@ -121,9 +121,28 @@
                 {/if}
               </button>
 
-              <!-- Sapphire Glass Hover Overlay (zero backdrop-blur overhead) -->
+              <!-- Mobile/Touch Quick Watchlist Button -->
+              <button
+                type="button"
+                onclick={(e) => {
+                  e.stopPropagation();
+                  onToggleWatchlist(work);
+                }}
+                aria-label={watchlistIds.has(work.id)
+                  ? `Remove ${work.title} from watchlist`
+                  : `Add ${work.title} to watchlist`}
+                class="absolute top-2 right-2 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-[#040814]/80 text-white backdrop-blur-md transition-colors hover:bg-[#0EA5E9] md:hidden"
+              >
+                {#if watchlistIds.has(work.id)}
+                  <Check class="h-3.5 w-3.5 text-[#22D3EE]" />
+                {:else}
+                  <Bookmark class="h-3.5 w-3.5" />
+                {/if}
+              </button>
+
+              <!-- Sapphire Glass Hover Overlay (Desktop) -->
               <div
-                class="pointer-events-none absolute inset-0 flex flex-col justify-between bg-gradient-to-t from-[#040917]/95 via-[#07122B]/90 to-[#0A1836]/82 p-4 opacity-0 transition-opacity duration-150 group-hover:pointer-events-auto group-hover:opacity-100"
+                class="pointer-events-none absolute inset-0 hidden flex-col justify-between bg-gradient-to-t from-[#040917]/95 via-[#07122B]/90 to-[#0A1836]/82 p-4 opacity-0 transition-opacity duration-150 md:flex md:group-hover:pointer-events-auto md:group-hover:opacity-100"
               >
                 <div>
                   <button

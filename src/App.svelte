@@ -484,7 +484,7 @@
   <meta name="twitter:image" content={resolvedSeo.image} />
 </svelte:head>
 
-<div class="relative min-h-screen overflow-x-hidden bg-[#040814] text-slate-50">
+<div class="relative min-h-screen overflow-x-clip bg-[#040814] text-slate-50">
   <!-- Zero-Blur GPU-Friendly Sapphire & Cyan Ambient Backdrop -->
   <div
     class="pointer-events-none fixed inset-0 z-0"
@@ -504,7 +504,7 @@
 
     <main class="flex-1">
       {#if apiError}
-        <div class="mt-20 flex items-center justify-center gap-4 bg-[#0B1730] px-6 py-2.5 text-xs text-white md:mt-16">
+        <div class="mt-[102px] flex flex-wrap items-center justify-center gap-3 bg-[#0B1730] px-4 py-2.5 text-center text-xs text-white md:mt-16 md:px-6">
           <span>Connection error: {apiError}</span>
           <button
             type="button"
@@ -537,8 +537,8 @@
         />
 
         <!-- Quick Page Shortcuts Bar -->
-        <section class="relative z-10 mx-auto -mt-4 max-w-[1440px] px-6 pb-4 lg:px-10">
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <section class="relative z-10 mx-auto -mt-2 max-w-[1440px] px-4 pb-4 sm:-mt-4 sm:px-6 lg:px-10">
+          <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-3 lg:grid-cols-4">
             <button
               type="button"
               onclick={() => navigateToView('releases')}
@@ -643,11 +643,11 @@
           onToggleWatchlist={toggleWatchlist}
         />
       {:else if activeView === 'releases'}
-        <div class="pt-24 md:pt-14">
+        <div class="pt-[102px] md:pt-14">
           <NewReleasesSection onSelectAnimeId={openAnimeDetail} />
         </div>
       {:else if activeView === 'browse'}
-        <div class="pt-24 md:pt-14">
+        <div class="pt-[102px] md:pt-14">
           <CatalogSection
             initialWorks={trending}
             externalGenre={footerGenre}
@@ -658,7 +658,7 @@
           />
         </div>
       {:else if activeView === 'calendar'}
-        <div class="pt-24 md:pt-14">
+        <div class="pt-[102px] md:pt-14">
           <SeasonalMatrix
             items={calendarItems}
             loading={loadingSchedule}
@@ -672,7 +672,7 @@
           />
         </div>
       {:else if activeView === 'studios'}
-        <div class="pt-24 md:pt-16">
+        <div class="pt-[102px] md:pt-16">
           <StudioChronicles
             {studios}
             loading={loadingStudios}
@@ -686,15 +686,15 @@
           />
         </div>
       {:else if activeView === 'about' || activeView === 'privacy' || activeView === 'terms' || activeView === 'dmca' || activeView === 'contact'}
-        <div class="pt-24 md:pt-16">
+        <div class="pt-[102px] md:pt-16">
           <PolicyPages view={activeView} onNavigateView={(view) => navigateToView(view)} />
         </div>
       {/if}
     </main>
 
     <!-- Professional Crunchyroll-style Blue Glassy Footer -->
-    <footer class="relative mt-12 border-t border-sky-300/15 bg-gradient-to-b from-[#060E20]/85 to-[#040814] pt-16 pb-10 backdrop-blur-2xl">
-      <div class="mx-auto max-w-[1440px] px-6 lg:px-10">
+    <footer class="relative mt-12 border-t border-sky-300/15 bg-gradient-to-b from-[#060E20]/85 to-[#040814] pt-12 pb-[calc(2.5rem+env(safe-area-inset-bottom))] backdrop-blur-2xl sm:pt-16">
+      <div class="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10">
         <div class="grid grid-cols-1 gap-10 pb-12 sm:grid-cols-2 lg:grid-cols-12">
           <!-- Brand & Mission -->
           <div class="space-y-4 lg:col-span-5">

@@ -133,8 +133,8 @@
   let visibleReleases = $derived(filteredReleases.slice(0, visibleCount));
 </script>
 
-<section id="releases" use:reveal class="relative py-12 lg:py-16">
-  <div class="mx-auto max-w-[1440px] px-6 lg:px-10">
+<section id="releases" use:reveal class="relative py-8 sm:py-12 lg:py-16">
+  <div class="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10">
     <!-- Section Header -->
     <div class="flex flex-col justify-between gap-5 lg:flex-row lg:items-end">
       <div>
@@ -180,7 +180,7 @@
 
     <!-- Filter & Search Bar -->
     <div class="mt-6 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-      <div class="flex flex-wrap items-center gap-1.5">
+      <div class="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
         {#each [
           { key: 'all', label: `All Episodes (${releases.length})` },
           { key: '24h', label: 'Last 24 Hours' },
@@ -192,7 +192,7 @@
               activeFilter = tab.key as typeof activeFilter;
               visibleCount = 12;
             }}
-            class="rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-colors {activeFilter ===
+            class="shrink-0 whitespace-nowrap rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-colors {activeFilter ===
             tab.key
               ? 'bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white shadow-[0_6px_18px_rgba(14,165,233,0.3)]'
               : 'border border-sky-300/15 bg-[#09152E]/70 text-slate-300 hover:border-sky-300/35 hover:text-white'}"
@@ -223,7 +223,7 @@
             bind:value={searchFilter}
             placeholder="Search series, episode or MAL ID..."
             aria-label="Filter released episodes"
-            class="w-full rounded-xl border border-sky-300/20 bg-[#09152E]/80 py-2 pr-8 pl-9 text-xs text-white placeholder-slate-400 focus:border-[#38BDF8]/60"
+            class="w-full rounded-xl border border-sky-300/20 bg-[#09152E]/80 py-2 pr-8 pl-9 text-base text-white placeholder-slate-400 focus:border-[#38BDF8]/60 sm:text-xs"
           />
           {#if searchFilter}
             <button

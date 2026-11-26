@@ -465,17 +465,17 @@
 <div in:fade={{ duration: 220 }} class="min-h-screen pb-24">
   {#if loading && !detail}
     <!-- Crunchyroll-style Full-Page Blue Glassy Skeleton -->
-    <div class="relative min-h-[560px] bg-[#060E20] pt-28 pb-16">
-      <div class="mx-auto max-w-[1440px] px-6 lg:px-10">
+    <div class="relative min-h-[540px] bg-[#060E20] pt-28 pb-14 sm:pt-24 lg:min-h-[560px] lg:pt-28 lg:pb-16">
+      <div class="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10">
         <div class="h-8 w-36 animate-pulse rounded-xl bg-sky-300/15"></div>
-        <div class="mt-10 flex flex-col gap-8 lg:flex-row lg:items-end">
+        <div class="mt-8 flex flex-col gap-6 sm:mt-10 sm:gap-8 lg:flex-row lg:items-end">
           <div class="hidden aspect-[2/3] w-52 animate-pulse rounded-2xl bg-sky-300/15 lg:block"></div>
           <div class="flex-1 space-y-4">
             <div class="h-4 w-56 animate-pulse rounded bg-sky-300/15"></div>
-            <div class="h-14 w-3/4 max-w-2xl animate-pulse rounded-lg bg-sky-300/15"></div>
-            <div class="h-5 w-80 animate-pulse rounded bg-sky-300/15"></div>
-            <div class="mt-6 flex gap-3">
-              <div class="h-12 w-52 animate-pulse rounded-xl bg-sky-400/20"></div>
+            <div class="h-12 w-3/4 max-w-2xl animate-pulse rounded-lg bg-sky-300/15 sm:h-14"></div>
+            <div class="h-5 w-72 max-w-full animate-pulse rounded bg-sky-300/15"></div>
+            <div class="mt-6 flex flex-wrap gap-3">
+              <div class="h-12 w-full animate-pulse rounded-xl bg-sky-400/20 sm:w-52"></div>
               <div class="h-12 w-44 animate-pulse rounded-xl bg-sky-300/15"></div>
             </div>
           </div>
@@ -483,8 +483,8 @@
       </div>
     </div>
   {:else if errorMsg}
-    <div class="mx-auto flex min-h-[70vh] max-w-2xl flex-col items-center justify-center px-6 pt-28 text-center">
-      <div class="rounded-3xl border border-sky-300/20 bg-[#08132B]/75 p-10 backdrop-blur-2xl">
+    <div class="mx-auto flex min-h-[70dvh] max-w-2xl flex-col items-center justify-center px-4 pt-28 text-center sm:px-6">
+      <div class="w-full rounded-3xl border border-sky-300/20 bg-[#08132B]/75 p-6 backdrop-blur-2xl sm:p-10">
         <p class="font-display text-2xl font-bold text-white">Unable to Load Series</p>
         <p class="mt-2 text-sm text-slate-300/75">{errorMsg}</p>
         <button
@@ -501,8 +501,8 @@
     <!-- 1. CRUNCHYROLL FULL-BLEED CINEMATIC HERO STAGE -->
     <section class="relative w-full overflow-hidden bg-[#040814]">
       {#if showTrailer && detail.trailer?.site === 'youtube'}
-        <div class="mx-auto max-w-[1440px] px-6 pt-24 pb-10 lg:px-10">
-          <div class="mb-4 flex items-center justify-between gap-4">
+        <div class="mx-auto max-w-[1440px] px-4 pt-28 pb-10 sm:px-6 sm:pt-24 lg:px-10 lg:pt-28">
+          <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
             <button
               type="button"
               onclick={() => (showTrailer = false)}
@@ -512,7 +512,7 @@
               <span>Back to Series Overview</span>
             </button>
 
-            <span class="font-mono text-xs text-[#38BDF8]">
+            <span class="truncate font-mono text-xs text-[#38BDF8]">
               Official Trailer · {detail.title}
             </span>
           </div>
@@ -567,7 +567,7 @@
             class="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#040814] via-[#040814]/35 to-[#040814]/65"
           ></div>
 
-          <div class="relative z-10 mx-auto max-w-[1440px] px-6 pt-24 pb-12 lg:px-10 lg:pt-28 lg:pb-14">
+          <div class="relative z-10 mx-auto max-w-[1440px] px-4 pt-28 pb-10 sm:px-6 sm:pt-24 sm:pb-12 lg:px-10 lg:pt-28 lg:pb-14">
             <!-- Top Breadcrumb & Back Control -->
             <div class="flex flex-wrap items-center justify-between gap-4">
               <div class="flex items-center gap-3">
@@ -817,15 +817,15 @@
                 {/if}
 
                 <!-- Primary Crunchyroll Action Row -->
-                <div class="mt-6 flex flex-wrap items-center gap-3">
+                <div class="mt-6 flex flex-wrap items-center gap-2.5 sm:gap-3">
                   {#if firstPlayableEpisodeIndex >= 0}
                     <button
                       type="button"
                       onclick={() => playEpisodeInSite(firstPlayableEpisodeIndex)}
-                      class="inline-flex items-center gap-2.5 rounded-xl bg-gradient-to-r from-[#059669] to-[#06B6D4] px-6 py-3 text-xs font-bold tracking-wider text-white uppercase shadow-[0_10px_28px_rgba(16,185,129,0.38)] transition-transform duration-150 hover:brightness-110 active:scale-[0.98]"
+                      class="inline-flex w-full items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-[#059669] to-[#06B6D4] px-5 py-3 text-xs font-bold tracking-wider text-white uppercase shadow-[0_10px_28px_rgba(16,185,129,0.38)] transition-transform duration-150 hover:brightness-110 active:scale-[0.98] sm:w-auto sm:px-6"
                     >
-                      <Play class="h-4 w-4 fill-white" />
-                      <span>
+                      <Play class="h-4 w-4 shrink-0 fill-white" />
+                      <span class="truncate">
                         Watch Ep {firstPlayableEpisodeIndex + 1} Free ({primaryFreeStream?.youtubeChannelName || 'YouTube'})
                       </span>
                     </button>
@@ -833,10 +833,10 @@
                     <button
                       type="button"
                       onclick={() => watchFreePlaylist(primaryFreeStream.id)}
-                      class="inline-flex items-center gap-2.5 rounded-xl bg-gradient-to-r from-[#059669] to-[#06B6D4] px-6 py-3 text-xs font-bold tracking-wider text-white uppercase shadow-[0_10px_28px_rgba(16,185,129,0.38)] transition-transform duration-150 hover:brightness-110 active:scale-[0.98]"
+                      class="inline-flex w-full items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-[#059669] to-[#06B6D4] px-5 py-3 text-xs font-bold tracking-wider text-white uppercase shadow-[0_10px_28px_rgba(16,185,129,0.38)] transition-transform duration-150 hover:brightness-110 active:scale-[0.98] sm:w-auto sm:px-6"
                     >
-                      <Play class="h-4 w-4 fill-white" />
-                      <span>
+                      <Play class="h-4 w-4 shrink-0 fill-white" />
+                      <span class="truncate">
                         Watch Free ({primaryFreeStream.youtubeChannelName || 'YouTube'})
                       </span>
                     </button>
@@ -844,9 +844,9 @@
                     <button
                       type="button"
                       onclick={scrollToEpisodes}
-                      class="inline-flex items-center gap-2.5 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] px-6 py-3 text-xs font-bold tracking-wider text-white uppercase shadow-[0_10px_28px_rgba(14,165,233,0.42)] transition-transform duration-150 hover:brightness-110 active:scale-[0.98]"
+                      class="inline-flex w-full items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] px-5 py-3 text-xs font-bold tracking-wider text-white uppercase shadow-[0_10px_28px_rgba(14,165,233,0.42)] transition-transform duration-150 hover:brightness-110 active:scale-[0.98] sm:w-auto sm:px-6"
                     >
-                      <Play class="h-4 w-4 fill-white" />
+                      <Play class="h-4 w-4 shrink-0 fill-white" />
                       <span>Episodes &amp; Where to Watch</span>
                     </button>
                   {/if}
@@ -855,7 +855,7 @@
                     <button
                       type="button"
                       onclick={() => (showTrailer = true)}
-                      class="inline-flex items-center gap-2 rounded-xl bg-[#0D1E42]/85 px-5 py-3 text-xs font-bold tracking-wide text-white uppercase backdrop-blur-xl transition-colors hover:bg-[#163066]"
+                      class="inline-flex items-center gap-2 rounded-xl bg-[#0D1E42]/85 px-4 py-3 text-xs font-bold tracking-wide text-white uppercase backdrop-blur-xl transition-colors hover:bg-[#163066] sm:px-5"
                     >
                       <Film class="h-4 w-4 text-[#38BDF8]" />
                       <span>Official Trailer</span>
@@ -865,7 +865,7 @@
                   <button
                     type="button"
                     onclick={() => onToggleWatchlist(detail!)}
-                    class="inline-flex items-center gap-2 rounded-xl bg-[#0D1E42]/85 px-5 py-3 text-xs font-bold tracking-wide text-white uppercase backdrop-blur-xl transition-colors hover:bg-[#163066]"
+                    class="inline-flex items-center gap-2 rounded-xl bg-[#0D1E42]/85 px-4 py-3 text-xs font-bold tracking-wide text-white uppercase backdrop-blur-xl transition-colors hover:bg-[#163066] sm:px-5"
                   >
                     {#if watchlistIds.has(detail.id)}
                       <Check class="h-4 w-4 text-[#22D3EE]" />
@@ -877,7 +877,7 @@
                   </button>
 
                   <!-- Watch Status Quick Selector -->
-                  <div class="inline-flex items-center gap-1 rounded-xl bg-[#0A1836]/85 p-1 backdrop-blur-xl">
+                  <div class="no-scrollbar inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-xl bg-[#0A1836]/85 p-1 backdrop-blur-xl">
                     {#each ['Watching', 'Completed', 'Plan to Watch'] as statusOption (statusOption)}
                       <button
                         type="button"
@@ -886,7 +886,7 @@
                             detail!,
                             watchStatus === statusOption ? null : (statusOption as WatchStatus)
                           )}
-                        class="rounded-lg px-3 py-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors {watchStatus ===
+                        class="shrink-0 rounded-lg px-3 py-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors {watchStatus ===
                         statusOption
                           ? 'bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white'
                           : 'text-slate-300/80 hover:text-white'}"
@@ -919,11 +919,11 @@
     </section>
 
     <!-- 2. SYNOPSIS & COMMUNITY RATING BREAKDOWN (Crunchyroll Two-Column Layout) -->
-    <section class="mx-auto max-w-[1440px] px-6 pt-10 lg:px-10">
-      <div class="grid grid-cols-1 gap-8 lg:grid-cols-12">
+    <section class="mx-auto max-w-[1440px] px-4 pt-8 sm:px-6 sm:pt-10 lg:px-10">
+      <div class="grid grid-cols-1 gap-6 sm:gap-8 lg:grid-cols-12">
         <!-- Editorial Overview, Watch Order & Metadata Table -->
         <div class="space-y-6 lg:col-span-8">
-          <div class="rounded-3xl border border-sky-300/15 bg-[#08132B]/60 p-6 backdrop-blur-2xl sm:p-8">
+          <div class="rounded-3xl border border-sky-300/15 bg-[#08132B]/60 p-5 backdrop-blur-2xl sm:p-8">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <h2 class="font-display text-lg font-bold tracking-tight text-white">
                 Editorial Overview &amp; Watch Guide
@@ -1029,7 +1029,7 @@
           </div>
 
           <!-- Personal Watch Notes & Impressions (Local Browser Storage) -->
-          <div class="rounded-3xl border border-sky-300/15 bg-[#08132B]/55 p-6 backdrop-blur-2xl sm:p-7">
+          <div class="rounded-3xl border border-sky-300/15 bg-[#08132B]/55 p-5 backdrop-blur-2xl sm:p-7">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 class="font-display text-base font-bold text-white">
@@ -1052,14 +1052,14 @@
               rows="3"
               placeholder={`Write your notes for ${detail.title}...`}
               aria-label={`Personal notes for ${detail.title}`}
-              class="mt-3.5 w-full rounded-2xl border border-sky-300/18 bg-[#040B1B]/90 px-4 py-3 text-sm text-slate-100 placeholder-slate-500 focus:border-[#38BDF8]/60 focus:outline-none"
+              class="mt-3.5 w-full rounded-2xl border border-sky-300/18 bg-[#040B1B]/90 px-4 py-3 text-base text-slate-100 placeholder-slate-500 focus:border-[#38BDF8]/60 focus:outline-none sm:text-sm"
             ></textarea>
           </div>
         </div>
 
         <!-- Crunchyroll-style Community Score & Theme Tags Card -->
         <aside class="lg:col-span-4">
-          <div class="h-full rounded-3xl border border-sky-300/18 bg-[#09152E]/65 p-6 backdrop-blur-2xl sm:p-7">
+          <div class="h-full rounded-3xl border border-sky-300/18 bg-[#09152E]/65 p-5 backdrop-blur-2xl sm:p-7">
             <div class="flex items-start justify-between gap-4">
               <div>
                 <div class="text-xs font-bold tracking-wider text-[#38BDF8] uppercase">
@@ -1141,7 +1141,7 @@
     />
 
     <!-- 3. CRUNCHYROLL-STYLE EPISODES & SEASON SWITCHER SECTION -->
-    <section id="detail-episodes" class="mx-auto max-w-[1440px] px-6 pt-14 lg:px-10">
+    <section id="detail-episodes" class="mx-auto max-w-[1440px] px-4 pt-10 sm:px-6 sm:pt-14 lg:px-10">
       <div class="flex flex-col justify-between gap-4 border-b border-sky-300/15 pb-5 sm:flex-row sm:items-center">
         <div>
           <div class="flex flex-wrap items-center gap-3">
@@ -1165,7 +1165,7 @@
           </p>
         </div>
 
-        <div class="flex flex-wrap items-center gap-3">
+        <div class="flex flex-wrap items-center gap-2.5 sm:gap-3">
           {#if activeEpisodeSeasonId !== detail.id}
             <button
               type="button"
@@ -1179,23 +1179,23 @@
 
           <!-- Crunchyroll Season / Franchise Switcher Dropdown -->
           {#if seasonSwitcherOptions.length > 1}
-            <div bind:this={seasonMenuContainer} class="relative">
+            <div bind:this={seasonMenuContainer} class="relative max-w-full">
               <button
                 type="button"
                 onclick={() => (seasonMenuOpen = !seasonMenuOpen)}
-                class="inline-flex items-center gap-2 rounded-xl bg-[#0D1E42]/85 px-4 py-2 text-xs font-semibold text-white backdrop-blur-xl transition-colors hover:bg-[#163066]"
+                class="inline-flex max-w-full items-center gap-2 rounded-xl bg-[#0D1E42]/85 px-3.5 py-2 text-xs font-semibold text-white backdrop-blur-xl transition-colors hover:bg-[#163066] sm:px-4"
               >
-                <Layers class="h-3.5 w-3.5 text-[#38BDF8]" />
-                <span class="max-w-[220px] truncate">{displayedSeasonTitle}</span>
+                <Layers class="h-3.5 w-3.5 shrink-0 text-[#38BDF8]" />
+                <span class="max-w-[180px] truncate sm:max-w-[220px]">{displayedSeasonTitle}</span>
                 <ChevronDown
-                  class="h-3.5 w-3.5 text-slate-400 transition-transform duration-150 {seasonMenuOpen
+                  class="h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform duration-150 {seasonMenuOpen
                     ? 'rotate-180'
                     : ''}"
                 />
               </button>
 
               {#if seasonMenuOpen}
-                <div class="absolute right-0 z-30 mt-2 w-80 overflow-hidden rounded-2xl border border-sky-300/20 bg-[#08132B]/95 p-1.5 shadow-[0_20px_50px_rgba(3,12,35,0.9)] backdrop-blur-2xl">
+                <div class="absolute left-0 z-30 mt-2 w-[min(20rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-sky-300/20 bg-[#08132B]/95 p-1.5 shadow-[0_20px_50px_rgba(3,12,35,0.9)] backdrop-blur-2xl sm:left-auto sm:right-0">
                   <div class="px-3 py-1.5 text-[10px] font-bold tracking-wider text-[#38BDF8] uppercase">
                     Switch Season / Related Entry
                   </div>
@@ -1259,7 +1259,7 @@
           id="detail-episodes-player"
           class="mt-6 overflow-hidden rounded-3xl border border-cyan-300/35 bg-[#061026]/95 shadow-[0_24px_70px_rgba(2,10,30,0.88)]"
         >
-          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-sky-300/15 px-5 py-3.5">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-sky-300/15 px-4 py-3 sm:px-5 sm:py-3.5">
             <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-2 text-[11px] font-bold tracking-wider text-emerald-300 uppercase">
                 <ShieldCheck class="h-3.5 w-3.5" />
@@ -1326,7 +1326,7 @@
       {/if}
 
       {#if loadingSeasonEpisodes}
-        <div class="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+        <div class="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-4">
           {#each Array.from({ length: 8 }, (_, idx) => idx) as idx (idx)}
             <div class="overflow-hidden rounded-2xl border border-sky-300/15 bg-[#09152E]/85">
               <div class="aspect-[16/9] w-full animate-pulse bg-sky-300/10"></div>
@@ -1339,7 +1339,7 @@
           {/each}
         </div>
       {:else if seasonEpisodesError}
-        <div class="mt-6 rounded-2xl border border-sky-300/15 bg-[#09152E]/85 p-8 text-center">
+        <div class="mt-6 rounded-2xl border border-sky-300/15 bg-[#09152E]/85 p-6 text-center sm:p-8">
           <p class="font-display text-lg font-bold text-white">
             Unable to Load Episodes for {displayedSeasonTitle}
           </p>
@@ -1362,7 +1362,7 @@
           </div>
         </div>
       {:else if orderedStreamingEpisodes.length > 0}
-        <div class="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+        <div class="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-4">
           {#each orderedStreamingEpisodes as ep (`${activeEpisodeSeasonId}-${ep.epNum}-${ep.title}`)}
             {@const isCurrentlyPlaying = activeEpisodeIndex === ep.originalIndex}
             {#if ep.inSiteEmbedUrl}
@@ -1565,9 +1565,9 @@
     </section>
 
     <!-- 4. CHARACTERS, VOICE CAST, STAFF & FRANCHISE RELATIONS -->
-    <section class="mx-auto max-w-[1440px] px-6 pt-16 lg:px-10">
+    <section class="mx-auto max-w-[1440px] px-4 pt-12 sm:px-6 sm:pt-16 lg:px-10">
       <div class="flex flex-wrap items-center justify-between gap-4 border-b border-sky-300/15 pb-4">
-        <div class="flex flex-wrap items-center gap-2">
+        <div class="no-scrollbar flex max-w-full flex-nowrap items-center gap-2 overflow-x-auto sm:flex-wrap sm:overflow-visible">
           {#each [
             ['cast', `Characters & Cast (${detail.characters.length})`],
             ['staff', `Production Staff (${detail.staff.length})`],
@@ -1576,7 +1576,7 @@
             <button
               type="button"
               onclick={() => (activeSubTab = tabKey as typeof activeSubTab)}
-              class="rounded-xl px-4 py-2 text-xs font-bold whitespace-nowrap transition-colors {activeSubTab ===
+              class="shrink-0 rounded-xl px-4 py-2 text-xs font-bold whitespace-nowrap transition-colors {activeSubTab ===
               tabKey
                 ? 'bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white shadow-[0_6px_20px_rgba(14,165,233,0.35)]'
                 : 'bg-[#0D1E42]/80 text-slate-300/85 hover:bg-[#163066] hover:text-white'}"
@@ -1697,7 +1697,7 @@
 
   <!-- 5. CRUNCHYROLL-STYLE "MORE LIKE THIS" RECOMMENDATIONS SHELF -->
   {#if detail.recommendations.length > 0}
-    <section class="mx-auto max-w-[1440px] px-6 pt-16 lg:px-10">
+    <section class="mx-auto max-w-[1440px] px-4 pt-12 sm:px-6 sm:pt-16 lg:px-10">
       <div class="mb-6 flex items-end justify-between gap-4">
         <div>
           <h2 class="font-display text-2xl font-bold tracking-tight text-white">
@@ -1709,7 +1709,7 @@
         </div>
       </div>
 
-      <div class="grid grid-cols-2 gap-5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+      <div class="grid grid-cols-2 gap-3.5 sm:grid-cols-3 sm:gap-5 md:grid-cols-4 lg:grid-cols-6">
         {#each detail.recommendations as rec (rec.id)}
           <article class="group relative">
             <div class="gpu-layer relative aspect-[2/3] w-full overflow-hidden rounded-2xl border border-sky-300/15 bg-[#09152E] shadow-[0_12px_28px_rgba(4,12,32,0.55)] transition-colors duration-150 group-hover:border-cyan-300/45">
@@ -1725,7 +1725,7 @@
                     loading="lazy"
                     decoding="async"
                     referrerpolicy="no-referrer"
-                    class="h-full w-full object-cover transition-transform duration-200 ease-out group-hover:scale-105"
+                    class="h-full w-full object-cover transition-transform duration-200 ease-out md:group-hover:scale-105"
                   />
                 {:else}
                   <div
@@ -1736,8 +1736,8 @@
                   </div>
                 {/if}
 
-                <!-- Sapphire Hover Synopsis Card (zero blur overhead) -->
-                <div class="pointer-events-none absolute inset-0 flex flex-col justify-between bg-[#061028]/92 p-3.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+                <!-- Sapphire Hover Synopsis Card (desktop only so mobile single-tap opens detail page cleanly) -->
+                <div class="pointer-events-none absolute inset-0 hidden flex-col justify-between bg-[#061028]/92 p-3.5 opacity-0 transition-opacity duration-150 md:flex md:group-hover:opacity-100">
                   <div>
                     <div class="flex items-center justify-between text-[11px] font-bold text-[#38BDF8]">
                       <span>{rec.format}</span>
@@ -1767,7 +1767,7 @@
                 aria-label={watchlistIds.has(rec.id)
                   ? `Remove ${rec.title} from watchlist`
                   : `Add ${rec.title} to watchlist`}
-                class="absolute top-2.5 right-2.5 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-[#040814]/85 text-white transition-colors hover:bg-[#0EA5E9]"
+                class="absolute top-2 right-2 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-[#040814]/85 text-white transition-colors hover:bg-[#0EA5E9] md:top-2.5 md:right-2.5 md:h-8 md:w-8"
               >
                   {#if watchlistIds.has(rec.id)}
                     <Check class="h-3.5 w-3.5 text-[#22D3EE]" />

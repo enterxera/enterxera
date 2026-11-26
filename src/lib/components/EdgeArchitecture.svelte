@@ -95,7 +95,7 @@ workers_dev = true
 {#if open}
   <div
     transition:fade={{ duration: 150 }}
-    class="fixed inset-0 z-50 flex items-center justify-center bg-[#02050E]/85 p-4 backdrop-blur-md"
+    class="fixed inset-0 z-50 flex items-center justify-center bg-[#02050E]/85 p-3 backdrop-blur-md sm:p-4"
     role="dialog"
     aria-modal="true"
     aria-label="AniList Rust Worker and Cloudflare Pages API"
@@ -109,11 +109,11 @@ workers_dev = true
 
     <div
       transition:scale={{ duration: 200, start: 0.97 }}
-      class="relative z-10 flex max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl border border-sky-300/20 bg-[#081226]/90 shadow-2xl backdrop-blur-2xl"
+      class="relative z-10 flex max-h-[90dvh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl border border-sky-300/20 bg-[#081226]/90 shadow-2xl backdrop-blur-2xl"
     >
-      <div class="flex flex-wrap items-center justify-between gap-4 border-b border-sky-300/15 px-6 py-4">
-        <div>
-          <h2 class="font-display text-lg font-bold text-white">
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-sky-300/15 px-4 py-3.5 sm:gap-4 sm:px-6 sm:py-4">
+        <div class="min-w-0">
+          <h2 class="font-display text-base font-bold text-white sm:text-lg">
             MyAnimeList × TMDB × Rust Edge API
           </h2>
           <p class="text-xs text-slate-400">
@@ -121,12 +121,12 @@ workers_dev = true
           </p>
         </div>
 
-        <div class="flex items-center gap-3">
-          <div class="inline-flex items-center gap-1 rounded-xl border border-sky-300/15 bg-[#040814]/60 p-1">
+        <div class="flex max-w-full items-center gap-2 sm:gap-3">
+          <div class="no-scrollbar inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-sky-300/15 bg-[#040814]/60 p-1">
             <button
               type="button"
               onclick={() => (activeTab = 'live')}
-              class="rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors {activeTab ===
+              class="shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors {activeTab ===
               'live'
                 ? 'bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white'
                 : 'text-slate-300/70 hover:text-white'}"
@@ -136,7 +136,7 @@ workers_dev = true
             <button
               type="button"
               onclick={() => (activeTab = 'rust')}
-              class="rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors {activeTab ===
+              class="shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors {activeTab ===
               'rust'
                 ? 'bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white'
                 : 'text-slate-300/70 hover:text-white'}"
@@ -146,7 +146,7 @@ workers_dev = true
             <button
               type="button"
               onclick={() => (activeTab = 'cloudflare')}
-              class="rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors {activeTab ===
+              class="shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors {activeTab ===
               'cloudflare'
                 ? 'bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white'
                 : 'text-slate-300/70 hover:text-white'}"
@@ -159,14 +159,14 @@ workers_dev = true
             type="button"
             onclick={onClose}
             aria-label="Close API explorer"
-            class="flex h-9 w-9 items-center justify-center rounded-xl bg-[#0D1E42] text-white transition-colors hover:bg-[#0EA5E9]"
+            class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#0D1E42] text-white transition-colors hover:bg-[#0EA5E9]"
           >
             <X class="h-4 w-4" />
           </button>
         </div>
       </div>
 
-      <div class="grid flex-1 grid-cols-1 gap-6 overflow-y-auto p-6 lg:grid-cols-12">
+      <div class="grid flex-1 grid-cols-1 gap-4 overflow-y-auto p-4 sm:gap-6 sm:p-6 lg:grid-cols-12">
         <div class="flex flex-col gap-2 lg:col-span-4">
           {#each ENDPOINTS as ep (ep.path)}
             <button

@@ -212,7 +212,7 @@
   }
 </script>
 
-<section id="detail-watch-order" class="mx-auto max-w-[1440px] px-6 pt-14 lg:px-10">
+<section id="detail-watch-order" class="mx-auto max-w-[1440px] px-4 pt-10 sm:px-6 sm:pt-14 lg:px-10">
   {#if loading}
     <div class="border-b border-sky-300/15 pb-5">
       <div class="h-7 w-48 animate-pulse rounded-lg bg-sky-300/15"></div>
@@ -466,8 +466,8 @@
     {#if extraCategories.length > 0}
       <div class="mt-6 rounded-2xl border border-sky-300/15 bg-[#071128]/70 p-4 backdrop-blur-xl sm:p-5">
         <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="flex flex-wrap items-center gap-2">
-            <span class="mr-1 inline-flex items-center gap-1.5 text-xs font-bold tracking-wider text-slate-300 uppercase">
+          <div class="no-scrollbar flex max-w-full flex-nowrap items-center gap-2 overflow-x-auto sm:flex-wrap sm:overflow-visible">
+            <span class="mr-1 inline-flex shrink-0 items-center gap-1.5 text-xs font-bold tracking-wider whitespace-nowrap text-slate-300 uppercase">
               <GitBranch class="h-3.5 w-3.5 text-[#38BDF8]" />
               <span>Optional &amp; Alternate</span>
             </span>
@@ -477,7 +477,7 @@
               <button
                 type="button"
                 onclick={() => (activeExtraTab = isOpen ? null : cat.key)}
-                class="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors {isOpen
+                class="inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors {isOpen
                   ? 'bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white'
                   : 'bg-[#0D1E42]/85 text-slate-300 hover:bg-[#163066] hover:text-white'}"
               >

@@ -96,7 +96,7 @@
 
 <section id="top" class="relative w-full overflow-hidden bg-[#040814]">
   {#if loading || featuredWorks.length === 0}
-    <div class="relative flex min-h-[620px] w-full items-end bg-[#081024] px-6 pt-28 pb-14 lg:min-h-[680px] lg:px-10">
+    <div class="relative flex min-h-[540px] w-full items-end bg-[#081024] px-4 pt-28 pb-10 sm:min-h-[600px] sm:px-6 sm:pt-32 sm:pb-12 lg:min-h-[680px] lg:px-10 lg:pb-14">
       <div class="mx-auto w-full max-w-[1440px] space-y-4">
         <div class="h-4 w-48 animate-pulse rounded bg-sky-300/15"></div>
         <div class="h-14 w-2/3 max-w-xl animate-pulse rounded bg-sky-300/15"></div>
@@ -105,7 +105,7 @@
       </div>
     </div>
   {:else if currentWork}
-    <div class="relative min-h-[620px] w-full lg:min-h-[680px]">
+    <div class="relative min-h-[540px] w-full sm:min-h-[600px] lg:min-h-[680px]">
       {#key currentWork.id}
         {@const bannerSrc = currentWork.bannerImage || currentWork.heroPoster || currentWork.coverImage}
         <div
@@ -142,18 +142,18 @@
 
           <!-- Deep sapphire blue vignette scrims -->
           <div
-            class="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#040814] via-[#061028]/80 to-transparent"
+            class="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#040814] via-[#061028]/82 to-transparent"
           ></div>
           <div
-            class="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#040814] via-transparent to-[#040814]/55"
+            class="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#040814] via-[#040814]/40 to-[#040814]/65"
           ></div>
         </div>
       {/key}
 
       <div
-        class="relative z-10 mx-auto flex min-h-[620px] max-w-[1440px] flex-col justify-end px-6 pt-28 pb-10 lg:min-h-[680px] lg:px-10 lg:pb-14"
+        class="relative z-10 mx-auto flex min-h-[540px] max-w-[1440px] flex-col justify-end px-4 pt-28 pb-8 sm:min-h-[600px] sm:px-6 sm:pt-32 sm:pb-10 lg:min-h-[680px] lg:px-10 lg:pb-14"
       >
-        <div class="flex flex-col justify-between gap-10 lg:flex-row lg:items-end">
+        <div class="flex flex-col justify-between gap-7 sm:gap-10 lg:flex-row lg:items-end">
           {#key currentWork.id}
             <div class="max-w-2xl">
               <div
@@ -249,12 +249,12 @@
 
               <div
                 in:fly={{ y: 14, duration: 340, delay: 210 }}
-                class="mt-7 flex flex-wrap items-center gap-3.5"
+                class="mt-6 flex flex-col items-stretch gap-2.5 sm:mt-7 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3.5"
               >
                 <button
                   type="button"
                   onclick={() => onSelectAnime(currentWork)}
-                  class="inline-flex items-center gap-2.5 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] px-6 py-3 text-sm font-bold tracking-wide text-white uppercase whitespace-nowrap shrink-0 shadow-[0_10px_28px_rgba(14,165,233,0.38)] transition-transform duration-150 hover:brightness-110 active:scale-[0.98]"
+                  class="inline-flex items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] px-5 py-3 text-xs font-bold tracking-wide text-white uppercase whitespace-nowrap shrink-0 shadow-[0_10px_28px_rgba(14,165,233,0.38)] transition-transform duration-150 hover:brightness-110 active:scale-[0.98] sm:px-6 sm:text-sm"
                 >
                   <Play class="h-4 w-4 fill-white" />
                   <span>Explore Series &amp; Cast</span>
@@ -263,7 +263,7 @@
                 <button
                   type="button"
                   onclick={() => onToggleWatchlist(currentWork)}
-                  class="inline-flex items-center gap-2 rounded-xl bg-[#0D1E42]/80 px-5 py-3 text-sm font-semibold text-white whitespace-nowrap shrink-0 backdrop-blur-xl transition-colors duration-150 hover:bg-[#163066]"
+                  class="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0D1E42]/80 px-5 py-3 text-xs font-semibold text-white whitespace-nowrap shrink-0 backdrop-blur-xl transition-colors duration-150 hover:bg-[#163066] sm:text-sm"
                 >
                   {#if watchlistIds.has(currentWork.id)}
                     <Check class="h-4 w-4 text-[#22D3EE]" />
@@ -301,7 +301,7 @@
               </button>
             </div>
 
-            <div class="flex w-full items-center gap-2 overflow-x-auto pb-1 lg:grid lg:w-auto lg:grid-cols-5 lg:gap-2 lg:overflow-visible lg:pb-0">
+            <div class="no-scrollbar flex w-full touch-pan-x items-center gap-2 overflow-x-auto pb-1 lg:grid lg:w-auto lg:grid-cols-5 lg:gap-2 lg:overflow-visible lg:pb-0">
               {#each heroWorks as slide, idx (slide.id)}
                 {@const thumbSrc = slide.heroPoster || slide.coverImage}
                 <button
