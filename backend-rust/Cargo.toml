@@ -1,0 +1,20 @@
+[package]
+name = "enterxera-anime-api"
+version = "1.0.0"
+edition = "2021"
+authors = ["EnterXEra Anime"]
+description = "Rust Cloudflare Worker metadata API for EnterXEra Anime"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+worker = "0.4"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+codegen-units = 1

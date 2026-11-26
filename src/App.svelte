@@ -1,0 +1,676 @@
+<script lang="ts">
+  import { tick } from 'svelte';
+  import { ArrowRight, Building2, CalendarDays, Compass, Radio } from 'lucide-svelte';
+  import AnimeCardShelf from './lib/components/AnimeCardShelf.svelte';
+  import BrandLogo from './lib/components/BrandLogo.svelte';
+  import CatalogSection from './lib/components/CatalogSection.svelte';
+  import HeroSpotlight from './lib/components/HeroSpotlight.svelte';
+  import Navbar from './lib/components/Navbar.svelte';
+  import NewReleasesSection from './lib/components/NewReleasesSection.svelte';
+  import PolicyPages from './lib/components/PolicyPages.svelte';
+  import SeasonalMatrix from './lib/components/SeasonalMatrix.svelte';
+  import SeriesDetailPage from './lib/components/SeriesDetailPage.svelte';
+  import StudioChronicles from './lib/components/StudioChronicles.svelte';
+  import WatchlistDrawer from './lib/components/WatchlistDrawer.svelte';
+  import type {
+    AiringScheduleItem,
+    AniListStudioItem,
+    AnimeSummary,
+    AppView,
+    HomeFeedResponse,
+    StudiosPageResponse,
+    WatchStatus,
+    WatchlistEntry,
+  } from './types/anilist';
+
+  const WATCHLIST_KEY = 'enterxera_watchlist_v1';
+  const VALID_VIEWS: AppView[] = [
+    'home',
+    'releases',
+    'browse',
+    'calendar',
+    'studios',
+    'about',
+    'privacy',
+    'terms',
+    'dmca',
+    'contact',
+  ];
+
+  let activeView = $state<AppView>('home');
+  let trending = $state<AnimeSummary[]>([]);
+  let simulcasts = $state<AnimeSummary[]>([]);
+  let topRated = $state<AnimeSummary[]>([]);
+  let schedule = $state<AiringScheduleItem[]>([]);
+
+  // Studios explorer state (20 per page, popularity sorted)
+  let studios = $state<AniListStudioItem[]>([]);
+  let studiosPage = $state(1);
+  let studiosHasNext = $state(false);
+  let studiosTotalEstimated = $state(0);
+  let studioSearchQuery = $state('');
+  let loadingStudios = $state(true);
+  let loadingMoreStudios = $state(false);
+  let studioSearchTimer: ReturnType<typeof setTimeout> | null = null;
+  let latestStudioRequestToken = 0;
+
+  let loadingHome = $state(true);
+  let loadingSchedule = $state(true);
+  let apiError = $state<string | null>(null);
+
+  let selectedAnimeId = $state<number | null>(null);
+  let watchlistOpen = $state(false);
+  let footerGenre = $state<string | null>(null);
+  let globalSearchQuery = $state<string | null>(null);
+  let watchlist = $state<WatchlistEntry[]>([]);
+
+  function readAnimeIdFromUrl(): number | null {
+    if (typeof window === 'undefined') return null;
+    const raw = new URLSearchParams(window.location.search).get('anime');
+    if (!raw) return null;
+    const parsed = Number(raw);
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+  }
+
+  function readViewFromUrl(): AppView {
+    if (typeof window === 'undefined') return 'home';
+    const raw = new URLSearchParams(window.location.search).get('view') as AppView | null;
+    return raw && VALID_VIEWS.includes(raw) ? raw : 'home';
+  }
+
+  function syncUrl(view: AppView, animeId: number | null) {
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    if (view === 'home') {
+      url.searchParams.delete('view');
+    } else {
+      url.searchParams.set('view', view);
+    }
+    if (animeId !== null) {
+      url.searchParams.set('anime', String(animeId));
+    } else {
+      url.searchParams.delete('anime');
+    }
+    window.history.pushState({ view, animeId }, '', url.pathname + url.search);
+  }
+
+  function openAnimeDetail(id: number) {
+    selectedAnimeId = id;
+    syncUrl(activeView, id);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function closeAnimeDetail() {
+    selectedAnimeId = null;
+    syncUrl(activeView, null);
+  }
+
+  async function navigateToView(view: AppView, sectionId?: string) {
+    const viewChanged = activeView !== view || selectedAnimeId !== null;
+    activeView = view;
+    if (selectedAnimeId !== null) {
+      selectedAnimeId = null;
+    }
+    syncUrl(view, null);
+    await tick();
+
+    if (sectionId) {
+      const target = document.getElementById(sectionId);
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+      }
+    }
+    if (viewChanged || !sectionId) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
+  async function loadStudiosPage(pageNum: number, query: string, append: boolean) {
+    const token = ++latestStudioRequestToken;
+    if (append) {
+      loadingMoreStudios = true;
+    } else {
+      loadingStudios = true;
+    }
+
+    try {
+      const params = new URLSearchParams({
+        page: String(pageNum),
+        perPage: '20',
+      });
+      if (query.trim()) {
+        params.set('q', query.trim());
+      }
+
+      const res = await fetch(`/api/studios?${params.toString()}`);
+      if (!res.ok) {
+        throw new Error(`Failed to fetch studios (${res.status})`);
+      }
+      const data = (await res.json()) as StudiosPageResponse;
+      if (token !== latestStudioRequestToken) return;
+
+      if (append) {
+        const seen = new Set(studios.map((s) => s.id));
+        const nextItems = data.items.filter((s) => !seen.has(s.id));
+        studios = [...studios, ...nextItems];
+      } else {
+        studios = data.items;
+      }
+
+      studiosPage = data.page;
+      studiosHasNext = data.hasNextPage;
+      studiosTotalEstimated = data.totalEstimated;
+    } catch {
+      // Preserve existing studios list on transient load-more failure
+    } finally {
+      if (token === latestStudioRequestToken) {
+        loadingStudios = false;
+        loadingMoreStudios = false;
+      }
+    }
+  }
+
+  function handleLoadMoreStudios() {
+    if (loadingMoreStudios || !studiosHasNext) return;
+    loadStudiosPage(studiosPage + 1, studioSearchQuery, true);
+  }
+
+  function handleStudioSearchChange(nextQuery: string) {
+    studioSearchQuery = nextQuery;
+    if (studioSearchTimer) clearTimeout(studioSearchTimer);
+    studioSearchTimer = setTimeout(() => {
+      loadStudiosPage(1, nextQuery, false);
+    }, 280);
+  }
+
+  async function loadAllLiveData() {
+    loadingHome = true;
+    loadingSchedule = true;
+    apiError = null;
+
+    loadStudiosPage(1, studioSearchQuery, false);
+
+    try {
+      const [homeRes, schedRes] = await Promise.all([
+        fetch('/api/home'),
+        fetch('/api/schedule'),
+      ]);
+
+      if (homeRes.ok) {
+        const home = (await homeRes.json()) as HomeFeedResponse;
+        trending = home.trending;
+        simulcasts = home.simulcasts;
+        topRated = home.topRated;
+      } else {
+        throw new Error(`Unable to load catalog feed (${homeRes.status})`);
+      }
+      loadingHome = false;
+
+      if (schedRes.ok) {
+        const schedData = (await schedRes.json()) as { items: AiringScheduleItem[] };
+        schedule = schedData.items;
+      }
+      loadingSchedule = false;
+    } catch (err) {
+      apiError = err instanceof Error ? err.message : 'Unable to reach anime catalog';
+      loadingHome = false;
+      loadingSchedule = false;
+    }
+  }
+
+  $effect(() => {
+    try {
+      const saved =
+        localStorage.getItem(WATCHLIST_KEY) ??
+        localStorage.getItem('enterxera_anilist_watchlist_v1');
+      if (saved) {
+        watchlist = JSON.parse(saved) as WatchlistEntry[];
+      }
+    } catch {
+      watchlist = [];
+    }
+
+    activeView = readViewFromUrl();
+    selectedAnimeId = readAnimeIdFromUrl();
+
+    const handlePopState = () => {
+      activeView = readViewFromUrl();
+      selectedAnimeId = readAnimeIdFromUrl();
+    };
+    window.addEventListener('popstate', handlePopState);
+
+    loadAllLiveData();
+
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      if (studioSearchTimer) clearTimeout(studioSearchTimer);
+    };
+  });
+
+  let watchlistIds = $derived(new Set(watchlist.map((item) => item.id)));
+
+  function getWatchStatus(id: number | null): WatchStatus | null {
+    if (!id) return null;
+    return watchlist.find((item) => item.id === id)?.status ?? null;
+  }
+
+  function persistWatchlist(next: WatchlistEntry[]) {
+    watchlist = next;
+    try {
+      localStorage.setItem(WATCHLIST_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  function setWatchStatusForWork(work: AnimeSummary, status: WatchStatus | null) {
+    if (status === null) {
+      persistWatchlist(watchlist.filter((item) => item.id !== work.id));
+      return;
+    }
+    const exists = watchlist.some((item) => item.id === work.id);
+    if (exists) {
+      persistWatchlist(
+        watchlist.map((item) => (item.id === work.id ? { ...item, status } : item))
+      );
+    } else {
+      persistWatchlist([
+        {
+          id: work.id,
+          title: work.title,
+          coverImage: work.coverImage,
+          format: work.format,
+          averageScore: work.averageScore,
+          status,
+          addedAt: new Date().toISOString(),
+        },
+        ...watchlist,
+      ]);
+    }
+  }
+
+  function updateWatchStatusById(id: number, status: WatchStatus | null) {
+    if (status === null) {
+      persistWatchlist(watchlist.filter((item) => item.id !== id));
+    } else {
+      persistWatchlist(
+        watchlist.map((item) => (item.id === id ? { ...item, status } : item))
+      );
+    }
+  }
+
+  function toggleWatchlist(work: AnimeSummary) {
+    if (watchlistIds.has(work.id)) {
+      setWatchStatusForWork(work, null);
+    } else {
+      setWatchStatusForWork(work, 'Plan to Watch');
+    }
+  }
+
+  async function jumpToGenre(genre: string) {
+    footerGenre = genre;
+    await navigateToView('browse');
+  }
+
+  async function jumpToSearch(query: string) {
+    globalSearchQuery = query;
+    await navigateToView('browse');
+  }
+</script>
+
+<div class="relative min-h-screen overflow-x-hidden bg-[#040814] text-slate-50">
+  <!-- Zero-Blur GPU-Friendly Sapphire & Cyan Ambient Backdrop -->
+  <div
+    class="pointer-events-none fixed inset-0 z-0"
+    aria-hidden="true"
+    style="background: radial-gradient(60% 45% at 28% 8%, rgba(37, 99, 235, 0.22), transparent 70%), radial-gradient(50% 42% at 88% 44%, rgba(14, 165, 233, 0.16), transparent 70%), radial-gradient(45% 40% at 18% 92%, rgba(59, 40, 204, 0.18), transparent 70%);"
+  ></div>
+
+  <div class="relative z-10 flex min-h-screen flex-col">
+    <Navbar
+      {activeView}
+      watchlistCount={watchlist.length}
+      onOpenWatchlist={() => (watchlistOpen = true)}
+      onNavigateView={(view) => navigateToView(view)}
+      onSelectAnimeId={openAnimeDetail}
+      onSearchCatalog={jumpToSearch}
+    />
+
+    <main class="flex-1">
+      {#if apiError}
+        <div class="mt-20 flex items-center justify-center gap-4 bg-[#0B1730] px-6 py-2.5 text-xs text-white md:mt-16">
+          <span>Connection error: {apiError}</span>
+          <button
+            type="button"
+            onclick={loadAllLiveData}
+            class="font-bold text-[#38BDF8] underline"
+          >
+            Retry
+          </button>
+        </div>
+      {/if}
+
+      {#if selectedAnimeId !== null}
+        <SeriesDetailPage
+          animeId={selectedAnimeId}
+          watchStatus={getWatchStatus(selectedAnimeId)}
+          {watchlistIds}
+          onBack={closeAnimeDetail}
+          onSelectAnimeId={openAnimeDetail}
+          onSetWatchStatus={setWatchStatusForWork}
+          onToggleWatchlist={toggleWatchlist}
+        />
+      {:else if activeView === 'home'}
+        <HeroSpotlight
+          featuredWorks={trending}
+          loading={loadingHome}
+          {watchlistIds}
+          onSelectAnime={(work) => openAnimeDetail(work.id)}
+          onToggleWatchlist={toggleWatchlist}
+        />
+
+        <!-- Quick Page Shortcuts Bar -->
+        <section class="relative z-10 mx-auto -mt-4 max-w-[1440px] px-6 pb-4 lg:px-10">
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <button
+              type="button"
+              onclick={() => navigateToView('releases')}
+              class="group flex items-center justify-between rounded-2xl border border-sky-300/15 bg-[#09152E]/80 px-5 py-4 text-left backdrop-blur-xl transition-all hover:border-cyan-300/45 hover:bg-[#0D1D3B]"
+            >
+              <div class="flex items-center gap-3.5">
+                <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/15 text-[#38BDF8]">
+                  <Radio class="h-5 w-5" />
+                </div>
+                <div>
+                  <div class="font-display text-sm font-bold text-white">Latest Releases</div>
+                  <div class="text-xs text-slate-400">Live episode drops & stills</div>
+                </div>
+              </div>
+              <ArrowRight class="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-1 group-hover:text-[#38BDF8]" />
+            </button>
+
+            <button
+              type="button"
+              onclick={() => navigateToView('browse')}
+              class="group flex items-center justify-between rounded-2xl border border-sky-300/15 bg-[#09152E]/80 px-5 py-4 text-left backdrop-blur-xl transition-all hover:border-cyan-300/45 hover:bg-[#0D1D3B]"
+            >
+              <div class="flex items-center gap-3.5">
+                <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/15 text-[#38BDF8]">
+                  <Compass class="h-5 w-5" />
+                </div>
+                <div>
+                  <div class="font-display text-sm font-bold text-white">Browse Catalog</div>
+                  <div class="text-xs text-slate-400">Filter by genre, format & score</div>
+                </div>
+              </div>
+              <ArrowRight class="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-1 group-hover:text-[#38BDF8]" />
+            </button>
+
+            <button
+              type="button"
+              onclick={() => navigateToView('calendar')}
+              class="group flex items-center justify-between rounded-2xl border border-sky-300/15 bg-[#09152E]/80 px-5 py-4 text-left backdrop-blur-xl transition-all hover:border-cyan-300/45 hover:bg-[#0D1D3B]"
+            >
+              <div class="flex items-center gap-3.5">
+                <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/15 text-[#38BDF8]">
+                  <CalendarDays class="h-5 w-5" />
+                </div>
+                <div>
+                  <div class="font-display text-sm font-bold text-white">Release Calendar</div>
+                  <div class="text-xs text-slate-400">Weekly simulcast schedule</div>
+                </div>
+              </div>
+              <ArrowRight class="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-1 group-hover:text-[#38BDF8]" />
+            </button>
+
+            <button
+              type="button"
+              onclick={() => navigateToView('studios')}
+              class="group flex items-center justify-between rounded-2xl border border-sky-300/15 bg-[#09152E]/80 px-5 py-4 text-left backdrop-blur-xl transition-all hover:border-cyan-300/45 hover:bg-[#0D1D3B]"
+            >
+              <div class="flex items-center gap-3.5">
+                <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/15 text-[#38BDF8]">
+                  <Building2 class="h-5 w-5" />
+                </div>
+                <div>
+                  <div class="font-display text-sm font-bold text-white">Animation Studios</div>
+                  <div class="text-xs text-slate-400">All studios by popularity</div>
+                </div>
+              </div>
+              <ArrowRight class="h-4 w-4 text-slate-400 transition-transform group-hover:translate-x-1 group-hover:text-[#38BDF8]" />
+            </button>
+          </div>
+        </section>
+
+        <AnimeCardShelf
+          id="trending"
+          title="Currently Trending Now"
+          subtitle="Live trending anime series, new seasons, and parts gaining momentum right now."
+          showRank={true}
+          loading={loadingHome}
+          works={trending}
+          {watchlistIds}
+          onSelectAnime={(work) => openAnimeDetail(work.id)}
+          onToggleWatchlist={toggleWatchlist}
+        />
+
+        <AnimeCardShelf
+          id="simulcasts"
+          title="Currently Airing Simulcasts"
+          subtitle="Weekly episodes currently broadcasting across Japan."
+          loading={loadingHome}
+          works={simulcasts}
+          {watchlistIds}
+          onSelectAnime={(work) => openAnimeDetail(work.id)}
+          onToggleWatchlist={toggleWatchlist}
+        />
+
+        <AnimeCardShelf
+          title="All-Time Top Ranked"
+          subtitle="Highest-scored anime series and theatrical films."
+          showRank={true}
+          loading={loadingHome}
+          works={topRated}
+          {watchlistIds}
+          onSelectAnime={(work) => openAnimeDetail(work.id)}
+          onToggleWatchlist={toggleWatchlist}
+        />
+      {:else if activeView === 'releases'}
+        <div class="pt-24 md:pt-14">
+          <NewReleasesSection onSelectAnimeId={openAnimeDetail} />
+        </div>
+      {:else if activeView === 'browse'}
+        <div class="pt-24 md:pt-14">
+          <CatalogSection
+            initialWorks={trending}
+            externalGenre={footerGenre}
+            externalQuery={globalSearchQuery}
+            {watchlistIds}
+            onSelectAnime={(work) => openAnimeDetail(work.id)}
+            onToggleWatchlist={toggleWatchlist}
+          />
+        </div>
+      {:else if activeView === 'calendar'}
+        <div class="pt-24 md:pt-14">
+          <SeasonalMatrix
+            {schedule}
+            loading={loadingSchedule}
+            onSelectAnime={(work) => openAnimeDetail(work.id)}
+          />
+        </div>
+      {:else if activeView === 'studios'}
+        <div class="pt-24 md:pt-16">
+          <StudioChronicles
+            {studios}
+            loading={loadingStudios}
+            loadingMore={loadingMoreStudios}
+            hasNextPage={studiosHasNext}
+            totalEstimated={studiosTotalEstimated}
+            searchQuery={studioSearchQuery}
+            onSearchChange={handleStudioSearchChange}
+            onLoadMore={handleLoadMoreStudios}
+            onSelectAnimeId={openAnimeDetail}
+          />
+        </div>
+      {:else if activeView === 'about' || activeView === 'privacy' || activeView === 'terms' || activeView === 'dmca' || activeView === 'contact'}
+        <div class="pt-24 md:pt-16">
+          <PolicyPages view={activeView} onNavigateView={(view) => navigateToView(view)} />
+        </div>
+      {/if}
+    </main>
+
+    <!-- Professional Crunchyroll-style Blue Glassy Footer -->
+    <footer class="relative mt-12 border-t border-sky-300/15 bg-gradient-to-b from-[#060E20]/85 to-[#040814] pt-16 pb-10 backdrop-blur-2xl">
+      <div class="mx-auto max-w-[1440px] px-6 lg:px-10">
+        <div class="grid grid-cols-1 gap-10 pb-12 sm:grid-cols-2 lg:grid-cols-12">
+          <!-- Brand & Mission -->
+          <div class="space-y-4 lg:col-span-5">
+            <button
+              type="button"
+              onclick={() => navigateToView('home')}
+              class="inline-block text-left"
+            >
+              <BrandLogo variant="showcase" />
+            </button>
+            <p class="max-w-md text-sm leading-relaxed text-slate-300/75">
+              EnterXEra Anime is your blue-glass destination for seasonal simulcasts, full season episode guides, animation studio spotlights, and curated top-ranked anime series.
+            </p>
+            <div class="pt-1">
+              <button
+                type="button"
+                onclick={() => (watchlistOpen = true)}
+                class="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] px-5 py-2.5 text-xs font-bold tracking-wide text-white uppercase shadow-[0_8px_24px_rgba(14,165,233,0.3)] transition-transform duration-150 hover:brightness-110 active:scale-[0.98]"
+              >
+                <span>Open Watchlist</span>
+                <span class="font-mono tabular-nums">({watchlist.length})</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Navigation -->
+          <div class="lg:col-span-2">
+            <h3 class="font-display text-xs font-bold tracking-[0.14em] text-[#38BDF8] uppercase">
+              Navigation
+            </h3>
+            <ul class="mt-4 space-y-2.5 text-sm text-slate-300/80">
+              <li>
+                <button type="button" onclick={() => navigateToView('home', 'trending')} class="transition-colors hover:text-white">
+                  Trending Now
+                </button>
+              </li>
+              <li>
+                <button type="button" onclick={() => navigateToView('releases')} class="transition-colors hover:text-white">
+                  New Releases
+                </button>
+              </li>
+              <li>
+                <button type="button" onclick={() => navigateToView('home', 'simulcasts')} class="transition-colors hover:text-white">
+                  Airing Simulcasts
+                </button>
+              </li>
+              <li>
+                <button type="button" onclick={() => navigateToView('browse')} class="transition-colors hover:text-white">
+                  Browse Catalog
+                </button>
+              </li>
+              <li>
+                <button type="button" onclick={() => navigateToView('calendar')} class="transition-colors hover:text-white">
+                  Release Calendar
+                </button>
+              </li>
+              <li>
+                <button type="button" onclick={() => navigateToView('studios')} class="transition-colors hover:text-white">
+                  Animation Studios
+                </button>
+              </li>
+            </ul>
+          </div>
+
+          <!-- Popular Genres -->
+          <div class="lg:col-span-3">
+            <h3 class="font-display text-xs font-bold tracking-[0.14em] text-[#38BDF8] uppercase">
+              Popular Genres
+            </h3>
+            <div class="mt-4 grid grid-cols-2 gap-x-4 gap-y-2.5 text-sm text-slate-300/80">
+              {#each ['Action', 'Adventure', 'Fantasy', 'Mystery', 'Sci-Fi', 'Drama', 'Romance', 'Supernatural'] as genre (genre)}
+                <button
+                  type="button"
+                  onclick={() => jumpToGenre(genre)}
+                  class="text-left transition-colors hover:text-[#38BDF8]"
+                >
+                  {genre}
+                </button>
+              {/each}
+            </div>
+          </div>
+
+          <!-- Information & Legal -->
+          <div class="lg:col-span-2">
+            <h3 class="font-display text-xs font-bold tracking-[0.14em] text-[#38BDF8] uppercase">
+              Information
+            </h3>
+            <ul class="mt-4 space-y-2.5 text-sm text-slate-300/80">
+              <li>
+                <button type="button" onclick={() => navigateToView('about')} class="transition-colors hover:text-white">
+                  About Us
+                </button>
+              </li>
+              <li>
+                <button type="button" onclick={() => navigateToView('privacy')} class="transition-colors hover:text-white">
+                  Privacy Policy
+                </button>
+              </li>
+              <li>
+                <button type="button" onclick={() => navigateToView('terms')} class="transition-colors hover:text-white">
+                  Terms of Service
+                </button>
+              </li>
+              <li>
+                <button type="button" onclick={() => navigateToView('dmca')} class="transition-colors hover:text-white">
+                  DMCA Policy
+                </button>
+              </li>
+              <li>
+                <button type="button" onclick={() => navigateToView('contact')} class="transition-colors hover:text-white">
+                  Contact Us
+                </button>
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <!-- Bottom Bar -->
+        <div class="flex flex-col items-start justify-between gap-4 border-t border-sky-300/12 pt-7 text-xs text-slate-400 sm:flex-row sm:items-center">
+          <div class="flex flex-wrap items-center gap-3">
+            <span class="font-semibold text-slate-200">© 2026 EnterXEra Anime</span>
+            <span class="text-sky-300/30" aria-hidden="true">·</span>
+            <span>Part of enterxera.xyz</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-5 text-slate-400">
+            <button type="button" onclick={() => navigateToView('about')} class="transition-colors hover:text-[#38BDF8]">
+              About
+            </button>
+            <button type="button" onclick={() => navigateToView('privacy')} class="transition-colors hover:text-[#38BDF8]">
+              Privacy
+            </button>
+            <button type="button" onclick={() => navigateToView('dmca')} class="transition-colors hover:text-[#38BDF8]">
+              DMCA
+            </button>
+            <button type="button" onclick={() => navigateToView('contact')} class="transition-colors hover:text-[#38BDF8]">
+              Contact
+            </button>
+          </div>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <WatchlistDrawer
+    open={watchlistOpen}
+    entries={watchlist}
+    onClose={() => (watchlistOpen = false)}
+    onSelectAnimeId={openAnimeDetail}
+    onUpdateStatus={updateWatchStatusById}
+  />
+</div>

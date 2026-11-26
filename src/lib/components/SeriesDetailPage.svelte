@@ -1,0 +1,1779 @@
+<script lang="ts">
+  import {
+    ArrowLeft,
+    ArrowUpDown,
+    Bookmark,
+    Check,
+    ChevronDown,
+    ExternalLink,
+    Film,
+    Layers,
+    Play,
+    Share2,
+    ShieldCheck,
+    Sparkles,
+    Star,
+    Users,
+    X,
+  } from 'lucide-svelte';
+  import { fade, fly } from 'svelte/transition';
+  import { splitTitleSeasonPart } from '../utils/titleLogo';
+  import WatchOrderSection from './WatchOrderSection.svelte';
+  import WhereToWatchSection from './WhereToWatchSection.svelte';
+  import type {
+    AnimeDetail,
+    AnimeSummary,
+    SeasonEpisodesResponse,
+    WatchOrderResponse,
+    WatchStatus,
+  } from '../../types/anilist';
+
+  interface Props {
+    animeId: number;
+    watchStatus: WatchStatus | null;
+    watchlistIds: Set<number>;
+    onBack: () => void;
+    onSelectAnimeId: (id: number) => void;
+    onSetWatchStatus: (work: AnimeSummary, status: WatchStatus | null) => void;
+    onToggleWatchlist: (work: AnimeSummary) => void;
+  }
+
+  let {
+    animeId,
+    watchStatus,
+    watchlistIds,
+    onBack,
+    onSelectAnimeId,
+    onSetWatchStatus,
+    onToggleWatchlist,
+  }: Props = $props();
+
+  let detail = $state<AnimeDetail | null>(null);
+  let loading = $state(true);
+  let errorMsg = $state<string | null>(null);
+
+  let showTrailer = $state(false);
+  let showReferenceBlurb = $state(false);
+  let episodeSortAsc = $state(true);
+  let showAllEpisodes = $state(false);
+  let activeSubTab = $state<'cast' | 'staff' | 'relations'>('cast');
+  let seasonMenuOpen = $state(false);
+  let seasonMenuContainer = $state<HTMLDivElement | null>(null);
+  let activeEpisodeSeasonId = $state<number>(animeId);
+  let seasonEpisodesData = $state<SeasonEpisodesResponse | null>(null);
+  let loadingSeasonEpisodes = $state(false);
+  let seasonEpisodesError = $state<string | null>(null);
+  let copiedShare = $state(false);
+  let bannerFailed = $state(false);
+  let posterFailed = $state(false);
+  let logoFailed = $state(false);
+  let personalNote = $state('');
+  let noteSaved = $state(false);
+  let seasonRequestSeq = 0;
+  let watchOrder = $state<WatchOrderResponse | null>(null);
+  let loadingWatchOrder = $state(true);
+  let watchOrderError = $state<string | null>(null);
+  let watchOrderRequestSeq = 0;
+  let activeEmbedId = $state<string | null>(null);
+  let activeEpisodeIndex = $state<number | null>(null);
+
+  const NOTES_STORAGE_KEY = 'enterxera_series_notes_v1';
+
+  function loadNoteForId(id: number): string {
+    if (typeof window === 'undefined') return '';
+    try {
+      const raw = localStorage.getItem(NOTES_STORAGE_KEY);
+      if (!raw) return '';
+      const map = JSON.parse(raw) as Record<string, string>;
+      return map[String(id)] ?? '';
+    } catch {
+      return '';
+    }
+  }
+
+  function savePersonalNote() {
+    if (typeof window === 'undefined' || !detail) return;
+    try {
+      const raw = localStorage.getItem(NOTES_STORAGE_KEY);
+      const map: Record<string, string> = raw ? JSON.parse(raw) : {};
+      const trimmed = personalNote.trim();
+      if (trimmed) {
+        map[String(detail.id)] = trimmed;
+      } else {
+        delete map[String(detail.id)];
+      }
+      localStorage.setItem(NOTES_STORAGE_KEY, JSON.stringify(map));
+      noteSaved = true;
+      setTimeout(() => (noteSaved = false), 1800);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  $effect(() => {
+    const id = animeId;
+    let cancelled = false;
+
+    seasonRequestSeq += 1;
+    loading = true;
+    errorMsg = null;
+    showTrailer = false;
+    showReferenceBlurb = false;
+    showAllEpisodes = false;
+    seasonMenuOpen = false;
+    activeEpisodeSeasonId = id;
+    seasonEpisodesData = null;
+    loadingSeasonEpisodes = false;
+    seasonEpisodesError = null;
+    bannerFailed = false;
+    posterFailed = false;
+    logoFailed = false;
+    personalNote = loadNoteForId(id);
+    noteSaved = false;
+
+    loadingWatchOrder = true;
+    watchOrderError = null;
+    watchOrder = null;
+    activeEmbedId = null;
+    activeEpisodeIndex = null;
+    const woSeq = ++watchOrderRequestSeq;
+
+    if (typeof window !== 'undefined') {
+      window.scrollTo(0, 0);
+    }
+
+    fetch(`/api/anime/${id}`)
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`Unable to load series (${res.status})`);
+        return (await res.json()) as AnimeDetail;
+      })
+      .then((data) => {
+        if (!cancelled) {
+          detail = data;
+          loading = false;
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          errorMsg = err instanceof Error ? err.message : 'Failed to load series details';
+          loading = false;
+        }
+      });
+
+    fetch(`/api/anime/${id}/watch-order`)
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`Unable to load watch order (${res.status})`);
+        return (await res.json()) as WatchOrderResponse;
+      })
+      .then((data) => {
+        if (!cancelled && woSeq === watchOrderRequestSeq) {
+          watchOrder = data;
+          loadingWatchOrder = false;
+        }
+      })
+      .catch((err) => {
+        if (!cancelled && woSeq === watchOrderRequestSeq) {
+          watchOrderError =
+            err instanceof Error ? err.message : 'Failed to resolve franchise watch order';
+          loadingWatchOrder = false;
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  async function retryWatchOrder() {
+    const id = animeId;
+    const woSeq = ++watchOrderRequestSeq;
+    loadingWatchOrder = true;
+    watchOrderError = null;
+    try {
+      const res = await fetch(`/api/anime/${id}/watch-order`);
+      if (!res.ok) throw new Error(`Unable to load watch order (${res.status})`);
+      const data = (await res.json()) as WatchOrderResponse;
+      if (woSeq === watchOrderRequestSeq) {
+        watchOrder = data;
+        loadingWatchOrder = false;
+      }
+    } catch (err) {
+      if (woSeq === watchOrderRequestSeq) {
+        watchOrderError =
+          err instanceof Error ? err.message : 'Failed to resolve franchise watch order';
+        loadingWatchOrder = false;
+      }
+    }
+  }
+
+  function formatCountdown(seconds: number): string {
+    const days = Math.floor(seconds / 86400);
+    const hours = Math.floor((seconds % 86400) / 3600);
+    const mins = Math.floor((seconds % 3600) / 60);
+    if (days > 0) return `${days}d ${hours}h`;
+    return `${hours}h ${mins}m`;
+  }
+
+  function formatSeasonLabel(d: AnimeDetail): string {
+    if (d.season && d.seasonYear) {
+      return `${d.season.charAt(0) + d.season.slice(1).toLowerCase()} ${d.seasonYear}`;
+    }
+    return d.seasonYear ? String(d.seasonYear) : 'Ongoing Index';
+  }
+
+  function scrollToEpisodes() {
+    const el = document.getElementById('detail-episodes');
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function watchFreePlaylist(providerId: string) {
+    activeEpisodeIndex = null;
+    activeEmbedId = providerId;
+    const el = document.getElementById('detail-where-to-watch');
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  let primaryFreeStream = $derived(
+    (detail?.streamingProviders ?? []).find(
+      (p) => p.accessTier === 'free' && !p.isTrailerOnly && Boolean(p.embedUrl)
+    ) ?? null
+  );
+
+  function scrollToWatchOrder() {
+    const el = document.getElementById('detail-watch-order');
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  async function copyShareUrl() {
+    if (typeof window === 'undefined' || !detail) return;
+    const shareUrl = `${window.location.origin}${window.location.pathname}?anime=${detail.id}`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      copiedShare = true;
+      setTimeout(() => (copiedShare = false), 1800);
+    } catch {
+      // Ignore clipboard errors
+    }
+  }
+
+  interface SeasonSwitcherOption {
+    id: number;
+    relationType: string;
+    title: string;
+    format: string | null;
+    episodes: number | null;
+    coverImage: string | null;
+    isCurrent: boolean;
+  }
+
+  let franchiseRelations = $derived.by(() => {
+    if (!detail) return [];
+    return detail.relations.filter((r) =>
+      ['PREQUEL', 'SEQUEL', 'SIDE STORY', 'PARENT STORY', 'SPIN OFF', 'ALTERNATIVE'].includes(
+        r.relationType
+      )
+    );
+  });
+
+  let seasonSwitcherOptions = $derived.by((): SeasonSwitcherOption[] => {
+    if (!detail) return [];
+    const seen = new Set<number>([detail.id]);
+    const currentOption: SeasonSwitcherOption = {
+      id: detail.id,
+      relationType: 'CURRENT SERIES',
+      title: detail.title,
+      format: detail.format,
+      episodes: detail.episodes,
+      coverImage: detail.coverImage,
+      isCurrent: true,
+    };
+    const relatedOptions: SeasonSwitcherOption[] = [];
+    for (const rel of franchiseRelations) {
+      if (seen.has(rel.id)) continue;
+      seen.add(rel.id);
+      relatedOptions.push({
+        id: rel.id,
+        relationType: rel.relationType,
+        title: rel.title,
+        format: rel.format,
+        episodes: rel.episodes ?? null,
+        coverImage: rel.coverImage,
+        isCurrent: false,
+      });
+    }
+    return [currentOption, ...relatedOptions];
+  });
+
+  let activeSeasonOption = $derived(
+    seasonSwitcherOptions.find((opt) => opt.id === activeEpisodeSeasonId) ??
+      seasonSwitcherOptions[0] ??
+      null
+  );
+
+  async function selectEpisodeSeason(seasonId: number, forceReload = false) {
+    seasonMenuOpen = false;
+    if (!detail) return;
+    if (!forceReload && seasonId === activeEpisodeSeasonId && !seasonEpisodesError) return;
+
+    activeEpisodeSeasonId = seasonId;
+    activeEpisodeIndex = null;
+    showAllEpisodes = false;
+    seasonEpisodesError = null;
+
+    if (seasonId === detail.id) {
+      seasonRequestSeq += 1;
+      seasonEpisodesData = null;
+      loadingSeasonEpisodes = false;
+      return;
+    }
+
+    const reqSeq = ++seasonRequestSeq;
+    loadingSeasonEpisodes = true;
+
+    try {
+      const res = await fetch(`/api/anime/${seasonId}/episodes`);
+      if (!res.ok) {
+        throw new Error(`Unable to fetch episodes for this season (${res.status})`);
+      }
+      const data = (await res.json()) as SeasonEpisodesResponse;
+      if (reqSeq === seasonRequestSeq && detail) {
+        seasonEpisodesData = data;
+        loadingSeasonEpisodes = false;
+      }
+    } catch (err) {
+      if (reqSeq === seasonRequestSeq) {
+        seasonEpisodesData = null;
+        seasonEpisodesError =
+          err instanceof Error ? err.message : 'Unable to fetch season episodes';
+        loadingSeasonEpisodes = false;
+      }
+    }
+  }
+
+  let starScore = $derived(detail?.averageScore ? detail.averageScore / 20 : 0);
+
+  let activeEpisodesList = $derived.by(() => {
+    if (!detail) return [];
+    if (activeEpisodeSeasonId === detail.id) {
+      return detail.streamingEpisodes;
+    }
+    return seasonEpisodesData?.episodes ?? [];
+  });
+
+  let orderedStreamingEpisodes = $derived.by(() => {
+    const list = activeEpisodesList.map((ep, idx) => ({
+      ...ep,
+      epNum: idx + 1,
+      originalIndex: idx,
+    }));
+    const sorted = episodeSortAsc ? list : [...list].reverse();
+    return showAllEpisodes ? sorted : sorted.slice(0, 12);
+  });
+
+  let activeEpisodePlayer = $derived.by(() => {
+    if (activeEpisodeIndex === null) return null;
+    const ep = activeEpisodesList[activeEpisodeIndex];
+    if (!ep?.inSiteEmbedUrl) return null;
+    return {
+      ...ep,
+      epNum: activeEpisodeIndex + 1,
+      index: activeEpisodeIndex,
+      hasPrev: activeEpisodeIndex > 0 && Boolean(activeEpisodesList[activeEpisodeIndex - 1]?.inSiteEmbedUrl),
+      hasNext:
+        activeEpisodeIndex < activeEpisodesList.length - 1 &&
+        Boolean(activeEpisodesList[activeEpisodeIndex + 1]?.inSiteEmbedUrl),
+    };
+  });
+
+  let firstPlayableEpisodeIndex = $derived(
+    activeEpisodesList.findIndex((ep) => Boolean(ep.inSiteEmbedUrl))
+  );
+
+  function playEpisodeInSite(index: number) {
+    activeEpisodeIndex = index;
+    activeEmbedId = null;
+    requestAnimationFrame(() => {
+      const el = document.getElementById('detail-episodes-player');
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } else {
+        scrollToEpisodes();
+      }
+    });
+  }
+
+  let displayedSeasonTitle = $derived(
+    activeEpisodeSeasonId === detail?.id
+      ? detail?.title ?? ''
+      : seasonEpisodesData?.title ?? activeSeasonOption?.title ?? detail?.title ?? ''
+  );
+
+  let displayedSeasonTotal = $derived(
+    activeEpisodeSeasonId === detail?.id
+      ? detail?.episodes ?? null
+      : seasonEpisodesData?.episodesCount ?? activeSeasonOption?.episodes ?? null
+  );
+
+  let displayedSeasonFormat = $derived(
+    activeEpisodeSeasonId === detail?.id
+      ? detail?.format ?? 'TV'
+      : seasonEpisodesData?.format ?? activeSeasonOption?.format ?? 'TV'
+  );
+
+  let displayedSeasonDuration = $derived(
+    activeEpisodeSeasonId === detail?.id
+      ? detail?.duration ?? null
+      : seasonEpisodesData?.duration ?? detail?.duration ?? null
+  );
+
+  let titleParts = $derived(
+    detail ? splitTitleSeasonPart(detail.title, detail.format, detail.romajiTitle) : null
+  );
+
+  let displayedSeasonFallbackImage = $derived(
+    activeEpisodeSeasonId === detail?.id
+      ? detail?.bannerImage || detail?.coverImage || ''
+      : activeSeasonOption?.coverImage || detail?.bannerImage || detail?.coverImage || ''
+  );
+
+  let displayedSourceLabel = $derived.by(() => {
+    if (!detail) return '';
+    if (loadingSeasonEpisodes) {
+      return `Loading verified episodes for ${displayedSeasonTitle}...`;
+    }
+    if (activeEpisodeSeasonId === detail.id) {
+      return activeEpisodesList.length > 0
+        ? 'Verified season episodes & official streaming links.'
+        : 'Individual episode guide is not yet published for this entry.';
+    }
+    return (
+      seasonEpisodesData?.sourceLabel ??
+      'Verified season episodes & official streaming links.'
+    );
+  });
+</script>
+
+<svelte:window
+  onclick={(e) => {
+    if (seasonMenuOpen && seasonMenuContainer && !seasonMenuContainer.contains(e.target as Node)) {
+      seasonMenuOpen = false;
+    }
+  }}
+  onkeydown={(e) => {
+    if (e.key === 'Escape' && seasonMenuOpen) {
+      seasonMenuOpen = false;
+    }
+  }}
+/>
+
+<div in:fade={{ duration: 220 }} class="min-h-screen pb-24">
+  {#if loading && !detail}
+    <!-- Crunchyroll-style Full-Page Blue Glassy Skeleton -->
+    <div class="relative min-h-[560px] bg-[#060E20] pt-28 pb-16">
+      <div class="mx-auto max-w-[1440px] px-6 lg:px-10">
+        <div class="h-8 w-36 animate-pulse rounded-xl bg-sky-300/15"></div>
+        <div class="mt-10 flex flex-col gap-8 lg:flex-row lg:items-end">
+          <div class="hidden aspect-[2/3] w-52 animate-pulse rounded-2xl bg-sky-300/15 lg:block"></div>
+          <div class="flex-1 space-y-4">
+            <div class="h-4 w-56 animate-pulse rounded bg-sky-300/15"></div>
+            <div class="h-14 w-3/4 max-w-2xl animate-pulse rounded-lg bg-sky-300/15"></div>
+            <div class="h-5 w-80 animate-pulse rounded bg-sky-300/15"></div>
+            <div class="mt-6 flex gap-3">
+              <div class="h-12 w-52 animate-pulse rounded-xl bg-sky-400/20"></div>
+              <div class="h-12 w-44 animate-pulse rounded-xl bg-sky-300/15"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  {:else if errorMsg}
+    <div class="mx-auto flex min-h-[70vh] max-w-2xl flex-col items-center justify-center px-6 pt-28 text-center">
+      <div class="rounded-3xl border border-sky-300/20 bg-[#08132B]/75 p-10 backdrop-blur-2xl">
+        <p class="font-display text-2xl font-bold text-white">Unable to Load Series</p>
+        <p class="mt-2 text-sm text-slate-300/75">{errorMsg}</p>
+        <button
+          type="button"
+          onclick={onBack}
+          class="mt-6 inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] px-6 py-3 text-xs font-bold tracking-wide text-white uppercase"
+        >
+          <ArrowLeft class="h-4 w-4" />
+          <span>Back to Catalog</span>
+        </button>
+      </div>
+    </div>
+  {:else if detail}
+    <!-- 1. CRUNCHYROLL FULL-BLEED CINEMATIC HERO STAGE -->
+    <section class="relative w-full overflow-hidden bg-[#040814]">
+      {#if showTrailer && detail.trailer?.site === 'youtube'}
+        <div class="mx-auto max-w-[1440px] px-6 pt-24 pb-10 lg:px-10">
+          <div class="mb-4 flex items-center justify-between gap-4">
+            <button
+              type="button"
+              onclick={() => (showTrailer = false)}
+              class="inline-flex items-center gap-2 rounded-xl bg-[#0D1E42]/85 px-4 py-2 text-xs font-semibold text-white backdrop-blur-xl transition-colors hover:bg-[#163066] hover:text-[#38BDF8]"
+            >
+              <ArrowLeft class="h-4 w-4" />
+              <span>Back to Series Overview</span>
+            </button>
+
+            <span class="font-mono text-xs text-[#38BDF8]">
+              Official Trailer · {detail.title}
+            </span>
+          </div>
+
+          <div class="relative aspect-[16/9] max-h-[620px] w-full overflow-hidden rounded-3xl border border-sky-300/25 bg-black shadow-[0_28px_80px_rgba(3,12,35,0.9)]">
+            <iframe
+              src={`https://www.youtube.com/embed/${detail.trailer.id}?autoplay=1`}
+              title={`${detail.title} Official Trailer`}
+              allow="autoplay; encrypted-media; picture-in-picture"
+              allowfullscreen
+              class="h-full w-full border-0"
+            ></iframe>
+          </div>
+        </div>
+      {:else}
+        <div class="relative min-h-[560px] w-full lg:min-h-[640px]">
+          <!-- Crisp GPU-composited hero backdrop -->
+          {#if !bannerFailed && (detail.bannerImage || detail.heroPoster || detail.coverImage)}
+            <img
+              src={detail.bannerImage || detail.heroPoster || detail.coverImage || ''}
+              srcset={detail.bannerImage && detail.bannerSrcSet ? detail.bannerSrcSet : undefined}
+              sizes="100vw"
+              fetchpriority="high"
+              loading="eager"
+              alt={`${detail.title} hero backdrop`}
+              decoding="async"
+              referrerpolicy="no-referrer"
+              onerror={() => (bannerFailed = true)}
+              class="animate-ken-burns gpu-layer absolute inset-0 h-full w-full object-cover object-center opacity-55"
+            />
+          {:else}
+            <div
+              class="absolute inset-0"
+              style={`background: radial-gradient(circle at 75% 30%, ${detail.coverColor || '#1D4ED8'}, #040814 78%);`}
+            ></div>
+          {/if}
+
+          <!-- Deep sapphire glass vignette scrims -->
+          <div
+            class="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#040814] via-[#050D22]/85 to-[#040814]/40"
+          ></div>
+          <div
+            class="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#040814] via-[#040814]/35 to-[#040814]/65"
+          ></div>
+
+          <div class="relative z-10 mx-auto max-w-[1440px] px-6 pt-24 pb-12 lg:px-10 lg:pt-28 lg:pb-14">
+            <!-- Top Breadcrumb & Back Control -->
+            <div class="flex flex-wrap items-center justify-between gap-4">
+              <div class="flex items-center gap-3">
+                <button
+                  type="button"
+                  onclick={onBack}
+                  class="inline-flex items-center gap-2 rounded-xl bg-[#0D1E42]/85 px-3.5 py-2 text-xs font-semibold text-white backdrop-blur-xl transition-colors hover:bg-[#163066] hover:text-[#38BDF8]"
+                >
+                  <ArrowLeft class="h-3.5 w-3.5" />
+                  <span>Back to Browse</span>
+                </button>
+
+                <span class="hidden items-center gap-2 text-xs font-medium text-slate-300/75 sm:inline-flex">
+                  <span class="text-[#38BDF8] uppercase">{detail.format}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{detail.status}</span>
+                  {#if detail.seasonYear}
+                    <span aria-hidden="true">·</span>
+                    <span class="tabular-nums">{detail.seasonYear}</span>
+                  {/if}
+                </span>
+              </div>
+
+              <div class="flex items-center gap-2.5">
+                <span class="rounded-lg border border-sky-300/15 bg-[#08132B]/70 px-3 py-1.5 font-mono text-[11px] text-slate-300 backdrop-blur-xl tabular-nums">
+                  Series #{detail.id}
+                </span>
+              </div>
+            </div>
+
+            <!-- Main Crunchyroll Poster + Series Metadata Lockup -->
+            <div class="mt-8 flex flex-col gap-8 lg:mt-10 lg:flex-row lg:items-end">
+              <!-- Floating Crisp Poster -->
+              <div class="flex items-end gap-5 lg:block lg:shrink-0">
+                <div class="relative aspect-[2/3] w-28 shrink-0 overflow-hidden rounded-2xl border border-sky-300/25 bg-[#08132B] shadow-[0_24px_60px_rgba(2,10,30,0.9)] sm:w-36 lg:w-56">
+                  {#if !posterFailed && (detail.heroPoster || detail.coverImage)}
+                    <img
+                      src={detail.heroPoster || detail.coverImage || ''}
+                      alt={detail.title}
+                      loading="eager"
+                      decoding="async"
+                      referrerpolicy="no-referrer"
+                      onerror={() => (posterFailed = true)}
+                      class="h-full w-full object-cover"
+                    />
+                  {:else}
+                    <div
+                      class="flex h-full w-full items-end p-4"
+                      style={`background: linear-gradient(135deg, ${detail.coverColor || '#2563EB'}, #061028);`}
+                    >
+                      <span class="font-display text-sm font-bold text-white">{detail.title}</span>
+                    </div>
+                  {/if}
+                </div>
+
+                <!-- Mobile Quick Sub-title next to small poster -->
+                <div class="lg:hidden">
+                  <div class="text-xs font-bold tracking-wider text-[#38BDF8] uppercase">
+                    {detail.studios[0] ?? detail.format}
+                  </div>
+                  {#if detail.titleLogo && !logoFailed}
+                    <h1 class="sr-only">{detail.title}</h1>
+                    <img
+                      src={detail.titleLogo}
+                      alt={`${detail.title} official English title logo`}
+                      referrerpolicy="no-referrer"
+                      onerror={() => (logoFailed = true)}
+                      class="exe-carved-logo gpu-layer mt-2 max-h-20 w-auto max-w-[220px] object-contain object-left sm:max-h-24 sm:max-w-[280px]"
+                    />
+                    {#if titleParts?.seasonPart}
+                      <div class="mt-1.5 flex items-center gap-2">
+                        <span
+                          class="h-3.5 w-1 rounded-full bg-gradient-to-b from-[#38BDF8] to-[#2563EB] shadow-[0_0_10px_rgba(56,189,248,0.65)]"
+                          aria-hidden="true"
+                        ></span>
+                        <span class="font-display text-xs font-bold tracking-[0.12em] text-[#38BDF8] uppercase drop-shadow-[0_2px_8px_rgba(2,6,23,0.95)]">
+                          {titleParts.seasonPart}
+                        </span>
+                      </div>
+                    {/if}
+                  {:else}
+                    <h1 class="exe-carved-title mt-1 font-display text-2xl leading-tight font-bold sm:text-3xl">
+                      {titleParts?.baseTitle || detail.title}
+                    </h1>
+                    {#if titleParts?.seasonPart}
+                      <div class="mt-1.5 flex items-center gap-2">
+                        <span
+                          class="h-3.5 w-1 rounded-full bg-gradient-to-b from-[#38BDF8] to-[#2563EB] shadow-[0_0_10px_rgba(56,189,248,0.65)]"
+                          aria-hidden="true"
+                        ></span>
+                        <span class="font-display text-xs font-bold tracking-[0.12em] text-[#38BDF8] uppercase drop-shadow-[0_2px_8px_rgba(2,6,23,0.95)]">
+                          {titleParts.seasonPart}
+                        </span>
+                      </div>
+                    {/if}
+                  {/if}
+                  {#if detail.romajiTitle && detail.romajiTitle !== detail.title}
+                    <p class="mt-1.5 text-xs text-slate-300/75">{detail.romajiTitle}</p>
+                  {/if}
+                </div>
+              </div>
+
+              <!-- Desktop Title & Crunchyroll Controls -->
+              <div class="flex-1 min-w-0">
+                <div class="hidden lg:block">
+                  {#if detail.studios.length > 0}
+                    <div class="text-xs font-bold tracking-wider text-[#38BDF8] uppercase">
+                      {detail.studios.join(' · ')}
+                    </div>
+                  {/if}
+
+                  {#if detail.titleLogo && !logoFailed}
+                    <div in:fly={{ y: 14, duration: 300 }} class="mt-3">
+                      <h1 class="sr-only">{detail.title}</h1>
+                      <img
+                        src={detail.titleLogo}
+                        alt={`${detail.title} official English title logo`}
+                        referrerpolicy="no-referrer"
+                        onerror={() => (logoFailed = true)}
+                        class="exe-carved-logo gpu-layer max-h-28 w-auto max-w-[440px] object-contain object-left"
+                      />
+                      {#if titleParts?.seasonPart}
+                        <div class="mt-2.5 flex items-center gap-2.5">
+                          <span
+                            class="h-4 w-1 rounded-full bg-gradient-to-b from-[#38BDF8] to-[#2563EB] shadow-[0_0_12px_rgba(56,189,248,0.65)]"
+                            aria-hidden="true"
+                          ></span>
+                          <span class="font-display text-sm font-bold tracking-[0.14em] text-[#38BDF8] uppercase drop-shadow-[0_2px_8px_rgba(2,6,23,0.95)]">
+                            {titleParts.seasonPart}
+                          </span>
+                        </div>
+                      {/if}
+                    </div>
+                  {:else}
+                    <div in:fly={{ y: 14, duration: 300 }} class="mt-2">
+                      <h1 class="exe-carved-title font-display text-[clamp(2.1rem,4vw,3.5rem)] leading-[1.06] font-bold tracking-tight [text-wrap:balance]">
+                        {titleParts?.baseTitle || detail.title}
+                      </h1>
+                      {#if titleParts?.seasonPart}
+                        <div class="mt-2.5 flex items-center gap-2.5">
+                          <span
+                            class="h-4 w-1 rounded-full bg-gradient-to-b from-[#38BDF8] to-[#2563EB] shadow-[0_0_12px_rgba(56,189,248,0.65)]"
+                            aria-hidden="true"
+                          ></span>
+                          <span class="font-display text-sm font-bold tracking-[0.14em] text-[#38BDF8] uppercase drop-shadow-[0_2px_8px_rgba(2,6,23,0.95)]">
+                            {titleParts.seasonPart}
+                          </span>
+                        </div>
+                      {/if}
+                    </div>
+                  {/if}
+
+                  <p class="mt-2.5 text-sm text-slate-300/80">
+                    {detail.title}
+                    {#if detail.romajiTitle && detail.romajiTitle !== detail.title}
+                      · {detail.romajiTitle}
+                    {/if}
+                  </p>
+                </div>
+
+                <!-- Crunchyroll 5-Star Visual Rating + Sub/Dub Meta Line -->
+                <div class="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-slate-200">
+                  {#if detail.averageScore}
+                    <div class="flex items-center gap-2">
+                      <div class="flex items-center gap-0.5" aria-label={`Rated ${starScore.toFixed(1)} out of 5`}>
+                        {#each [1, 2, 3, 4, 5] as starIdx (starIdx)}
+                          <Star
+                            class="h-4 w-4 {starScore >= starIdx - 0.3
+                              ? 'fill-[#22D3EE] text-[#22D3EE]'
+                              : 'text-sky-300/25'}"
+                          />
+                        {/each}
+                      </div>
+                      <span class="font-bold text-white tabular-nums">{starScore.toFixed(1)}</span>
+                      <span class="text-xs text-slate-300/75 tabular-nums">
+                        ({detail.averageScore}% · {detail.popularity.toLocaleString()} Members)
+                      </span>
+                    </div>
+                  {/if}
+
+                  <span class="hidden text-sky-300/30 sm:inline" aria-hidden="true">|</span>
+                  <span class="text-xs font-semibold text-slate-200/85">
+                    Japanese Audio · Subtitled
+                  </span>
+                  {#if detail.episodes}
+                    <span class="text-sky-300/30" aria-hidden="true">·</span>
+                    <span class="font-mono text-xs text-slate-300/80 tabular-nums">
+                      {detail.episodes} {detail.episodes === 1 ? 'Episode' : 'Episodes'}
+                    </span>
+                  {/if}
+                </div>
+
+                <!-- Genres Line (unboxed clean editorial links) -->
+                {#if detail.genres.length > 0}
+                  <div class="mt-3 flex flex-wrap items-center gap-2 text-xs font-medium text-[#38BDF8]">
+                    {#each detail.genres as genre, idx (genre)}
+                      <span>{genre}</span>
+                      {#if idx < detail.genres.length - 1}
+                        <span class="text-sky-300/35" aria-hidden="true">·</span>
+                      {/if}
+                    {/each}
+                  </div>
+                {/if}
+
+                <!-- Live Airing Countdown Banner -->
+                {#if detail.nextAiringEpisode}
+                  <div class="mt-4 inline-flex items-center gap-2.5 rounded-xl border border-cyan-300/25 bg-[#0A1A38]/70 px-3.5 py-2 text-xs backdrop-blur-xl">
+                    <span class="h-2 w-2 animate-pulse rounded-full bg-[#22D3EE]"></span>
+                    <span class="font-semibold text-white">
+                      Episode {detail.nextAiringEpisode.episode} airs in
+                      <span class="font-mono text-[#22D3EE] tabular-nums">
+                        {formatCountdown(detail.nextAiringEpisode.timeUntilAiring)}
+                      </span>
+                    </span>
+                  </div>
+                {/if}
+
+                <!-- Primary Crunchyroll Action Row -->
+                <div class="mt-6 flex flex-wrap items-center gap-3">
+                  {#if firstPlayableEpisodeIndex >= 0}
+                    <button
+                      type="button"
+                      onclick={() => playEpisodeInSite(firstPlayableEpisodeIndex)}
+                      class="inline-flex items-center gap-2.5 rounded-xl bg-gradient-to-r from-[#059669] to-[#06B6D4] px-6 py-3 text-xs font-bold tracking-wider text-white uppercase shadow-[0_10px_28px_rgba(16,185,129,0.38)] transition-transform duration-150 hover:brightness-110 active:scale-[0.98]"
+                    >
+                      <Play class="h-4 w-4 fill-white" />
+                      <span>
+                        Watch Ep {firstPlayableEpisodeIndex + 1} Free ({primaryFreeStream?.youtubeChannelName || 'YouTube'})
+                      </span>
+                    </button>
+                  {:else if primaryFreeStream}
+                    <button
+                      type="button"
+                      onclick={() => watchFreePlaylist(primaryFreeStream.id)}
+                      class="inline-flex items-center gap-2.5 rounded-xl bg-gradient-to-r from-[#059669] to-[#06B6D4] px-6 py-3 text-xs font-bold tracking-wider text-white uppercase shadow-[0_10px_28px_rgba(16,185,129,0.38)] transition-transform duration-150 hover:brightness-110 active:scale-[0.98]"
+                    >
+                      <Play class="h-4 w-4 fill-white" />
+                      <span>
+                        Watch Free ({primaryFreeStream.youtubeChannelName || 'YouTube'})
+                      </span>
+                    </button>
+                  {:else}
+                    <button
+                      type="button"
+                      onclick={scrollToEpisodes}
+                      class="inline-flex items-center gap-2.5 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] px-6 py-3 text-xs font-bold tracking-wider text-white uppercase shadow-[0_10px_28px_rgba(14,165,233,0.42)] transition-transform duration-150 hover:brightness-110 active:scale-[0.98]"
+                    >
+                      <Play class="h-4 w-4 fill-white" />
+                      <span>Episodes &amp; Where to Watch</span>
+                    </button>
+                  {/if}
+
+                  {#if detail.trailer?.site === 'youtube'}
+                    <button
+                      type="button"
+                      onclick={() => (showTrailer = true)}
+                      class="inline-flex items-center gap-2 rounded-xl bg-[#0D1E42]/85 px-5 py-3 text-xs font-bold tracking-wide text-white uppercase backdrop-blur-xl transition-colors hover:bg-[#163066]"
+                    >
+                      <Film class="h-4 w-4 text-[#38BDF8]" />
+                      <span>Official Trailer</span>
+                    </button>
+                  {/if}
+
+                  <button
+                    type="button"
+                    onclick={() => onToggleWatchlist(detail!)}
+                    class="inline-flex items-center gap-2 rounded-xl bg-[#0D1E42]/85 px-5 py-3 text-xs font-bold tracking-wide text-white uppercase backdrop-blur-xl transition-colors hover:bg-[#163066]"
+                  >
+                    {#if watchlistIds.has(detail.id)}
+                      <Check class="h-4 w-4 text-[#22D3EE]" />
+                      <span>In Watchlist</span>
+                    {:else}
+                      <Bookmark class="h-4 w-4 text-[#38BDF8]" />
+                      <span>Add to Watchlist</span>
+                    {/if}
+                  </button>
+
+                  <!-- Watch Status Quick Selector -->
+                  <div class="inline-flex items-center gap-1 rounded-xl bg-[#0A1836]/85 p-1 backdrop-blur-xl">
+                    {#each ['Watching', 'Completed', 'Plan to Watch'] as statusOption (statusOption)}
+                      <button
+                        type="button"
+                        onclick={() =>
+                          onSetWatchStatus(
+                            detail!,
+                            watchStatus === statusOption ? null : (statusOption as WatchStatus)
+                          )}
+                        class="rounded-lg px-3 py-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors {watchStatus ===
+                        statusOption
+                          ? 'bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white'
+                          : 'text-slate-300/80 hover:text-white'}"
+                      >
+                        {statusOption === 'Plan to Watch' ? 'Planned' : statusOption}
+                      </button>
+                    {/each}
+                  </div>
+
+                  <button
+                    type="button"
+                    onclick={copyShareUrl}
+                    aria-label="Copy series share link"
+                    class="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#0D1E42]/85 px-3.5 text-xs font-semibold text-slate-200 backdrop-blur-xl transition-colors hover:bg-[#163066] hover:text-white"
+                  >
+                    {#if copiedShare}
+                      <Check class="h-3.5 w-3.5 text-[#22D3EE]" />
+                      <span>Copied</span>
+                    {:else}
+                      <Share2 class="h-3.5 w-3.5 text-[#38BDF8]" />
+                      <span>Share</span>
+                    {/if}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      {/if}
+    </section>
+
+    <!-- 2. SYNOPSIS & COMMUNITY RATING BREAKDOWN (Crunchyroll Two-Column Layout) -->
+    <section class="mx-auto max-w-[1440px] px-6 pt-10 lg:px-10">
+      <div class="grid grid-cols-1 gap-8 lg:grid-cols-12">
+        <!-- Editorial Overview, Watch Order & Metadata Table -->
+        <div class="space-y-6 lg:col-span-8">
+          <div class="rounded-3xl border border-sky-300/15 bg-[#08132B]/60 p-6 backdrop-blur-2xl sm:p-8">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h2 class="font-display text-lg font-bold tracking-tight text-white">
+                Editorial Overview &amp; Watch Guide
+              </h2>
+              {#if detail.editorialSynopsis}
+                <span class="font-mono text-[11px] font-semibold text-[#38BDF8]">
+                  {detail.editorialSynopsis.generatedBy}
+                </span>
+              {/if}
+            </div>
+
+            {#if detail.editorialSynopsis}
+              <div class="mt-3.5 space-y-3.5 text-sm leading-[1.82] text-slate-200/90 sm:text-[15px]">
+                <p>{detail.editorialSynopsis.summary}</p>
+                <p>{detail.editorialSynopsis.productionBrief}</p>
+              </div>
+
+              <!-- Watch Order Callout -->
+              <div class="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-cyan-300/20 bg-[#050D22]/85 px-4 py-3.5 text-xs leading-relaxed text-slate-200 sm:text-sm">
+                <div>
+                  <span class="font-semibold text-[#38BDF8]">Viewing Continuity:</span>
+                  {detail.editorialSynopsis.watchOrderGuide.replace(/^Watch Order Note:\s*/i, '')}
+                </div>
+                <button
+                  type="button"
+                  onclick={scrollToWatchOrder}
+                  class="shrink-0 text-xs font-bold tracking-wide text-[#22D3EE] uppercase transition-colors hover:text-white"
+                >
+                  Full Watch Order ↓
+                </button>
+              </div>
+
+              {#if detail.editorialSynopsis.highlights.length > 0}
+                <ul class="mt-4 grid grid-cols-1 gap-2 text-xs text-slate-300/85 sm:grid-cols-2">
+                  {#each detail.editorialSynopsis.highlights as point (point)}
+                    <li class="flex items-start gap-2">
+                      <span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#22D3EE]" aria-hidden="true"></span>
+                      <span>{point}</span>
+                    </li>
+                  {/each}
+                </ul>
+              {/if}
+
+              {#if detail.description && detail.description !== 'No synopsis available for this title yet.'}
+                <div class="mt-4">
+                  <button
+                    type="button"
+                    onclick={() => (showReferenceBlurb = !showReferenceBlurb)}
+                    class="text-xs font-bold tracking-wide text-[#38BDF8] uppercase transition-colors hover:text-[#22D3EE]"
+                  >
+                    {showReferenceBlurb ? 'Hide Official Archive Note' : 'Read Official Archive Note'}
+                  </button>
+                  {#if showReferenceBlurb}
+                    <p class="mt-2.5 whitespace-pre-line rounded-xl border border-sky-300/10 bg-[#050C1E]/65 p-3.5 text-xs leading-relaxed text-slate-300/80">
+                      {detail.description}
+                    </p>
+                  {/if}
+                </div>
+              {/if}
+            {:else}
+              <p class="mt-3 whitespace-pre-line text-sm leading-[1.8] text-slate-200/85 sm:text-[15px]">
+                {detail.description}
+              </p>
+            {/if}
+
+            <dl class="mt-6 grid grid-cols-2 gap-x-6 gap-y-4 border-t border-sky-300/15 pt-6 text-sm sm:grid-cols-3">
+              <div>
+                <dt class="text-xs text-slate-400">Publisher / Studio</dt>
+                <dd class="mt-1 font-semibold text-white">
+                  {detail.studios.length > 0 ? detail.studios.join(', ') : 'Original Production'}
+                </dd>
+              </div>
+              <div>
+                <dt class="text-xs text-slate-400">Format &amp; Length</dt>
+                <dd class="mt-1 font-mono text-white tabular-nums">
+                  {detail.format} · {detail.episodes ?? 'Ongoing'} eps
+                  {#if detail.duration}
+                    ({detail.duration}m)
+                  {/if}
+                </dd>
+              </div>
+              <div>
+                <dt class="text-xs text-slate-400">Season</dt>
+                <dd class="mt-1 font-semibold text-white">{formatSeasonLabel(detail)}</dd>
+              </div>
+              <div>
+                <dt class="text-xs text-slate-400">Audio</dt>
+                <dd class="mt-1 font-semibold text-white">Japanese</dd>
+              </div>
+              <div>
+                <dt class="text-xs text-slate-400">Source Material</dt>
+                <dd class="mt-1 font-semibold text-white">
+                  {detail.source ? detail.source.replace(/_/g, ' ') : 'Original'}
+                </dd>
+              </div>
+              <div>
+                <dt class="text-xs text-slate-400">Release Status</dt>
+                <dd class="mt-1 font-mono text-xs font-semibold text-[#38BDF8] uppercase">
+                  {detail.status.replace(/_/g, ' ')}
+                </dd>
+              </div>
+            </dl>
+          </div>
+
+          <!-- Personal Watch Notes & Impressions (Local Browser Storage) -->
+          <div class="rounded-3xl border border-sky-300/15 bg-[#08132B]/55 p-6 backdrop-blur-2xl sm:p-7">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 class="font-display text-base font-bold text-white">
+                  Personal Watch Notes &amp; Review
+                </h3>
+                <p class="mt-0.5 text-xs text-slate-400">
+                  Jot down episode impressions, favorite scenes, or rewatch reminders (saved locally on your device).
+                </p>
+              </div>
+              <button
+                type="button"
+                onclick={savePersonalNote}
+                class="rounded-xl bg-sky-500/20 px-4 py-2 text-xs font-bold tracking-wide text-[#38BDF8] uppercase ring-1 ring-sky-300/30 transition-colors hover:bg-[#0EA5E9] hover:text-white"
+              >
+                {noteSaved ? 'Saved' : 'Save Note'}
+              </button>
+            </div>
+            <textarea
+              bind:value={personalNote}
+              rows="3"
+              placeholder={`Write your notes for ${detail.title}...`}
+              aria-label={`Personal notes for ${detail.title}`}
+              class="mt-3.5 w-full rounded-2xl border border-sky-300/18 bg-[#040B1B]/90 px-4 py-3 text-sm text-slate-100 placeholder-slate-500 focus:border-[#38BDF8]/60 focus:outline-none"
+            ></textarea>
+          </div>
+        </div>
+
+        <!-- Crunchyroll-style Community Score & Theme Tags Card -->
+        <aside class="lg:col-span-4">
+          <div class="h-full rounded-3xl border border-sky-300/18 bg-[#09152E]/65 p-6 backdrop-blur-2xl sm:p-7">
+            <div class="flex items-start justify-between gap-4">
+              <div>
+                <div class="text-xs font-bold tracking-wider text-[#38BDF8] uppercase">
+                  Community Rating
+                </div>
+                <div class="mt-2 flex items-baseline gap-2">
+                  <span class="font-display text-4xl font-bold text-white tabular-nums">
+                    {detail.averageScore ? starScore.toFixed(1) : '—'}
+                  </span>
+                  <span class="text-sm text-slate-400">/ 5.0</span>
+                </div>
+                <p class="mt-1 text-xs text-slate-300/75 tabular-nums">
+                  {detail.averageScore ?? '—'}% Average · {detail.favourites.toLocaleString()} Favourites
+                </p>
+              </div>
+
+              <div class="flex h-12 w-12 items-center justify-center rounded-2xl border border-cyan-300/25 bg-gradient-to-br from-[#2563EB]/30 to-[#06B6D4]/25">
+                <Sparkles class="h-5 w-5 text-[#22D3EE]" />
+              </div>
+            </div>
+
+            <!-- Score meter bar -->
+            <div class="mt-4 h-2 w-full overflow-hidden rounded-full bg-sky-300/15">
+              <div
+                class="h-full rounded-full bg-gradient-to-r from-[#3B28CC] via-[#2563EB] to-[#22D3EE]"
+                style={`width: ${detail.averageScore ?? 0}%`}
+              ></div>
+            </div>
+
+            <!-- AniList Theme Tags as clean meter rows -->
+            {#if detail.tags.length > 0}
+              <div class="mt-6 border-t border-sky-300/15 pt-5">
+                <div class="text-xs font-bold tracking-wider text-slate-300 uppercase">
+                  Top Series Themes
+                </div>
+                <div class="mt-3 space-y-2.5">
+                  {#each detail.tags.slice(0, 5) as tag (tag.name)}
+                    <div>
+                      <div class="flex items-center justify-between text-xs">
+                        <span class="font-medium text-slate-200">{tag.name}</span>
+                        <span class="font-mono text-[#38BDF8] tabular-nums">{tag.rank}%</span>
+                      </div>
+                      <div class="mt-1 h-1 w-full overflow-hidden rounded-full bg-sky-300/10">
+                        <div
+                          class="h-full rounded-full bg-gradient-to-r from-[#2563EB] to-[#22D3EE]"
+                          style={`width: ${tag.rank}%`}
+                        ></div>
+                      </div>
+                    </div>
+                  {/each}
+                </div>
+              </div>
+            {/if}
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- 2b. COMPLETE FRANCHISE WATCH ORDER SECTION -->
+    <WatchOrderSection
+      {watchOrder}
+      loading={loadingWatchOrder}
+      error={watchOrderError}
+      currentTitle={detail.title}
+      {watchlistIds}
+      {onSelectAnimeId}
+      onRetry={retryWatchOrder}
+    />
+
+    <!-- 2c. OFFICIAL FREE & LICENSED STREAMING PLATFORMS -->
+    <WhereToWatchSection
+      providers={detail.streamingProviders ?? []}
+      seriesTitle={detail.title}
+      {activeEmbedId}
+      onSelectEmbed={(id) => {
+        if (id) activeEpisodeIndex = null;
+        activeEmbedId = id;
+      }}
+    />
+
+    <!-- 3. CRUNCHYROLL-STYLE EPISODES & SEASON SWITCHER SECTION -->
+    <section id="detail-episodes" class="mx-auto max-w-[1440px] px-6 pt-14 lg:px-10">
+      <div class="flex flex-col justify-between gap-4 border-b border-sky-300/15 pb-5 sm:flex-row sm:items-center">
+        <div>
+          <div class="flex flex-wrap items-center gap-3">
+            <h2 class="font-display text-2xl font-bold tracking-tight text-white">Episodes</h2>
+            <span class="font-mono text-xs font-semibold text-[#38BDF8] tabular-nums">
+              {#if loadingSeasonEpisodes}
+                Syncing Season...
+              {:else if activeEpisodesList.length > 0}
+                {activeEpisodesList.length} Indexed
+              {:else if displayedSeasonTotal}
+                {displayedSeasonTotal} Listed · 0 Indexed
+              {:else}
+                0 Indexed
+              {/if}
+            </span>
+          </div>
+          <p class="mt-1 text-xs text-slate-300/70">
+            <span class="font-semibold text-slate-200">{displayedSeasonTitle}</span>
+            <span class="mx-1.5 text-slate-500">·</span>
+            <span>{displayedSourceLabel}</span>
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-3">
+          {#if activeEpisodeSeasonId !== detail.id}
+            <button
+              type="button"
+              onclick={() => onSelectAnimeId(activeEpisodeSeasonId)}
+              class="inline-flex items-center gap-1.5 rounded-xl bg-[#0D1E42]/85 px-3.5 py-2 text-xs font-semibold text-[#38BDF8] backdrop-blur-xl transition-colors hover:bg-[#163066] hover:text-white"
+            >
+              <span>Open Season Page</span>
+              <ExternalLink class="h-3.5 w-3.5" />
+            </button>
+          {/if}
+
+          <!-- Crunchyroll Season / Franchise Switcher Dropdown -->
+          {#if seasonSwitcherOptions.length > 1}
+            <div bind:this={seasonMenuContainer} class="relative">
+              <button
+                type="button"
+                onclick={() => (seasonMenuOpen = !seasonMenuOpen)}
+                class="inline-flex items-center gap-2 rounded-xl bg-[#0D1E42]/85 px-4 py-2 text-xs font-semibold text-white backdrop-blur-xl transition-colors hover:bg-[#163066]"
+              >
+                <Layers class="h-3.5 w-3.5 text-[#38BDF8]" />
+                <span class="max-w-[220px] truncate">{displayedSeasonTitle}</span>
+                <ChevronDown
+                  class="h-3.5 w-3.5 text-slate-400 transition-transform duration-150 {seasonMenuOpen
+                    ? 'rotate-180'
+                    : ''}"
+                />
+              </button>
+
+              {#if seasonMenuOpen}
+                <div class="absolute right-0 z-30 mt-2 w-80 overflow-hidden rounded-2xl border border-sky-300/20 bg-[#08132B]/95 p-1.5 shadow-[0_20px_50px_rgba(3,12,35,0.9)] backdrop-blur-2xl">
+                  <div class="px-3 py-1.5 text-[10px] font-bold tracking-wider text-[#38BDF8] uppercase">
+                    Switch Season / Related Entry
+                  </div>
+                  <div class="max-h-80 space-y-0.5 overflow-y-auto">
+                    {#each seasonSwitcherOptions as opt (opt.id + opt.relationType)}
+                      {@const isSelected = opt.id === activeEpisodeSeasonId}
+                      <button
+                        type="button"
+                        onclick={() => selectEpisodeSeason(opt.id)}
+                        class="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors {isSelected
+                          ? 'bg-sky-900/65'
+                          : 'hover:bg-sky-900/45'}"
+                      >
+                        {#if opt.coverImage}
+                          <img
+                            src={opt.coverImage}
+                            alt={opt.title}
+                            referrerpolicy="no-referrer"
+                            class="h-10 w-7 shrink-0 rounded object-cover"
+                          />
+                        {/if}
+                        <div class="min-w-0 flex-1">
+                          <div class="flex items-center gap-2 text-[10px] font-bold text-[#22D3EE] uppercase">
+                            <span>{opt.relationType}</span>
+                            {#if opt.episodes}
+                              <span class="font-mono text-slate-400 tabular-nums">
+                                · {opt.episodes} eps
+                              </span>
+                            {:else if opt.format}
+                              <span class="font-mono text-slate-400">· {opt.format}</span>
+                            {/if}
+                          </div>
+                          <div class="truncate text-xs font-semibold text-white">{opt.title}</div>
+                        </div>
+                        {#if isSelected}
+                          <Check class="h-4 w-4 shrink-0 text-[#38BDF8]" />
+                        {/if}
+                      </button>
+                    {/each}
+                  </div>
+                </div>
+              {/if}
+            </div>
+          {/if}
+
+          {#if activeEpisodesList.length > 1}
+            <button
+              type="button"
+              onclick={() => (episodeSortAsc = !episodeSortAsc)}
+              class="inline-flex items-center gap-2 rounded-xl bg-[#0D1E42]/85 px-4 py-2 text-xs font-semibold text-white backdrop-blur-xl transition-colors hover:bg-[#163066] hover:text-[#38BDF8]"
+            >
+              <ArrowUpDown class="h-3.5 w-3.5 text-[#38BDF8]" />
+              <span>{episodeSortAsc ? 'Oldest First' : 'Newest First'}</span>
+            </button>
+          {/if}
+        </div>
+      </div>
+
+      {#if activeEpisodePlayer}
+        <div
+          id="detail-episodes-player"
+          class="mt-6 overflow-hidden rounded-3xl border border-cyan-300/35 bg-[#061026]/95 shadow-[0_24px_70px_rgba(2,10,30,0.88)]"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-sky-300/15 px-5 py-3.5">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2 text-[11px] font-bold tracking-wider text-emerald-300 uppercase">
+                <ShieldCheck class="h-3.5 w-3.5" />
+                <span>
+                  Playing In-Site · {activeEpisodePlayer.inSiteProvider || activeEpisodePlayer.site}
+                </span>
+                <span class="font-mono text-[#22D3EE]">· Episode {activeEpisodePlayer.epNum}</span>
+              </div>
+              <div class="mt-0.5 truncate text-sm font-semibold text-white">
+                {activeEpisodePlayer.title}
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={!activeEpisodePlayer.hasPrev}
+                onclick={() =>
+                  activeEpisodePlayer && playEpisodeInSite(activeEpisodePlayer.index - 1)}
+                class="inline-flex items-center gap-1 rounded-xl bg-[#0D1E42] px-3 py-2 text-xs font-semibold text-slate-200 transition-colors hover:bg-[#163066] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <ArrowLeft class="h-3.5 w-3.5" />
+                <span>Prev</span>
+              </button>
+              <button
+                type="button"
+                disabled={!activeEpisodePlayer.hasNext}
+                onclick={() =>
+                  activeEpisodePlayer && playEpisodeInSite(activeEpisodePlayer.index + 1)}
+                class="inline-flex items-center gap-1 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] px-3.5 py-2 text-xs font-bold text-white transition-transform hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <span>Next Episode</span>
+              </button>
+              <a
+                href={activeEpisodePlayer.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-flex items-center gap-1.5 rounded-xl bg-[#0D1E42] px-3 py-2 text-xs font-semibold text-[#38BDF8] transition-colors hover:bg-[#163066] hover:text-white"
+              >
+                <span>YouTube</span>
+                <ExternalLink class="h-3.5 w-3.5" />
+              </a>
+              <button
+                type="button"
+                onclick={() => (activeEpisodeIndex = null)}
+                aria-label="Close episode player"
+                class="inline-flex items-center gap-1 rounded-xl bg-[#0D1E42] px-3 py-2 text-xs font-semibold text-slate-300 transition-colors hover:bg-[#163066] hover:text-white"
+              >
+                <X class="h-3.5 w-3.5" />
+                <span>Close</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="relative aspect-[16/9] max-h-[600px] w-full bg-black">
+            {#key activeEpisodePlayer.inSiteEmbedUrl + '-' + activeEpisodePlayer.index}
+              <iframe
+                src={activeEpisodePlayer.inSiteEmbedUrl}
+                title={`${displayedSeasonTitle} — ${activeEpisodePlayer.title}`}
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                allowfullscreen
+                referrerpolicy="strict-origin-when-cross-origin"
+                class="h-full w-full border-0"
+              ></iframe>
+            {/key}
+          </div>
+        </div>
+      {/if}
+
+      {#if loadingSeasonEpisodes}
+        <div class="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+          {#each Array.from({ length: 8 }, (_, idx) => idx) as idx (idx)}
+            <div class="overflow-hidden rounded-2xl border border-sky-300/15 bg-[#09152E]/85">
+              <div class="aspect-[16/9] w-full animate-pulse bg-sky-300/10"></div>
+              <div class="space-y-2.5 p-4">
+                <div class="h-3 w-28 animate-pulse rounded bg-sky-300/15"></div>
+                <div class="h-4 w-5/6 animate-pulse rounded bg-sky-300/15"></div>
+                <div class="h-3 w-2/3 animate-pulse rounded bg-sky-300/10"></div>
+              </div>
+            </div>
+          {/each}
+        </div>
+      {:else if seasonEpisodesError}
+        <div class="mt-6 rounded-2xl border border-sky-300/15 bg-[#09152E]/85 p-8 text-center">
+          <p class="font-display text-lg font-bold text-white">
+            Unable to Load Episodes for {displayedSeasonTitle}
+          </p>
+          <p class="mt-1.5 text-xs text-slate-300/75">{seasonEpisodesError}</p>
+          <div class="mt-5 flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onclick={() => selectEpisodeSeason(activeEpisodeSeasonId, true)}
+              class="rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] px-5 py-2.5 text-xs font-bold tracking-wide text-white uppercase"
+            >
+              Retry Season
+            </button>
+            <button
+              type="button"
+              onclick={() => detail && selectEpisodeSeason(detail.id)}
+              class="rounded-xl bg-[#0D1E42]/85 px-5 py-2.5 text-xs font-bold tracking-wide text-slate-200 uppercase transition-colors hover:bg-[#163066] hover:text-white"
+            >
+              Back to {detail.title}
+            </button>
+          </div>
+        </div>
+      {:else if orderedStreamingEpisodes.length > 0}
+        <div class="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+          {#each orderedStreamingEpisodes as ep (`${activeEpisodeSeasonId}-${ep.epNum}-${ep.title}`)}
+            {@const isCurrentlyPlaying = activeEpisodeIndex === ep.originalIndex}
+            {#if ep.inSiteEmbedUrl}
+              <button
+                type="button"
+                onclick={() => playEpisodeInSite(ep.originalIndex)}
+                class="gpu-layer group flex flex-col overflow-hidden rounded-2xl border text-left transition-transform duration-200 ease-out hover:-translate-y-1 {isCurrentlyPlaying
+                  ? 'border-emerald-400/70 bg-[#0D2149] shadow-[0_0_28px_rgba(16,185,129,0.2)]'
+                  : 'border-sky-300/15 bg-[#09152E]/85 hover:border-emerald-300/55'}"
+              >
+                <div class="relative aspect-[16/9] w-full overflow-hidden bg-[#040814]">
+                  {#if ep.thumbnail}
+                    <img
+                      src={ep.thumbnail}
+                      alt={ep.title}
+                      loading="lazy"
+                      decoding="async"
+                      referrerpolicy="no-referrer"
+                      class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                    />
+                  {:else if displayedSeasonFallbackImage}
+                    <img
+                      src={displayedSeasonFallbackImage}
+                      alt={ep.title}
+                      loading="lazy"
+                      decoding="async"
+                      referrerpolicy="no-referrer"
+                      class="h-full w-full object-cover opacity-65 transition-transform duration-300 group-hover:scale-105"
+                    />
+                  {/if}
+
+                  <div class="absolute inset-0 bg-gradient-to-t from-[#040814]/85 via-transparent to-transparent"></div>
+
+                  <div class="absolute top-2.5 left-2.5 rounded-md bg-emerald-500/90 px-2 py-0.5 font-mono text-[10px] font-bold text-white uppercase shadow">
+                    {isCurrentlyPlaying ? 'Playing' : 'Free · In-Site'}
+                  </div>
+
+                  <div class="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+                    <span class="flex h-12 w-12 items-center justify-center rounded-full bg-gradient-to-r from-[#059669] to-[#06B6D4] text-white shadow-[0_8px_20px_rgba(16,185,129,0.45)]">
+                      <Play class="ml-0.5 h-5 w-5 fill-white" />
+                    </span>
+                  </div>
+
+                  <div class="absolute right-2.5 bottom-2.5 rounded-md bg-[#040814]/85 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-200 tabular-nums">
+                    {ep.runtime || displayedSeasonDuration
+                      ? `${ep.runtime || displayedSeasonDuration}m`
+                      : 'HD'}
+                  </div>
+                </div>
+
+                <div class="flex flex-1 flex-col justify-between p-4">
+                  <div>
+                    <div class="flex items-center justify-between gap-2 text-[11px] font-bold text-emerald-300 uppercase">
+                      <span>{ep.inSiteProvider || ep.site}</span>
+                      <span class="font-mono text-slate-400 tabular-nums">E{ep.epNum}</span>
+                    </div>
+                    <h3 class="mt-1.5 line-clamp-2 text-sm font-semibold text-white transition-colors group-hover:text-emerald-300">
+                      {ep.title}
+                    </h3>
+                    {#if ep.overview}
+                      <p class="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-slate-300/70">
+                        {ep.overview}
+                      </p>
+                    {/if}
+                  </div>
+                  <div class="mt-3 flex items-center justify-between text-[11px] text-slate-400">
+                    <span>Official Free Stream</span>
+                    <span class="inline-flex items-center gap-1 font-semibold text-emerald-300">
+                      <Play class="h-3 w-3 fill-emerald-300" />
+                      {isCurrentlyPlaying ? 'Now Playing' : 'Play Here'}
+                    </span>
+                  </div>
+                </div>
+              </button>
+            {:else}
+              <a
+                href={ep.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="gpu-layer group flex flex-col overflow-hidden rounded-2xl border border-sky-300/15 bg-[#09152E]/85 transition-transform duration-200 ease-out hover:-translate-y-1 hover:border-cyan-300/45"
+              >
+                <div class="relative aspect-[16/9] w-full overflow-hidden bg-[#040814]">
+                  {#if ep.thumbnail}
+                    <img
+                      src={ep.thumbnail}
+                      alt={ep.title}
+                      loading="lazy"
+                      decoding="async"
+                      referrerpolicy="no-referrer"
+                      class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                    />
+                  {:else if displayedSeasonFallbackImage}
+                    <img
+                      src={displayedSeasonFallbackImage}
+                      alt={ep.title}
+                      loading="lazy"
+                      decoding="async"
+                      referrerpolicy="no-referrer"
+                      class="h-full w-full object-cover opacity-65 transition-transform duration-300 group-hover:scale-105"
+                    />
+                  {/if}
+
+                  <div class="absolute inset-0 bg-gradient-to-t from-[#040814]/85 via-transparent to-transparent"></div>
+
+                  <div class="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+                    <span class="flex h-12 w-12 items-center justify-center rounded-full bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white shadow-[0_8px_20px_rgba(14,165,233,0.45)]">
+                      <Play class="ml-0.5 h-5 w-5 fill-white" />
+                    </span>
+                  </div>
+
+                  <div class="absolute right-2.5 bottom-2.5 rounded-md bg-[#040814]/85 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-200 tabular-nums">
+                    {ep.runtime || displayedSeasonDuration
+                      ? `${ep.runtime || displayedSeasonDuration}m`
+                      : 'HD'}
+                  </div>
+                </div>
+
+                <div class="flex flex-1 flex-col justify-between p-4">
+                  <div>
+                    <div class="flex items-center justify-between gap-2 text-[11px] font-bold text-[#38BDF8] uppercase">
+                      <span>{ep.site}</span>
+                      <span class="font-mono text-slate-400 tabular-nums">E{ep.epNum}</span>
+                    </div>
+                    <h3 class="mt-1.5 line-clamp-2 text-sm font-semibold text-white transition-colors group-hover:text-[#38BDF8]">
+                      {ep.title}
+                    </h3>
+                    {#if ep.overview}
+                      <p class="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-slate-300/70">
+                        {ep.overview}
+                      </p>
+                    {/if}
+                  </div>
+                  <div class="mt-3 flex items-center justify-between text-[11px] text-slate-400">
+                    <span>{ep.site === 'Episode Guide' ? 'Official Guide' : 'Subtitled'}</span>
+                    <span class="inline-flex items-center gap-1 text-[#22D3EE]">
+                      {ep.site === 'Episode Guide' ? 'Details' : 'Watch'}
+                      <ExternalLink class="h-3 w-3" />
+                    </span>
+                  </div>
+                </div>
+              </a>
+            {/if}
+          {/each}
+        </div>
+
+        {#if activeEpisodesList.length > 12}
+          <div class="mt-6 flex justify-center">
+            <button
+              type="button"
+              onclick={() => (showAllEpisodes = !showAllEpisodes)}
+              class="rounded-xl bg-[#0D1E42]/85 px-6 py-2.5 text-xs font-bold tracking-wide text-white uppercase transition-colors hover:bg-[#163066] hover:text-[#38BDF8]"
+            >
+              {showAllEpisodes
+                ? 'Show Fewer Episodes'
+                : `Show All ${activeEpisodesList.length} Episodes`}
+            </button>
+          </div>
+        {/if}
+      {:else}
+        <!-- Honest 100% Real Empty State when no episode guide is published yet -->
+        <div class="mt-6 flex flex-col items-start justify-between gap-6 rounded-2xl border border-sky-300/15 bg-[#09152E]/85 p-6 sm:flex-row sm:items-center">
+          <div class="flex items-center gap-4">
+            {#if displayedSeasonFallbackImage}
+              <img
+                src={displayedSeasonFallbackImage}
+                alt={displayedSeasonTitle}
+                loading="lazy"
+                decoding="async"
+                referrerpolicy="no-referrer"
+                class="h-20 w-14 shrink-0 rounded-xl object-cover"
+              />
+            {:else}
+              <div class="flex h-20 w-14 shrink-0 items-center justify-center rounded-xl bg-[#0D1E42]/80">
+                <Film class="h-6 w-6 text-[#38BDF8]" />
+              </div>
+            {/if}
+
+            <div>
+              <div class="text-[11px] font-bold tracking-wider text-[#22D3EE] uppercase">
+                {displayedSeasonFormat}
+                {#if displayedSeasonTotal}
+                  · {displayedSeasonTotal} Episodes Listed
+                {/if}
+                {#if displayedSeasonDuration}
+                  · {displayedSeasonDuration}m per ep
+                {/if}
+              </div>
+              <h3 class="mt-1 font-display text-lg font-bold text-white">
+                {displayedSeasonTitle}
+              </h3>
+              <p class="mt-1 max-w-xl text-xs leading-relaxed text-slate-300/75">
+                An individual episode guide with titles and thumbnails has not been published for this entry yet.
+              </p>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-3">
+            {#if activeEpisodeSeasonId !== detail.id}
+              <button
+                type="button"
+                onclick={() => onSelectAnimeId(activeEpisodeSeasonId)}
+                class="rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] px-4 py-2.5 text-xs font-bold text-white"
+              >
+                Open Full Series Page
+              </button>
+            {/if}
+          </div>
+        </div>
+      {/if}
+    </section>
+
+    <!-- 4. CHARACTERS, VOICE CAST, STAFF & FRANCHISE RELATIONS -->
+    <section class="mx-auto max-w-[1440px] px-6 pt-16 lg:px-10">
+      <div class="flex flex-wrap items-center justify-between gap-4 border-b border-sky-300/15 pb-4">
+        <div class="flex flex-wrap items-center gap-2">
+          {#each [
+            ['cast', `Characters & Cast (${detail.characters.length})`],
+            ['staff', `Production Staff (${detail.staff.length})`],
+            ['relations', `Related Seasons & Franchise (${detail.relations.length})`],
+          ] as [tabKey, tabLabel] (tabKey)}
+            <button
+              type="button"
+              onclick={() => (activeSubTab = tabKey as typeof activeSubTab)}
+              class="rounded-xl px-4 py-2 text-xs font-bold whitespace-nowrap transition-colors {activeSubTab ===
+              tabKey
+                ? 'bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white shadow-[0_6px_20px_rgba(14,165,233,0.35)]'
+                : 'bg-[#0D1E42]/80 text-slate-300/85 hover:bg-[#163066] hover:text-white'}"
+            >
+              {tabLabel}
+            </button>
+          {/each}
+        </div>
+
+        <span class="hidden items-center gap-1.5 text-xs text-slate-400 sm:inline-flex">
+          <Users class="h-3.5 w-3.5 text-[#38BDF8]" />
+          <span>Verified Production Credits</span>
+        </span>
+      </div>
+
+      <div class="mt-6">
+        {#if activeSubTab === 'cast'}
+          <div class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {#each detail.characters as ch (ch.characterId)}
+              <div class="flex items-center justify-between gap-3 rounded-2xl border border-sky-300/15 bg-[#09152E]/85 p-3.5 transition-colors hover:border-cyan-300/40">
+                <div class="flex items-center gap-3 min-w-0">
+                  {#if ch.characterImage}
+                    <img
+                      src={ch.characterImage}
+                      alt={ch.characterName}
+                      loading="lazy"
+                      decoding="async"
+                      referrerpolicy="no-referrer"
+                      class="h-14 w-11 shrink-0 rounded-xl object-cover"
+                    />
+                  {/if}
+                  <div class="min-w-0">
+                    <div class="truncate text-sm font-bold text-white">{ch.characterName}</div>
+                    <div class="mt-0.5 text-[11px] font-medium text-slate-400">{ch.role}</div>
+                  </div>
+                </div>
+
+                {#if ch.voiceActorName}
+                  <div class="flex items-center gap-2.5 text-right min-w-0">
+                    <div class="min-w-0">
+                      <div class="truncate text-xs font-semibold text-[#38BDF8]">
+                        {ch.voiceActorName}
+                      </div>
+                      {#if ch.voiceActorNative}
+                        <div class="truncate text-[10px] text-slate-400">
+                          {ch.voiceActorNative}
+                        </div>
+                      {/if}
+                    </div>
+                    {#if ch.voiceActorImage}
+                      <img
+                        src={ch.voiceActorImage}
+                        alt={ch.voiceActorName}
+                        loading="lazy"
+                        decoding="async"
+                        referrerpolicy="no-referrer"
+                        class="h-12 w-10 shrink-0 rounded-xl object-cover"
+                      />
+                    {/if}
+                  </div>
+                {/if}
+              </div>
+            {/each}
+          </div>
+        {:else if activeSubTab === 'staff'}
+          <div class="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+            {#each detail.staff as member (member.id + member.role)}
+              <div class="rounded-2xl border border-sky-300/15 bg-[#09152E]/85 p-4">
+                <div class="text-[11px] font-bold tracking-wider text-[#38BDF8] uppercase">
+                  {member.role}
+                </div>
+                <div class="mt-1 text-sm font-bold text-white">{member.name}</div>
+                {#if member.nativeName}
+                  <div class="mt-0.5 text-xs text-slate-400">{member.nativeName}</div>
+                {/if}
+              </div>
+            {/each}
+          </div>
+        {:else if activeSubTab === 'relations'}
+          {#if detail.relations.length === 0}
+            <div class="rounded-2xl border border-sky-300/15 bg-[#09152E]/85 p-10 text-center text-sm text-slate-300/75">
+              No related anime entries indexed for this title.
+            </div>
+          {:else}
+            <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {#each detail.relations as rel (rel.id + rel.relationType)}
+                <button
+                  type="button"
+                  onclick={() => onSelectAnimeId(rel.id)}
+                  class="group flex items-center gap-4 rounded-2xl border border-sky-300/15 bg-[#09152E]/85 p-3.5 text-left transition-colors hover:border-cyan-300/45 hover:bg-[#0D1E42]"
+                >
+                  {#if rel.coverImage}
+                    <img
+                      src={rel.coverImage}
+                      alt={rel.title}
+                      loading="lazy"
+                      decoding="async"
+                      referrerpolicy="no-referrer"
+                      class="h-20 w-14 shrink-0 rounded-xl object-cover transition-transform duration-200 group-hover:scale-105"
+                    />
+                  {/if}
+                  <div class="min-w-0 flex-1">
+                    <div class="text-[10px] font-bold tracking-wider text-[#22D3EE] uppercase">
+                      {rel.relationType}
+                    </div>
+                    <div class="mt-1 line-clamp-2 text-sm font-bold text-white group-hover:text-[#38BDF8]">
+                      {rel.title}
+                    </div>
+                    <div class="mt-1 text-[11px] text-slate-400">{rel.format ?? 'ANIME'}</div>
+                  </div>
+                </button>
+              {/each}
+            </div>
+          {/if}
+        {/if}
+    </div>
+  </section>
+
+  <!-- 5. CRUNCHYROLL-STYLE "MORE LIKE THIS" RECOMMENDATIONS SHELF -->
+  {#if detail.recommendations.length > 0}
+    <section class="mx-auto max-w-[1440px] px-6 pt-16 lg:px-10">
+      <div class="mb-6 flex items-end justify-between gap-4">
+        <div>
+          <h2 class="font-display text-2xl font-bold tracking-tight text-white">
+            More Like This
+          </h2>
+          <p class="mt-1 text-sm text-slate-300/70">
+            Highest-rated community recommendations paired with {detail.title}.
+          </p>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+        {#each detail.recommendations as rec (rec.id)}
+          <article class="group relative">
+            <div class="gpu-layer relative aspect-[2/3] w-full overflow-hidden rounded-2xl border border-sky-300/15 bg-[#09152E] shadow-[0_12px_28px_rgba(4,12,32,0.55)] transition-colors duration-150 group-hover:border-cyan-300/45">
+              <button
+                type="button"
+                onclick={() => onSelectAnimeId(rec.id)}
+                class="block h-full w-full text-left"
+              >
+                {#if rec.coverImage}
+                  <img
+                    src={rec.coverImage}
+                    alt={rec.title}
+                    loading="lazy"
+                    decoding="async"
+                    referrerpolicy="no-referrer"
+                    class="h-full w-full object-cover transition-transform duration-200 ease-out group-hover:scale-105"
+                  />
+                {:else}
+                  <div
+                    class="flex h-full w-full items-end p-3"
+                    style={`background: linear-gradient(135deg, ${rec.coverColor || '#1D4ED8'}, #061028);`}
+                  >
+                    <span class="font-display text-xs font-bold text-white">{rec.title}</span>
+                  </div>
+                {/if}
+
+                <!-- Sapphire Hover Synopsis Card (zero blur overhead) -->
+                <div class="pointer-events-none absolute inset-0 flex flex-col justify-between bg-[#061028]/92 p-3.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+                  <div>
+                    <div class="flex items-center justify-between text-[11px] font-bold text-[#38BDF8]">
+                      <span>{rec.format}</span>
+                      {#if rec.averageScore}
+                        <span class="tabular-nums">★ {(rec.averageScore / 20).toFixed(1)}</span>
+                      {/if}
+                    </div>
+                    <h3 class="mt-1.5 line-clamp-2 font-display text-sm leading-snug font-bold text-white">
+                      {rec.title}
+                    </h3>
+                    <p class="mt-2 line-clamp-4 text-[11px] leading-relaxed text-slate-200/80">
+                      {rec.description}
+                    </p>
+                  </div>
+                  <span class="text-[11px] font-bold tracking-wide text-[#22D3EE] uppercase">
+                    View Series →
+                  </span>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onclick={(e) => {
+                  e.stopPropagation();
+                  onToggleWatchlist(rec);
+                }}
+                aria-label={watchlistIds.has(rec.id)
+                  ? `Remove ${rec.title} from watchlist`
+                  : `Add ${rec.title} to watchlist`}
+                class="absolute top-2.5 right-2.5 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-[#040814]/85 text-white transition-colors hover:bg-[#0EA5E9]"
+              >
+                  {#if watchlistIds.has(rec.id)}
+                    <Check class="h-3.5 w-3.5 text-[#22D3EE]" />
+                  {:else}
+                    <Bookmark class="h-3.5 w-3.5" />
+                  {/if}
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onclick={() => onSelectAnimeId(rec.id)}
+                class="mt-2.5 block w-full text-left"
+              >
+                <div class="line-clamp-2 text-sm leading-snug font-semibold text-white transition-colors group-hover:text-[#38BDF8]">
+                  {rec.title}
+                </div>
+                <div class="mt-0.5 text-xs text-slate-400">
+                  {rec.format}
+                  {#if rec.averageScore}
+                    · ★ {(rec.averageScore / 20).toFixed(1)}
+                  {/if}
+                </div>
+              </button>
+            </article>
+          {/each}
+        </div>
+      </section>
+    {/if}
+  {/if}
+</div>

@@ -1,0 +1,179 @@
+<script lang="ts">
+  import { Download, Trash2, X } from 'lucide-svelte';
+  import { fade, fly } from 'svelte/transition';
+  import type { WatchStatus, WatchlistEntry } from '../../types/anilist';
+
+  interface Props {
+    open: boolean;
+    entries: WatchlistEntry[];
+    onClose: () => void;
+    onSelectAnimeId: (id: number) => void;
+    onUpdateStatus: (id: number, status: WatchStatus | null) => void;
+  }
+
+  let { open, entries, onClose, onSelectAnimeId, onUpdateStatus }: Props = $props();
+
+  let statusFilter = $state<'All' | WatchStatus>('All');
+
+  let filteredEntries = $derived(
+    entries.filter((item) => statusFilter === 'All' || item.status === statusFilter)
+  );
+
+  function exportWatchlist() {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      source: 'EnterXEra Anime',
+      items: entries,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'enterxera-watchlist.json';
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+</script>
+
+{#if open}
+  <div class="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label="Watchlist drawer">
+    <button
+      type="button"
+      transition:fade={{ duration: 150 }}
+      onclick={onClose}
+      aria-label="Close watchlist backdrop"
+      class="absolute inset-0 bg-[#02050E]/80 backdrop-blur-sm"
+    ></button>
+
+    <aside
+      transition:fly={{ x: 380, duration: 220 }}
+      class="relative z-10 flex h-full w-full max-w-md flex-col border-l border-sky-300/20 bg-[#081226]/90 shadow-2xl backdrop-blur-2xl"
+    >
+      <div class="flex items-center justify-between border-b border-sky-300/15 px-6 py-4">
+        <div>
+          <h2 class="font-display text-lg font-bold text-white">Your Watchlist</h2>
+          <p class="font-mono text-xs text-slate-400 tabular-nums">
+            {entries.length} {entries.length === 1 ? 'series' : 'series'} saved locally
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onclick={onClose}
+          aria-label="Close watchlist"
+          class="flex h-9 w-9 items-center justify-center rounded-xl bg-[#0D1E42] text-white transition-colors hover:bg-[#0EA5E9]"
+        >
+          <X class="h-4 w-4" />
+        </button>
+      </div>
+
+      <div class="flex items-center gap-1 border-b border-sky-300/15 px-6 py-3">
+        {#each ['All', 'Watching', 'Completed', 'Plan to Watch'] as tab (tab)}
+          <button
+            type="button"
+            onclick={() => (statusFilter = tab as typeof statusFilter)}
+            class="rounded-lg px-2.5 py-1 text-xs font-semibold whitespace-nowrap transition-colors {statusFilter ===
+            tab
+              ? 'bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white'
+              : 'text-slate-300/70 hover:text-white'}"
+          >
+            {tab === 'Plan to Watch' ? 'Queued' : tab}
+          </button>
+        {/each}
+      </div>
+
+      <div class="flex-1 overflow-y-auto px-6 py-4">
+        {#if filteredEntries.length === 0}
+          <div class="py-16 text-center">
+            <p class="font-display text-base font-bold text-white">Your Watchlist is empty</p>
+            <p class="mt-1.5 text-xs text-slate-400">
+              Bookmark any anime card to save it to your local queue.
+            </p>
+          </div>
+        {:else}
+          <ul class="divide-y divide-sky-300/10">
+            {#each filteredEntries as item (item.id)}
+              <li class="py-4">
+                <div class="flex items-start gap-3">
+                  <button
+                    type="button"
+                    onclick={() => {
+                      onSelectAnimeId(item.id);
+                      onClose();
+                    }}
+                    class="h-16 w-12 shrink-0 overflow-hidden rounded-lg bg-[#040814]"
+                  >
+                    {#if item.coverImage}
+                      <img
+                        src={item.coverImage}
+                        alt={item.title}
+                        referrerpolicy="no-referrer"
+                        class="h-full w-full object-cover"
+                      />
+                    {/if}
+                  </button>
+
+                  <div class="min-w-0 flex-1">
+                    <button
+                      type="button"
+                      onclick={() => {
+                        onSelectAnimeId(item.id);
+                        onClose();
+                      }}
+                      class="block truncate text-left font-display text-sm font-bold text-white hover:text-[#38BDF8]"
+                    >
+                      {item.title}
+                    </button>
+                    <div class="mt-0.5 font-mono text-xs text-slate-400 tabular-nums">
+                      {item.format}
+                      {#if item.averageScore}
+                        · ★ {(item.averageScore / 20).toFixed(1)}
+                      {/if}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onclick={() => onUpdateStatus(item.id, null)}
+                    aria-label={`Remove ${item.title} from watchlist`}
+                    class="p-1.5 text-slate-400 hover:text-[#38BDF8]"
+                  >
+                    <Trash2 class="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div class="mt-3 flex items-center gap-1.5">
+                  {#each ['Watching', 'Completed', 'Plan to Watch'] as st (st)}
+                    <button
+                      type="button"
+                      onclick={() => onUpdateStatus(item.id, st as WatchStatus)}
+                      class="rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors {item.status ===
+                      st
+                        ? 'bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white'
+                        : 'bg-[#0D1E42]/80 text-slate-300/80 hover:text-white'}"
+                    >
+                      {st === 'Plan to Watch' ? 'Queued' : st}
+                    </button>
+                  {/each}
+                </div>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
+
+      {#if entries.length > 0}
+        <div class="border-t border-sky-300/15 p-6">
+          <button
+            type="button"
+            onclick={exportWatchlist}
+            class="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] py-2.5 text-xs font-bold tracking-wide text-white uppercase transition-all hover:brightness-110"
+          >
+            <Download class="h-4 w-4" />
+            <span>Export Watchlist JSON</span>
+          </button>
+        </div>
+      {/if}
+    </aside>
+  </div>
+{/if}

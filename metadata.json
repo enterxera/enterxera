@@ -1,0 +1,6 @@
+{
+  "name": "EnterXEra Anime",
+  "description": "Curated anime metadata archive, seasonal broadcast index, and studio dossier platform built with Svelte 5, TypeScript, Tailwind CSS, and a Rust Cloudflare Workers API.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
