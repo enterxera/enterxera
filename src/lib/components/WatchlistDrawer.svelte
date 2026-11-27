@@ -71,7 +71,7 @@
           {#if !authStore.user}
             <button
               type="button"
-              onclick={() => void authStore.signIn()}
+              onclick={() => authStore.openAuthModal()}
               class="mt-1 text-[11px] font-semibold text-[#38BDF8] underline hover:text-white"
             >
               Sign in to sync across devices

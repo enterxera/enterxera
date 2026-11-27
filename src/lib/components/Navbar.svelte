@@ -195,8 +195,8 @@
           <button
             type="button"
             disabled={authStore.signingIn}
-            onclick={() => void authStore.signIn()}
-            class="inline-flex h-10 items-center gap-2 rounded-xl border border-sky-300/30 bg-[#0A1836]/90 px-3.5 text-xs font-bold text-white transition-colors hover:border-[#38BDF8] hover:bg-[#0D1F44] disabled:opacity-50"
+            onclick={() => authStore.openAuthModal()}
+            class="inline-flex h-10 items-center gap-2 rounded-xl border border-sky-300/30 bg-gradient-to-r from-[#0A1836]/95 to-[#0D214D]/95 px-4 text-xs font-bold text-white shadow-sm transition-all hover:border-[#38BDF8] hover:shadow-[0_0_20px_rgba(56,189,248,0.2)] disabled:opacity-50"
           >
             <LogIn class="h-4 w-4 text-[#38BDF8]" />
             <span class="hidden sm:inline">Sign In</span>

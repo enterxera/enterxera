@@ -12,6 +12,7 @@ class AuthStore {
   isAdmin = $state(false);
   signingIn = $state(false);
   authError = $state<string | null>(null);
+  authModalOpen = $state(false);
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -34,12 +35,22 @@ class AuthStore {
     }
   }
 
+  openAuthModal() {
+    this.authError = null;
+    this.authModalOpen = true;
+  }
+
+  closeAuthModal() {
+    this.authModalOpen = false;
+  }
+
   async signIn() {
     if (this.signingIn) return;
     this.signingIn = true;
     this.authError = null;
     try {
       await triggerGoogleSignInPrompt();
+      this.authModalOpen = false;
     } catch (err) {
       this.authError = err instanceof Error ? err.message : 'Unable to complete Google sign-in';
     } finally {

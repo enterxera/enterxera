@@ -184,7 +184,7 @@
         {:else}
           <button
             type="button"
-            onclick={() => void authStore.signIn()}
+            onclick={() => authStore.openAuthModal()}
             disabled={authStore.signingIn}
             class="inline-flex items-center gap-2 rounded-xl border border-sky-300/25 bg-[#0D1E42] px-4 py-2 text-xs font-bold tracking-wide text-[#38BDF8] uppercase transition-colors hover:bg-[#163066] hover:text-white disabled:opacity-60"
           >

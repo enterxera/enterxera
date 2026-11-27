@@ -310,7 +310,7 @@
         {:else}
           <button
             type="button"
-            onclick={() => void authStore.signIn()}
+            onclick={() => authStore.openAuthModal()}
             disabled={authStore.signingIn}
             class="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] px-4 py-2 text-xs font-bold tracking-wide text-white uppercase shadow-[0_8px_24px_rgba(14,165,233,0.3)] hover:brightness-110 disabled:opacity-60"
           >
@@ -563,7 +563,7 @@
           </p>
           <button
             type="button"
-            onclick={() => void authStore.signIn()}
+            onclick={() => authStore.openAuthModal()}
             class="mt-5 inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] px-5 py-2.5 text-xs font-bold tracking-wide text-white uppercase"
           >
             <span>Sign In with Google</span>
