@@ -4,7 +4,6 @@
   import AnimeCardShelf from './lib/components/AnimeCardShelf.svelte';
   import BrandLogo from './lib/components/BrandLogo.svelte';
   import CatalogSection from './lib/components/CatalogSection.svelte';
-  import CommunityStudio from './lib/components/CommunityStudio.svelte';
   import HeroSpotlight from './lib/components/HeroSpotlight.svelte';
   import Navbar from './lib/components/Navbar.svelte';
   import NewReleasesSection from './lib/components/NewReleasesSection.svelte';
@@ -65,7 +64,6 @@
     'browse',
     'calendar',
     'studios',
-    'community',
     'about',
     'privacy',
     'terms',
@@ -771,10 +769,6 @@
             onSelectAnimeId={openAnimeDetail}
           />
         </div>
-      {:else if activeView === 'community'}
-        <div class="pt-[102px] md:pt-14">
-          <CommunityStudio onSelectAnimeId={openAnimeDetail} />
-        </div>
       {:else if activeView === 'about' || activeView === 'privacy' || activeView === 'terms' || activeView === 'dmca' || activeView === 'contact'}
         <div class="pt-[102px] md:pt-16">
           <PolicyPages
@@ -850,11 +844,6 @@
               <li>
                 <button type="button" onclick={() => navigateToView('studios')} class="transition-colors hover:text-white">
                   Animation Studios
-                </button>
-              </li>
-              <li>
-                <button type="button" onclick={() => navigateToView('community')} class="transition-colors hover:text-white">
-                  Community Studio
                 </button>
               </li>
             </ul>

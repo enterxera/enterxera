@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Bookmark, LogIn, LogOut, Shield, User, Sparkles } from 'lucide-svelte';
+  import { Bookmark, LogIn, LogOut, Shield, User } from 'lucide-svelte';
   import BrandLogo from './BrandLogo.svelte';
   import GlobalSearch from './GlobalSearch.svelte';
   import { authStore } from '../stores/authStore.svelte';
@@ -20,7 +20,6 @@
     { view: 'browse', label: 'Browse' },
     { view: 'calendar', label: 'Calendar' },
     { view: 'studios', label: 'Studios' },
-    { view: 'community', label: 'Community' },
   ];
 
   let {
@@ -164,18 +163,6 @@
                     <span>Admin Access Granted</span>
                   </div>
                 {/if}
-
-                <button
-                  type="button"
-                  onclick={() => {
-                    userMenuOpen = false;
-                    onNavigateView('community');
-                  }}
-                  class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/5 hover:text-[#38BDF8]"
-                >
-                  <Sparkles class="h-4 w-4 text-[#38BDF8]" />
-                  <span>Community Studio &amp; Submissions</span>
-                </button>
 
                 <button
                   type="button"

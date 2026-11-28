@@ -9,7 +9,6 @@ import type {
   NewReleasesResponse,
   SeasonEpisodesResponse,
   StreamingEpisodeItem,
-  WikidataLookupItem,
 } from '../../types/anilist';
 import {
   ANILIST_ENDPOINT,
@@ -32,25 +31,15 @@ import { normalizeStreamingUrl } from '../shared/streamingHelpers';
 import type { D1DatabaseLike, R2BucketLike } from './cfTypes';
 import { verifyGoogleBearerToken } from './googleToken';
 import {
-  createOrSyncSubmission,
-  deleteCatalogEntry,
-  deleteMediaFromR2,
+  getAnimeMergedMapStats,
+  lookupMergedTmdbMapping,
+  resolveMergedTmdbTarget,
+} from './animeMergedMap';
+import {
   deleteReviewInD1,
-  fetchRemoteImageForR2,
-  getCatalogEntry,
-  getMediaFromR2,
   getStorageStatus,
-  listCatalogEntries,
   listReviewsForAnime,
-  listSubmissions,
-  moderateD1Submission,
-  normalizeEntryInput,
-  putMediaInR2,
-  sanitizeR2Key,
-  slugifyCatalogId,
-  saveCatalogEntry,
   upsertReviewInD1,
-  validateUploadMime,
 } from './storage';
 
 export interface ApiEnv {
@@ -642,7 +631,9 @@ async function fetchTmdbArtwork(
   imdbId?: string | null,
   romajiHint?: string | null,
   yearHint?: number | null,
-  waitUntil?: WaitUntilFn
+  waitUntil?: WaitUntilFn,
+  preferredMediaType?: 'tv' | 'movie' | null,
+  preferredSeasonNum?: number | null
 ): Promise<TmdbArtworkResult> {
   const empty: TmdbArtworkResult = {
     heroBackdrop: null,
@@ -657,11 +648,20 @@ async function fetchTmdbArtwork(
   );
   if (!hasCreds) return empty;
 
-  const seasonNum = extractSeasonNumber(titleHint, romajiHint);
-  const isSequel = isSeasonSequelOrPart(titleHint, romajiHint);
-  const mediaType = formatHint === 'MOVIE' ? 'movie' : 'tv';
+  const hasExplicitSeason =
+    typeof preferredSeasonNum === 'number' &&
+    Number.isInteger(preferredSeasonNum) &&
+    preferredSeasonNum >= 0;
+  const seasonNum = hasExplicitSeason
+    ? preferredSeasonNum
+    : extractSeasonNumber(titleHint, romajiHint);
+  const isSequel =
+    (hasExplicitSeason && preferredSeasonNum > 1) ||
+    isSeasonSequelOrPart(titleHint, romajiHint);
+  const mediaType: 'tv' | 'movie' =
+    preferredMediaType ?? (formatHint === 'MOVIE' ? 'movie' : 'tv');
 
-  const cacheKey = `tmdb_art_v3:${mediaType}:${tmdbIdRaw || imdbId || titleHint || romajiHint || ''}:s${seasonNum}:y${yearHint ?? ''}`;
+  const cacheKey = `tmdb_art_v4:${mediaType}:${tmdbIdRaw || imdbId || titleHint || romajiHint || ''}:s${seasonNum}:y${yearHint ?? ''}`;
   const cached = getCached<TmdbArtworkResult>(cacheKey);
   if (cached) return cached;
 
@@ -718,7 +718,7 @@ async function fetchTmdbArtwork(
   }
 
   const seasonImgs =
-    mediaType === 'tv' && seasonNum > 1
+    mediaType === 'tv' && (seasonNum > 1 || (hasExplicitSeason && seasonNum === 0))
       ? await fetchTmdbJson<{ posters?: TmdbImageAsset[] }>(
           `/tv/${tmdbId}/season/${seasonNum}/images?include_image_language=en,null`,
           env
@@ -1663,7 +1663,7 @@ async function fetchAniZipEnrichment(
   const hasTmdbKey = Boolean(
     env.TMDB_READ_ACCESS_TOKEN?.trim() || env.TMDB_API_KEY?.trim()
   );
-  const cacheKey = `anizip_mal_tmdb_v6:${malId}:${includeEpisodes ? 'full' : 'logo'}:s${seasonNum}:${isSequel ? 'seq' : 's1'}:${hasTmdbKey ? 'tmdb' : 'std'}:${lightweightBulkMode ? 'bulk' : 'detail'}`;
+  const cacheKey = `anizip_mal_tmdb_v7:${malId}:${includeEpisodes ? 'full' : 'logo'}:s${seasonNum}:${isSequel ? 'seq' : 's1'}:${hasTmdbKey ? 'tmdb' : 'std'}:${lightweightBulkMode ? 'bulk' : 'detail'}`;
   const cached = getCached<AniZipEnrichment>(cacheKey);
   if (cached) return cached;
 
@@ -1681,15 +1681,18 @@ async function fetchAniZipEnrichment(
   };
 
   try {
-    const { data, failedTransiently } = await fetchAniZipRaw(
-      malId,
-      includeEpisodes ? anilistIdHint : null
-    );
+    const [{ data, failedTransiently }, mergedMapping] = await Promise.all([
+      fetchAniZipRaw(malId, includeEpisodes ? anilistIdHint : null),
+      lookupMergedTmdbMapping(malId, anilistIdHint),
+    ]);
 
-    const tvdbId = data?.mappings?.thetvdb_id ?? null;
-    const imdbId = data?.mappings?.imdb_id ?? null;
-    const azTmdbId = data?.mappings?.themoviedb_id ?? null;
-    const mediaType = formatHint === 'MOVIE' ? 'movie' : 'tv';
+    const mergedTarget = resolveMergedTmdbTarget(mergedMapping, formatHint);
+    const tvdbId = mergedMapping?.tvdbId ?? data?.mappings?.thetvdb_id ?? null;
+    const imdbId = mergedMapping?.imdbId ?? data?.mappings?.imdb_id ?? null;
+    const primaryTmdbId = mergedTarget?.tmdbId ?? data?.mappings?.themoviedb_id ?? null;
+    const mediaType: 'tv' | 'movie' =
+      mergedTarget?.mediaType ?? (formatHint === 'MOVIE' ? 'movie' : 'tv');
+    const preferredMergedSeason = mergedTarget?.tmdbSeason ?? null;
 
     const tvdbFanart =
       data?.images?.find((img) => img.coverType === 'Fanart' && typeof img.url === 'string')
@@ -1704,18 +1707,20 @@ async function fetchAniZipEnrichment(
         : Promise.resolve<TvdbVerifiedLogos>({ english: [], nonEnglish: [] }),
       fetchTmdbArtwork(
         env,
-        azTmdbId,
+        primaryTmdbId,
         formatHint,
         titleHint,
         imdbId,
         romajiHint,
         startYearHint ?? null,
-        waitUntil
+        waitUntil,
+        mediaType,
+        preferredMergedSeason
       ),
       includeEpisodes && hasTmdbKey
         ? resolveTmdbId(
             env,
-            azTmdbId,
+            primaryTmdbId,
             mediaType,
             titleHint,
             imdbId,
@@ -1830,7 +1835,7 @@ async function fetchAniZipEnrichment(
         if (resolvedTmdbId === 0 && (formatHint === 'OVA' || formatHint === 'SPECIAL')) {
           const movieId = await resolveTmdbId(
             env,
-            azTmdbId,
+            mergedMapping?.tmdbMovieId ?? data?.mappings?.themoviedb_id ?? null,
             'movie',
             titleHint,
             imdbId,
@@ -1870,8 +1875,8 @@ async function fetchAniZipEnrichment(
         } else if (resolvedTmdbId > 0) {
           let tvInfo = await fetchTmdbTvDetails(resolvedTmdbId, env, waitUntil);
 
-          // If AniZip TMDB ID pointed to a wrong/missing TV record, retry via IMDB / title search
-          if (!tvInfo && azTmdbId) {
+          // If mapped TMDB ID pointed to a wrong/missing TV record, retry via IMDB / title search
+          if (!tvInfo && primaryTmdbId) {
             const searchId = await resolveTmdbId(
               env,
               null,
@@ -1889,10 +1894,11 @@ async function fetchAniZipEnrichment(
             }
           }
 
-          // OVA/SPECIAL fallback if AniZip/search ID was actually a TMDB movie
+          // OVA/SPECIAL fallback if mapped ID was actually a TMDB movie
           if (!tvInfo && (formatHint === 'OVA' || formatHint === 'SPECIAL')) {
+            const movieCandidateId = mergedMapping?.tmdbMovieId ?? resolvedTmdbId;
             const movieData = await fetchTmdbJson<TmdbMovieDetails>(
-              `/movie/${resolvedTmdbId}?language=en-US`,
+              `/movie/${movieCandidateId}?language=en-US`,
               env
             );
             if (movieData?.id) {
@@ -1915,13 +1921,24 @@ async function fetchAniZipEnrichment(
               : null);
 
           if (episodes.length === 0 && tvInfo) {
-            const inferredSeason = inferTmdbSeasonFromDate(
-              tvInfo,
-              startYearHint ?? null,
-              startMonthHint ?? null,
-              titleHint,
-              romajiHint
-            );
+            const hasValidMergedSeason =
+              preferredMergedSeason !== null &&
+              preferredMergedSeason >= 0 &&
+              (tvInfo.seasons ?? []).some(
+                (s) =>
+                  s.season_number === preferredMergedSeason &&
+                  (s.episode_count ?? 0) > 0
+              );
+
+            const inferredSeason = hasValidMergedSeason
+              ? preferredMergedSeason!
+              : inferTmdbSeasonFromDate(
+                  tvInfo,
+                  startYearHint ?? null,
+                  startMonthHint ?? null,
+                  titleHint,
+                  romajiHint
+                );
             const { seasonsList, singleSeasonOnly } = selectCandidateTmdbSeasons(
               tvInfo,
               azEntries,
@@ -1945,8 +1962,9 @@ async function fetchAniZipEnrichment(
               let lastMatchedSeq: { seasonNumber: number; nextEpisodeNumber: number } | null = null;
               for (const [key, azEp] of azEntries) {
                 const malEpNum = Number(key);
-                const sHint =
-                  typeof azEp.seasonNumber === 'number' && azEp.seasonNumber >= 0
+                const sHint = hasValidMergedSeason
+                  ? preferredMergedSeason!
+                  : typeof azEp.seasonNumber === 'number' && azEp.seasonNumber >= 0
                     ? azEp.seasonNumber
                     : inferredSeason;
                 const eHint =
@@ -2419,7 +2437,7 @@ async function resolveEpisodeStillAndTitle(
   isEpisodeStill: boolean;
   thumbnailSource: ReleaseThumbnailSource;
 }> {
-  const relCacheKey = `rel_ep_still_v3:${series.animeId}:${episodeNumber ?? 0}`;
+  const relCacheKey = `rel_ep_still_v4:${series.animeId}:${episodeNumber ?? 0}`;
   const cachedStill = getCached<{
     episodeTitle: string | null;
     episodeThumbnail: string | null;
@@ -2449,15 +2467,25 @@ async function resolveEpisodeStillAndTitle(
 
   const azCacheKey = `anizip_mal_ep_map_v4:${series.animeId}`;
   const cachedAz = getCached<AniZipEpisodeMapRecord>(azCacheKey);
-  const azMap = cachedAz
-    ? cachedAz
-    : consumeBudget(1)
-      ? await fetchAniZipEpisodeMap(series.animeId, waitUntil)
-      : {
-          tmdbId: null,
-          imdbId: null,
-          episodes: {},
-        };
+  const [azMap, mergedMapping] = await Promise.all([
+    cachedAz
+      ? Promise.resolve(cachedAz)
+      : consumeBudget(1)
+        ? fetchAniZipEpisodeMap(series.animeId, waitUntil)
+        : Promise.resolve({
+            tmdbId: null,
+            imdbId: null,
+            episodes: {},
+          } as AniZipEpisodeMapRecord),
+    lookupMergedTmdbMapping(series.animeId),
+  ]);
+
+  const mergedTarget = resolveMergedTmdbTarget(mergedMapping, series.format ?? 'TV');
+  const preferredTmdbId = mergedTarget?.tmdbId ?? azMap.tmdbId;
+  const preferredImdbId = mergedMapping?.imdbId ?? azMap.imdbId;
+  const preferredMediaType: 'tv' | 'movie' =
+    mergedTarget?.mediaType ?? (series.format === 'MOVIE' ? 'movie' : 'tv');
+  const preferredMergedSeason = mergedTarget?.tmdbSeason ?? null;
 
   let episodeTitle: string | null = null;
   let episodeThumbnail: string | null = null;
@@ -2496,17 +2524,18 @@ async function resolveEpisodeStillAndTitle(
     );
     if (allowNetworkEnrichment && hasTmdbCreds) {
       const isSequel =
+        (preferredMergedSeason !== null && preferredMergedSeason > 1) ||
         series.resolvedSeasonNum > 1 ||
         isSeasonSequelOrPart(series.title, series.romajiTitle);
-      const hasDirectTmdbId = Boolean(azMap.tmdbId && Number(azMap.tmdbId) > 0);
+      const hasDirectTmdbId = Boolean(preferredTmdbId && Number(preferredTmdbId) > 0);
       const tmdbId =
         hasDirectTmdbId || consumeBudget(2)
           ? await resolveTmdbId(
               env,
-              azMap.tmdbId,
-              series.format === 'MOVIE' ? 'movie' : 'tv',
+              preferredTmdbId,
+              preferredMediaType,
               series.title,
-              azMap.imdbId,
+              preferredImdbId,
               series.romajiTitle,
               false,
               series.seasonYear ?? null,
@@ -2515,7 +2544,7 @@ async function resolveEpisodeStillAndTitle(
           : 0;
 
       if (tmdbId > 0) {
-        if (series.format === 'MOVIE') {
+        if (preferredMediaType === 'movie') {
           if (consumeBudget(1)) {
             const movieData = await fetchTmdbJson<TmdbMovieDetails>(
               `/movie/${tmdbId}?language=en-US`,
@@ -2545,9 +2574,15 @@ async function resolveEpisodeStillAndTitle(
               .map((s) => s.season_number)
           );
 
-          // Compute exact season & episode offset from AniZip mapping + airDate overlap
-          let targetSeason =
-            typeof azEp?.seasonNumber === 'number' && azEp.seasonNumber >= 0
+          const hasValidMergedSeason =
+            preferredMergedSeason !== null &&
+            preferredMergedSeason >= 0 &&
+            (validSeasonSet.size === 0 || validSeasonSet.has(preferredMergedSeason));
+
+          // Compute exact season & episode offset from anime_merged.json + AniZip mapping + airDate overlap
+          let targetSeason = hasValidMergedSeason
+            ? preferredMergedSeason!
+            : typeof azEp?.seasonNumber === 'number' && azEp.seasonNumber >= 0
               ? azEp.seasonNumber
               : series.resolvedSeasonNum > 0
                 ? series.resolvedSeasonNum
@@ -2558,7 +2593,9 @@ async function resolveEpisodeStillAndTitle(
           if (!azEp) {
             const ep1 = azMap.episodes[1];
             if (ep1?.seasonNumber && ep1.seasonNumber > 0) {
-              targetSeason = ep1.seasonNumber;
+              if (!hasValidMergedSeason) {
+                targetSeason = ep1.seasonNumber;
+              }
               const offset = (ep1.episodeNumber ?? 1) - 1;
               if (offset > 0) {
                 targetEp = episodeNumber + offset;
@@ -2573,6 +2610,9 @@ async function resolveEpisodeStillAndTitle(
             }
           };
 
+          if (hasValidMergedSeason) {
+            addValidSeason(preferredMergedSeason!);
+          }
           addValidSeason(targetSeason);
           if (series.resolvedSeasonNum > 0) {
             addValidSeason(series.resolvedSeasonNum);
@@ -2626,7 +2666,11 @@ async function resolveEpisodeStillAndTitle(
             absHint: azEp?.absoluteEpisodeNumber ?? null,
             airDateHint: refAirDate,
             titleHint: episodeTitle,
-            inferredSeason: series.resolvedSeasonNum > 0 ? series.resolvedSeasonNum : targetSeason,
+            inferredSeason: hasValidMergedSeason
+              ? preferredMergedSeason!
+              : series.resolvedSeasonNum > 0
+                ? series.resolvedSeasonNum
+                : targetSeason,
             singleSeasonOnly,
             seriesStartDateHint: series.seasonYear ? `${series.seasonYear}-01-01` : null,
             isSequel,
@@ -3209,7 +3253,6 @@ export function buildSitemapXml(requestOrigin: string, env: ApiEnv = {}): string
     'browse',
     'calendar',
     'studios',
-    'community',
     'about',
     'privacy',
     'terms',
@@ -3223,207 +3266,6 @@ export function buildSitemapXml(requestOrigin: string, env: ApiEnv = {}): string
     )
     .join('\n');
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>`;
-}
-
-interface WikidataClaimValue {
-  mainsnak?: {
-    datavalue?: {
-      value?: unknown;
-    };
-  };
-}
-
-function getClaimStrings(claims: Record<string, WikidataClaimValue[]> | undefined, prop: string): string[] {
-  const list = claims?.[prop];
-  if (!Array.isArray(list)) return [];
-  const out: string[] = [];
-  for (const item of list) {
-    const val = item?.mainsnak?.datavalue?.value;
-    if (typeof val === 'string' && val.trim()) {
-      out.push(val.trim());
-    }
-  }
-  return out;
-}
-
-function getClaimEntityIds(claims: Record<string, WikidataClaimValue[]> | undefined, prop: string): string[] {
-  const list = claims?.[prop];
-  if (!Array.isArray(list)) return [];
-  const out: string[] = [];
-  for (const item of list) {
-    const val = item?.mainsnak?.datavalue?.value as { id?: string } | undefined;
-    if (val?.id && /^Q\d+$/.test(val.id)) {
-      out.push(val.id);
-    }
-  }
-  return out;
-}
-
-function getClaimNumber(claims: Record<string, WikidataClaimValue[]> | undefined, prop: string): number | null {
-  const list = claims?.[prop];
-  if (!Array.isArray(list) || list.length === 0) return null;
-  const val = list[0]?.mainsnak?.datavalue?.value as { amount?: string } | string | undefined;
-  const raw = typeof val === 'string' ? val : val?.amount;
-  if (!raw) return null;
-  const parsed = Number(raw.replace(/^\+/, ''));
-  return Number.isFinite(parsed) ? Math.trunc(parsed) : null;
-}
-
-function getClaimYear(claims: Record<string, WikidataClaimValue[]> | undefined, prop: string): number | null {
-  const list = claims?.[prop];
-  if (!Array.isArray(list) || list.length === 0) return null;
-  const val = list[0]?.mainsnak?.datavalue?.value as { time?: string } | undefined;
-  const match = val?.time?.match(/[+-]?(\d{4})/);
-  if (!match) return null;
-  const yr = Number(match[1]);
-  return Number.isInteger(yr) && yr >= 1950 && yr <= 2035 ? yr : null;
-}
-
-async function fetchWikidataAnimeLookup(queryText: string): Promise<WikidataLookupItem[]> {
-  const clean = queryText.trim();
-  if (clean.length < 2) return [];
-
-  const cacheKey = `wikidata_lookup_v1:${clean.toLowerCase()}`;
-  const cached = getCached<WikidataLookupItem[]>(cacheKey);
-  if (cached) return cached;
-
-  const searchUrl =
-    `https://www.wikidata.org/w/api.php?action=wbsearchentities` +
-    `&search=${encodeURIComponent(clean)}` +
-    `&language=en&uselang=en&type=item&limit=8&format=json`;
-
-  const searchRes = await fetch(searchUrl, {
-    headers: { 'User-Agent': WIKI_USER_AGENT, Accept: 'application/json' },
-    signal: AbortSignal.timeout(6500),
-  });
-  if (!searchRes.ok) {
-    throw new Error(`Wikidata search failed (HTTP ${searchRes.status})`);
-  }
-
-  const searchJson = (await searchRes.json()) as {
-    search?: Array<{ id: string; label?: string; description?: string }>;
-  };
-  const candidates = (searchJson.search ?? []).filter((c) => /^Q\d+$/.test(c.id));
-  if (candidates.length === 0) return [];
-
-  const qids = candidates.map((c) => c.id).join('|');
-  const entitiesUrl =
-    `https://www.wikidata.org/w/api.php?action=wbgetentities` +
-    `&ids=${encodeURIComponent(qids)}` +
-    `&props=labels|descriptions|claims&languages=en|ja&format=json`;
-
-  const entRes = await fetch(entitiesUrl, {
-    headers: { 'User-Agent': WIKI_USER_AGENT, Accept: 'application/json' },
-    signal: AbortSignal.timeout(7000),
-  });
-  if (!entRes.ok) {
-    throw new Error(`Wikidata entity lookup failed (HTTP ${entRes.status})`);
-  }
-
-  const entJson = (await entRes.json()) as {
-    entities?: Record<
-      string,
-      {
-        id: string;
-        labels?: Record<string, { value: string }>;
-        descriptions?: Record<string, { value: string }>;
-        claims?: Record<string, WikidataClaimValue[]>;
-      }
-    >;
-  };
-
-  const studioQids = new Set<string>();
-  for (const cand of candidates) {
-    const entity = entJson.entities?.[cand.id];
-    if (!entity?.claims) continue;
-    for (const sQid of [
-      ...getClaimEntityIds(entity.claims, 'P272'),
-      ...getClaimEntityIds(entity.claims, 'P178'),
-    ]) {
-      studioQids.add(sQid);
-    }
-  }
-
-  const studioNameMap = new Map<string, string>();
-  const studioQidList = [...studioQids].slice(0, 20);
-  if (studioQidList.length > 0) {
-    try {
-      const studioRes = await fetch(
-        `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(
-          studioQidList.join('|')
-        )}&props=labels&languages=en|ja&format=json`,
-        {
-          headers: { 'User-Agent': WIKI_USER_AGENT, Accept: 'application/json' },
-          signal: AbortSignal.timeout(5000),
-        }
-      );
-      if (studioRes.ok) {
-        const studioJson = (await studioRes.json()) as {
-          entities?: Record<string, { labels?: Record<string, { value: string }> }>;
-        };
-        for (const [sqid, sEnt] of Object.entries(studioJson.entities ?? {})) {
-          const label = sEnt.labels?.en?.value || sEnt.labels?.ja?.value;
-          if (label) studioNameMap.set(sqid, label);
-        }
-      }
-    } catch {
-      // Studio label lookup is supplemental
-    }
-  }
-
-  const items: WikidataLookupItem[] = [];
-  for (const cand of candidates) {
-    const ent = entJson.entities?.[cand.id];
-    if (!ent) continue;
-
-    const claims = ent.claims;
-    const malRaw = getClaimStrings(claims, 'P4086')[0];
-    const malId = malRaw && /^\d+$/.test(malRaw) ? Number(malRaw) : 0;
-    const officialSites = getClaimStrings(claims, 'P856').filter((u) => /^https?:\/\//i.test(u));
-    const officialSiteUrl =
-      officialSites.find((u) => !/twitter\.com|x\.com|facebook\.com/i.test(u)) ??
-      officialSites[0] ??
-      '';
-    const seasonYear = getClaimYear(claims, 'P580') ?? getClaimYear(claims, 'P577');
-    const episodes = getClaimNumber(claims, 'P1113');
-    const imgFile = getClaimStrings(claims, 'P18')[0] ?? getClaimStrings(claims, 'P154')[0] ?? '';
-    const wikimediaImage = imgFile
-      ? `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(
-          imgFile.replace(/ /g, '_')
-        )}?width=800`
-      : '';
-
-    const studioIds = [
-      ...getClaimEntityIds(claims, 'P272'),
-      ...getClaimEntityIds(claims, 'P178'),
-    ];
-    const studios = [...new Set(studioIds.map((id) => studioNameMap.get(id)).filter(Boolean))] as string[];
-
-    const title = ent.labels?.en?.value || cand.label || ent.labels?.ja?.value || cand.id;
-    const nativeTitle = ent.labels?.ja?.value || '';
-    const description = ent.descriptions?.en?.value || cand.description || '';
-
-    items.push({
-      wikidataQid: cand.id,
-      title,
-      nativeTitle,
-      description,
-      malId,
-      seasonYear,
-      episodes,
-      officialSiteUrl,
-      studios: studios.slice(0, 6),
-      wikimediaImage,
-    });
-  }
-
-  items.sort((a, b) => {
-    const aScore = (a.malId > 0 ? 40 : 0) + (/anime|animated|television|film|manga/i.test(a.description) ? 20 : 0);
-    const bScore = (b.malId > 0 ? 40 : 0) + (/anime|animated|television|film|manga/i.test(b.description) ? 20 : 0);
-    return bScore - aScore;
-  });
-
-  return setCached(cacheKey, items, 30 * 60 * 1000);
 }
 
 async function fetchOfficialEpisodeReleases(
@@ -3724,6 +3566,15 @@ async function handleApiRequestInner(
         malEndpoint: MAL_API_BASE,
         upstream: ANILIST_ENDPOINT,
         status: 'operational',
+        manualCommunityUploads: 'disabled',
+        catalogSources: [
+          'myanimelist-v2',
+          'anilist-graphql',
+          'tmdb-v3',
+          'animeschedule-v3',
+          'anime_merged.json',
+        ],
+        animeMergedMappings: getAnimeMergedMapStats(),
         envConfigured: {
           malClientId: hasMalClientId,
           animeScheduleToken: Boolean(env.ANIMESCHEDULE_API_TOKEN?.trim()),
@@ -4694,7 +4545,7 @@ async function handleApiRequestInner(
           try {
             const alreadyCached = Boolean(
               getCached(`anizip_mal_ep_map_v4:${item.animeId}`) ||
-                getCached(`rel_ep_still_v3:${item.animeId}:${item.episodeNumber ?? 0}`)
+                getCached(`rel_ep_still_v4:${item.animeId}:${item.episodeNumber ?? 0}`)
             );
             let allowFetch = alreadyCached;
             if (!allowFetch && enrichedSeriesBudget.size < 6) {
@@ -4949,22 +4800,25 @@ async function handleApiRequestInner(
     }
   }
 
-  // /api/wikidata/lookup (CC0 public-domain Wikidata anime lookup for independent catalog entries)
-  if (pathname === '/api/wikidata/lookup') {
-    const q = (params.get('q') ?? '').trim();
-    if (q.length < 2) {
-      return jsonResponse({ query: q, source: 'wikidata-cc0', items: [] });
-    }
-    try {
-      const items = await fetchWikidataAnimeLookup(q);
-      return jsonResponse({ query: q, source: 'wikidata-cc0', items }, 200, edgeCacheHeaders(600, 1800, 3600));
-    } catch (err) {
-      return jsonResponse(
-        { error: err instanceof Error ? err.message : 'Wikidata lookup failed', items: [] },
-        502,
-        { 'Cache-Control': 'no-store' }
-      );
-    }
+  // Manual community catalog, Wikidata lookup, and submission moderation routes are disabled.
+  // Metadata is sourced exclusively from MyAnimeList, AniList, and TMDB APIs (+ anime_merged.json mappings).
+  if (
+    pathname === '/api/wikidata/lookup' ||
+    pathname === '/api/catalog' ||
+    pathname === '/api/catalog/export.json' ||
+    pathname.startsWith('/api/catalog/') ||
+    pathname === '/api/submissions' ||
+    pathname.startsWith('/api/submissions/')
+  ) {
+    return jsonResponse(
+      {
+        error:
+          'Manual community catalog uploads and submissions have been discontinued. Anime metadata is sourced directly from MyAnimeList, AniList, and TMDB APIs.',
+        code: 'MANUAL_UPLOADS_DISABLED',
+      },
+      410,
+      { 'Cache-Control': 'no-store' }
+    );
   }
 
   // GET /api/storage/status (D1 & R2 backend status)
@@ -4981,22 +4835,6 @@ async function handleApiRequestInner(
     }
   }
 
-  // GET /api/catalog/export.json (Full independent D1 catalog JSON export)
-  if (pathname === '/api/catalog/export.json' && request.method === 'GET') {
-    const items = await listCatalogEntries(env, { limit: 200 });
-    return jsonResponse(
-      {
-        schema: 'enterxera-independent-catalog/v1',
-        exportedAt: new Date().toISOString(),
-        license: 'Metadata facts sourced from Wikidata CC0; editorial synopses © EnterXEra Contributors',
-        count: items.length,
-        items,
-      },
-      200,
-      { 'Cache-Control': 'public, max-age=60' }
-    );
-  }
-
   // GET /api/auth/config (Runtime public Google OAuth Client ID for browser GIS)
   if (pathname === '/api/auth/config' && request.method === 'GET') {
     return jsonResponse(
@@ -5006,203 +4844,6 @@ async function handleApiRequestInner(
       200,
       { 'Cache-Control': 'no-store' }
     );
-  }
-
-  // GET /api/catalog & POST /api/catalog (Independent Anime Metadata Archive in D1)
-  if (pathname === '/api/catalog' && request.method === 'GET') {
-    const q = (params.get('q') ?? '').trim();
-    const format = (params.get('format') ?? '').trim();
-    const yearParam = Number(params.get('year'));
-    const limitParam = Number(params.get('limit'));
-    const items = await listCatalogEntries(env, {
-      q,
-      format,
-      year: Number.isInteger(yearParam) ? yearParam : undefined,
-      limit: Number.isFinite(limitParam) && limitParam > 0 ? limitParam : 100,
-    });
-    return jsonResponse(
-      {
-        backend: env.DB ? 'cloudflare-d1' : 'node-local-d1',
-        count: items.length,
-        items,
-      },
-      200,
-      { 'Cache-Control': 'no-store' }
-    );
-  }
-
-  if (pathname === '/api/catalog' && request.method === 'POST') {
-    const reqOrigin = request.headers.get('origin');
-    const authUser = await verifyGoogleBearerToken(request, env);
-    if (!authUser || !authUser.emailVerified) {
-      return privateJsonResponse({ error: 'Verified sign-in required.' }, 401, reqOrigin);
-    }
-    if (!authUser.isAdmin) {
-      return privateJsonResponse(
-        { error: 'Admin privileges required for direct catalog publishing.' },
-        403,
-        reqOrigin
-      );
-    }
-
-    let rawBody: Record<string, unknown>;
-    try {
-      rawBody = (await request.json()) as Record<string, unknown>;
-    } catch {
-      return privateJsonResponse({ error: 'Invalid JSON payload.' }, 400, reqOrigin);
-    }
-
-    try {
-      const normalized = normalizeEntryInput(rawBody);
-      const existingId =
-        typeof rawBody.id === 'string' && /^[a-z0-9_-]{1,128}$/.test(rawBody.id.trim())
-          ? rawBody.id.trim()
-          : '';
-      const entryId = existingId || slugifyCatalogId(normalized.title, normalized.malId);
-      const now = Date.now();
-      const saved = await saveCatalogEntry(env, {
-        id: entryId,
-        slug: entryId,
-        ...normalized,
-        submittedByUid: authUser.uid,
-        approvedByUid: authUser.uid,
-        createdAtMs: now,
-        updatedAtMs: now,
-      });
-      return privateJsonResponse({ ok: true, item: saved }, 200, reqOrigin);
-    } catch (err) {
-      return privateJsonResponse(
-        { error: err instanceof Error ? err.message : 'Unable to save catalog entry.' },
-        400,
-        reqOrigin
-      );
-    }
-  }
-
-  // GET /api/catalog/:id & DELETE /api/catalog/:id
-  const catalogItemMatch = pathname.match(/^\/api\/catalog\/([a-zA-Z0-9_-]{1,128})$/);
-  if (catalogItemMatch) {
-    const idOrSlug = catalogItemMatch[1];
-    if (request.method === 'GET') {
-      const item = await getCatalogEntry(env, idOrSlug);
-      if (!item) {
-        return jsonResponse({ error: 'Catalog entry not found' }, 404, { 'Cache-Control': 'no-store' });
-      }
-      return jsonResponse({ item }, 200, { 'Cache-Control': 'no-store' });
-    }
-    if (request.method === 'DELETE') {
-      const reqOrigin = request.headers.get('origin');
-      const authUser = await verifyGoogleBearerToken(request, env);
-      if (!authUser || !authUser.emailVerified) {
-        return privateJsonResponse({ error: 'Verified sign-in required.' }, 401, reqOrigin);
-      }
-      if (!authUser.isAdmin) {
-        return privateJsonResponse({ error: 'Admin privileges required.' }, 403, reqOrigin);
-      }
-      const deleted = await deleteCatalogEntry(env, idOrSlug);
-      return privateJsonResponse({ ok: true, deleted }, 200, reqOrigin);
-    }
-  }
-
-  // GET /api/submissions & POST /api/submissions (D1 Moderation Queue)
-  if (pathname === '/api/submissions' && request.method === 'GET') {
-    const reqOrigin = request.headers.get('origin');
-    const authUser = await verifyGoogleBearerToken(request, env);
-    if (!authUser || !authUser.emailVerified) {
-      return privateJsonResponse({ error: 'Verified sign-in required.' }, 401, reqOrigin);
-    }
-    const scopeAll = params.get('scope') === 'all' && authUser.isAdmin;
-    const items = await listSubmissions(env, {
-      uid: authUser.uid,
-      isAdmin: scopeAll,
-    });
-    return privateJsonResponse({ items }, 200, reqOrigin);
-  }
-
-  if (pathname === '/api/submissions' && request.method === 'POST') {
-    const reqOrigin = request.headers.get('origin');
-    const authUser = await verifyGoogleBearerToken(request, env);
-    if (!authUser || !authUser.emailVerified) {
-      return privateJsonResponse({ error: 'Verified sign-in required.' }, 401, reqOrigin);
-    }
-
-    let rawBody: Record<string, unknown>;
-    try {
-      rawBody = (await request.json()) as Record<string, unknown>;
-    } catch {
-      return privateJsonResponse({ error: 'Invalid JSON payload.' }, 400, reqOrigin);
-    }
-
-    try {
-      const normalized = normalizeEntryInput(rawBody);
-      const subId =
-        typeof rawBody.id === 'string' && /^sub_[a-zA-Z0-9_-]{4,80}$/.test(rawBody.id.trim())
-          ? rawBody.id.trim()
-          : `sub_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-      const targetEntryId =
-        typeof rawBody.targetEntryId === 'string'
-          ? rawBody.targetEntryId.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128)
-          : '';
-      const now = Date.now();
-      const saved = await createOrSyncSubmission(env, {
-        id: subId,
-        targetEntryId,
-        ...normalized,
-        submitterUid: authUser.uid,
-        submitterName: authUser.displayName || 'Member',
-        moderationStatus: 'pending',
-        moderationNote: '',
-        createdAtMs: now,
-        updatedAtMs: now,
-      });
-      return privateJsonResponse({ ok: true, item: saved }, 201, reqOrigin);
-    } catch (err) {
-      return privateJsonResponse(
-        { error: err instanceof Error ? err.message : 'Unable to save submission.' },
-        400,
-        reqOrigin
-      );
-    }
-  }
-
-  // POST /api/submissions/:id/moderate
-  const moderateMatch = pathname.match(/^\/api\/submissions\/([a-zA-Z0-9_-]{1,128})\/moderate$/);
-  if (moderateMatch && request.method === 'POST') {
-    const reqOrigin = request.headers.get('origin');
-    const authUser = await verifyGoogleBearerToken(request, env);
-    if (!authUser || !authUser.emailVerified) {
-      return privateJsonResponse({ error: 'Verified sign-in required.' }, 401, reqOrigin);
-    }
-    if (!authUser.isAdmin) {
-      return privateJsonResponse({ error: 'Admin privileges required.' }, 403, reqOrigin);
-    }
-
-    let rawBody: Record<string, unknown>;
-    try {
-      rawBody = (await request.json()) as Record<string, unknown>;
-    } catch {
-      return privateJsonResponse({ error: 'Invalid JSON payload.' }, 400, reqOrigin);
-    }
-
-    const decision = rawBody.decision === 'rejected' ? 'rejected' : 'approved';
-    const note = typeof rawBody.note === 'string' ? rawBody.note : '';
-    const fallbackSub =
-      rawBody.submission && typeof rawBody.submission === 'object'
-        ? (rawBody.submission as Parameters<typeof moderateD1Submission>[5])
-        : undefined;
-
-    const result = await moderateD1Submission(
-      env,
-      moderateMatch[1],
-      authUser.uid,
-      decision,
-      note,
-      fallbackSub
-    );
-    if (!result) {
-      return privateJsonResponse({ error: 'Submission not found in D1.' }, 404, reqOrigin);
-    }
-    return privateJsonResponse({ ok: true, ...result }, 200, reqOrigin);
   }
 
   // GET /api/reviews?animeId=..., POST /api/reviews, DELETE /api/reviews/:id
@@ -5277,146 +4918,17 @@ async function handleApiRequestInner(
     return privateJsonResponse({ ok: true }, 200, reqOrigin);
   }
 
-  // POST /api/media/upload (Store uploaded image OR ingest remote HTTPS image into R2 + index in D1)
-  if (pathname === '/api/media/upload' && request.method === 'POST') {
-    const reqOrigin = request.headers.get('origin');
-    const authUser = await verifyGoogleBearerToken(request, env);
-    if (!authUser || !authUser.emailVerified) {
-      return privateJsonResponse({ error: 'Verified sign-in required to upload media to R2.' }, 401, reqOrigin);
-    }
-
-    const contentTypeHeader = (request.headers.get('content-type') || '').toLowerCase();
-
-    try {
-      let assetKind: 'poster' | 'banner' | 'avatar' = 'poster';
-      let slugPart = 'anime';
-      let entryId = '';
-      let sourceUrl = '';
-      let contentType = 'image/webp';
-      let ext = 'webp';
-      let bytes: Uint8Array;
-
-      if (contentTypeHeader.includes('multipart/form-data')) {
-        const form = await request.formData();
-        const fileVal = form.get('file');
-        const kindVal = String(form.get('kind') ?? 'poster').toLowerCase();
-        assetKind = kindVal === 'banner' ? 'banner' : kindVal === 'avatar' ? 'avatar' : 'poster';
-        slugPart = String(form.get('slug') ?? 'anime')
-          .toLowerCase()
-          .replace(/[^a-z0-9-]+/g, '-')
-          .replace(/^-+|-+$/g, '')
-          .slice(0, 60) || 'anime';
-        entryId = String(form.get('entryId') ?? '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
-
-        if (!fileVal || typeof fileVal === 'string') {
-          return privateJsonResponse({ error: 'Image file field is required.' }, 400, reqOrigin);
-        }
-
-        const fileObj = fileVal as File;
-        ext = validateUploadMime(fileObj.type || '', fileObj.size || 0);
-        contentType = fileObj.type.toLowerCase() === 'image/jpg' ? 'image/jpeg' : fileObj.type.toLowerCase();
-        bytes = new Uint8Array(await fileObj.arrayBuffer());
-      } else {
-        const rawBody = (await request.json()) as Record<string, unknown>;
-        const kindVal = String(rawBody.kind ?? 'poster').toLowerCase();
-        assetKind = kindVal === 'banner' ? 'banner' : kindVal === 'avatar' ? 'avatar' : 'poster';
-        slugPart = String(rawBody.slug ?? 'anime')
-          .toLowerCase()
-          .replace(/[^a-z0-9-]+/g, '-')
-          .replace(/^-+|-+$/g, '')
-          .slice(0, 60) || 'anime';
-        entryId = String(rawBody.entryId ?? '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
-        sourceUrl = typeof rawBody.sourceUrl === 'string' ? rawBody.sourceUrl.trim() : '';
-        if (!sourceUrl) {
-          return privateJsonResponse({ error: 'Provide either a multipart file or sourceUrl.' }, 400, reqOrigin);
-        }
-        const remote = await fetchRemoteImageForR2(sourceUrl);
-        contentType = remote.contentType;
-        ext = remote.ext;
-        bytes = remote.bytes;
-      }
-
-      const folder = assetKind === 'banner' ? 'banners' : assetKind === 'avatar' ? 'avatars' : 'posters';
-      const uniqueId = crypto.randomUUID().slice(0, 8);
-      const r2Key = `${folder}/${slugPart}-${uniqueId}.${ext}`;
-
-      const record = await putMediaInR2(env, {
-        key: r2Key,
-        bytes,
-        contentType,
-        assetKind,
-        entryId,
-        uploadedByUid: authUser.uid,
-        sourceUrl,
-      });
-
-      return privateJsonResponse(
-        {
-          ok: true,
-          key: record.r2Key,
-          url: `/api/media/${record.r2Key}`,
-          contentType: record.contentType,
-          size: record.sizeBytes,
-          r2Backend: env.MEDIA_BUCKET ? 'cloudflare-r2' : 'node-local-r2',
-        },
-        201,
-        reqOrigin
-      );
-    } catch (err) {
-      return privateJsonResponse(
-        { error: err instanceof Error ? err.message : 'R2 media upload failed.' },
-        400,
-        reqOrigin
-      );
-    }
-  }
-
-  // GET /api/media/* & DELETE /api/media/* (Serve or delete R2 object)
-  if (pathname.startsWith('/api/media/')) {
-    const rawKey = pathname.slice('/api/media/'.length);
-    const cleanKey = sanitizeR2Key(rawKey);
-    if (!cleanKey) {
-      return new Response(null, { status: 400 });
-    }
-
-    if (request.method === 'GET') {
-      const obj = await getMediaFromR2(env, cleanKey);
-      if (!obj) {
-        return new Response(null, { status: 404, headers: { 'Cache-Control': 'no-store' } });
-      }
-      const resHeaders: Record<string, string> = {
-        'Content-Type': obj.contentType,
-        'Content-Length': String(obj.bytes.byteLength),
-        'Cache-Control': 'public, max-age=31536000, immutable',
-        'X-Content-Type-Options': 'nosniff',
-        'Access-Control-Allow-Origin': '*',
-      };
-      if (obj.etag) {
-        resHeaders['ETag'] = obj.etag;
-      }
-      return new Response(obj.bytes.slice().buffer, {
-        status: 200,
-        headers: resHeaders,
-      });
-    }
-
-    if (request.method === 'DELETE') {
-      const reqOrigin = request.headers.get('origin');
-      const authUser = await verifyGoogleBearerToken(request, env);
-      if (!authUser || !authUser.emailVerified) {
-        return privateJsonResponse({ error: 'Verified sign-in required.' }, 401, reqOrigin);
-      }
-      try {
-        const deleted = await deleteMediaFromR2(env, cleanKey, authUser.uid, authUser.isAdmin);
-        return privateJsonResponse({ ok: true, deleted }, 200, reqOrigin);
-      } catch (err) {
-        return privateJsonResponse(
-          { error: err instanceof Error ? err.message : 'Unable to delete media.' },
-          403,
-          reqOrigin
-        );
-      }
-    }
+  // Manual media uploads are discontinued; artwork/stills are sourced from MAL, AniList, and TMDB APIs.
+  if (pathname === '/api/media/upload' || pathname.startsWith('/api/media/')) {
+    return jsonResponse(
+      {
+        error:
+          'Manual media uploads have been discontinued. Artwork and episode stills are sourced directly from MyAnimeList, AniList, and TMDB.',
+        code: 'MANUAL_UPLOADS_DISABLED',
+      },
+      410,
+      { 'Cache-Control': 'no-store' }
+    );
   }
 
   return jsonResponse({ error: 'API route not found' }, 404, { 'Cache-Control': 'no-store' });

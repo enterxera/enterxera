@@ -6,7 +6,6 @@ export type AppView =
   | 'browse'
   | 'calendar'
   | 'studios'
-  | 'community'
   | 'about'
   | 'privacy'
   | 'terms'
