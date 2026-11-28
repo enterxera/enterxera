@@ -2357,7 +2357,7 @@ async function backfillMissingEpisodeStills(
   const initialMissing = findMissingAiredEpisodeNumbers(detail);
   if (initialMissing.length === 0) return null;
 
-  const cooldownKey = `stills_backfill_v1:${malId}`;
+  const cooldownKey = `stills_backfill_v2:${malId}`;
   const recentCheck = readSwrCache<{ checkedAt: number }>(
     cooldownKey,
     STILL_BACKFILL_COOLDOWN_MS
@@ -2381,6 +2381,8 @@ async function backfillMissingEpisodeStills(
   const task = (async (): Promise<AnimeDetail | null> => {
     let workingEpisodes = [...(detail.streamingEpisodes ?? [])];
     let totalRecovered = 0;
+    let totalFetchedSeasons = 0;
+    let hadHttpOk = false;
 
     for (let pass = 0; pass < 2; pass++) {
       const remainingMissing = findMissingAiredEpisodeNumbers({
@@ -2399,6 +2401,7 @@ async function backfillMissingEpisodeStills(
             runtime?: number | null;
           }
         >;
+        fetchedSeasons?: number;
         pendingSeasons?: number;
       }
       let resData: MissingStillsResponse | null = null;
@@ -2420,11 +2423,13 @@ async function backfillMissingEpisodeStills(
           }),
         });
         if (!res.ok) break;
+        hadHttpOk = true;
         resData = (await res.json()) as MissingStillsResponse;
       } catch {
         break;
       }
 
+      totalFetchedSeasons += resData?.fetchedSeasons ?? 0;
       const recoveredMap = resData?.recovered ?? {};
       let passRecovered = 0;
 
@@ -2452,7 +2457,9 @@ async function backfillMissingEpisodeStills(
       }
     }
 
-    writeSwrCache(cooldownKey, { checkedAt: Date.now() });
+    if (hadHttpOk && (totalRecovered > 0 || totalFetchedSeasons > 0)) {
+      writeSwrCache(cooldownKey, { checkedAt: Date.now() });
+    }
 
     if (totalRecovered === 0) return null;
 

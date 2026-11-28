@@ -2068,7 +2068,7 @@ async function fetchAniZipEnrichment(
               seasonsList,
               env,
               waitUntil,
-              18,
+              14,
               5
             );
             if (batchRes.failedCount > 0 || batchRes.skippedCount > 0) {
@@ -4836,7 +4836,8 @@ async function handleApiRequestInner(
       // Build active date intervals for each TMDB season and pick only seasons overlapping missing episodes
       const datedSeasons = nonZeroSeasons
         .map((s) => ({ sNum: s.season_number, startMs: parseDateMs(s.air_date) }))
-        .filter((x): x is { sNum: number; startMs: number } => x.startMs !== null);
+        .filter((x): x is { sNum: number; startMs: number } => x.startMs !== null)
+        .sort((a, b) => a.startMs - b.startMs);
 
       for (const [, azEp] of missingAzEntries) {
         const epMs = parseDateMs(azEp.airDate);
