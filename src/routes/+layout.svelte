@@ -1,6 +1,8 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { setRuntimeGoogleClientId } from '../lib/googleAuth';
+  import { setRuntimeSnapshotConfig } from '../lib/anilistClient';
+  import type { SnapshotPublicConfig } from '../lib/shared/animeSnapshot';
   import AuthModal from '../lib/components/AuthModal.svelte';
   import '../index.css';
 
@@ -9,12 +11,19 @@
     data,
   }: {
     children: Snippet;
-    data?: { googleClientId?: string; adminEmail?: string };
+    data?: {
+      googleClientId?: string;
+      adminEmail?: string;
+      snapshotConfig?: SnapshotPublicConfig;
+    };
   } = $props();
 
   $effect.pre(() => {
     if (data?.googleClientId) {
       setRuntimeGoogleClientId(data.googleClientId);
+    }
+    if (data?.snapshotConfig) {
+      setRuntimeSnapshotConfig(data.snapshotConfig);
     }
   });
 </script>

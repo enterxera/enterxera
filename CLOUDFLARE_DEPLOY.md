@@ -13,7 +13,10 @@ This project uses **SvelteKit 3** with `@sveltejs/adapter-cloudflare` (`v9`), wh
 4. Optional Environment Variables / Secrets (**Settings -> Variables and Secrets**):
    - `MAL_CLIENT_ID` *(Official MyAnimeList API v2 Client ID — primary metadata & MAL ID catalog)*
    - `TMDB_READ_ACCESS_TOKEN` or `TMDB_API_KEY` *(for 100% TMDB episode stills, Global Search & artwork)*
-   - `NYAA_APPS_SCRIPT_URL` *(Google Apps Script relay URL — configured in Cloudflare Dashboard only)*
+   - `GITHUB_DATA_REPO` *(optional `owner/repo` public GitHub data repository for per-MAL-ID static JSON snapshots)*
+   - `GITHUB_DATA_BRANCH` *(optional, defaults to `main`)*
+   - `GITHUB_DATA_PATH_PREFIX` *(optional folder inside data repo, defaults to `anime`)*
+   - `GITHUB_DATA_TOKEN` *(server-only GitHub PAT with `contents:write` to auto-create and auto-update `anime/{malId}.json`)*
    - `ANIMESCHEDULE_API_TOKEN` *(optional AnimeSchedule v3 API token; public timetable mode works automatically without a token)*
    - `PUBLIC_SITE_URL` *(your custom `.workers.dev` or custom domain URL)*
 5. Click **Save and Deploy**.

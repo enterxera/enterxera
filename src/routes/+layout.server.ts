@@ -1,4 +1,5 @@
 import type { LayoutServerLoad } from './$types';
+import { getSnapshotPublicConfig } from '../lib/server/snapshotStore';
 
 function readServerEnv(
   platform: App.Platform | undefined,
@@ -24,9 +25,11 @@ export const load: LayoutServerLoad = ({ platform }) => {
     'GOOGLE_CLIENT_ID',
   ]);
   const adminEmail = readServerEnv(platform, ['PUBLIC_ADMIN_EMAIL', 'ADMIN_EMAIL']);
+  const snapshotConfig = getSnapshotPublicConfig(platform?.env ?? {});
 
   return {
     googleClientId,
     adminEmail,
+    snapshotConfig,
   };
 };

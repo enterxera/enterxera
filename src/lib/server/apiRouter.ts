@@ -41,8 +41,15 @@ import {
   listReviewsForAnime,
   upsertReviewInD1,
 } from './storage';
+import {
+  getSnapshotPublicConfig,
+  getSnapshotServerStatus,
+  readSnapshotForServer,
+  saveSnapshotIfChanged,
+  type SnapshotEnv,
+} from './snapshotStore';
 
-export interface ApiEnv {
+export interface ApiEnv extends SnapshotEnv {
   ANIMESCHEDULE_API_TOKEN?: string;
   MAL_CLIENT_ID?: string;
   PUBLIC_ADMIN_EMAIL?: string;
@@ -340,10 +347,10 @@ function jsonResponse(
   status = 200,
   extraHeaders: Record<string, string> = {}
 ): Response {
-  const cacheDefaults =
-    status >= 400
-      ? { 'Cache-Control': 'no-store' }
-      : edgeCacheHeaders(120, 300, 600);
+  const isNoStore = status >= 400 || (extraHeaders['Cache-Control'] || '').includes('no-store');
+  const cacheDefaults = isNoStore
+    ? { 'Cache-Control': 'no-store' }
+    : edgeCacheHeaders(120, 300, 600);
   return new Response(JSON.stringify(data), {
     status,
     headers: {
@@ -3559,6 +3566,7 @@ async function handleApiRequestInner(
   // /api/health
   if (pathname === '/api/health') {
     const hasMalClientId = Boolean(env.MAL_CLIENT_ID?.trim());
+    const snapshotStatus = await getSnapshotServerStatus(env);
     return jsonResponse(
       {
         service: 'EnterXEra Anime Metadata & Enrichment API',
@@ -3575,10 +3583,12 @@ async function handleApiRequestInner(
           'anime_merged.json',
         ],
         animeMergedMappings: getAnimeMergedMapStats(),
+        animeSnapshots: snapshotStatus,
         envConfigured: {
           malClientId: hasMalClientId,
           animeScheduleToken: Boolean(env.ANIMESCHEDULE_API_TOKEN?.trim()),
           tmdb: Boolean(env.TMDB_READ_ACCESS_TOKEN?.trim() || env.TMDB_API_KEY?.trim()),
+          githubSnapshots: snapshotStatus.githubWriteConfigured,
         },
         timestamp: new Date().toISOString(),
       },
@@ -4817,6 +4827,109 @@ async function handleApiRequestInner(
         code: 'MANUAL_UPLOADS_DISABLED',
       },
       410,
+      { 'Cache-Control': 'no-store' }
+    );
+  }
+
+  // GET /api/snapshots/config (Public read base URL & snapshot storage capabilities)
+  if (pathname === '/api/snapshots/config' && request.method === 'GET') {
+    return jsonResponse(getSnapshotPublicConfig(env), 200, { 'Cache-Control': 'no-store' });
+  }
+
+  // GET /api/snapshots/:malId (Reads permanent/local snapshot JSON)
+  const snapshotGetMatch = pathname.match(/^\/api\/snapshots\/(\d+)$/);
+  if (snapshotGetMatch && request.method === 'GET') {
+    const malId = Number(snapshotGetMatch[1]);
+    if (!Number.isInteger(malId) || malId <= 0 || malId > 10_000_000) {
+      return jsonResponse({ error: 'Invalid MAL ID' }, 400);
+    }
+    const found = await readSnapshotForServer(env, malId);
+    if (!found) {
+      return jsonResponse({ error: 'Snapshot not found' }, 404, { 'Cache-Control': 'no-store' });
+    }
+    const isFinished = (found.snapshot.status || '').toUpperCase() === 'FINISHED';
+    return jsonResponse(found.snapshot, 200, {
+      'X-Snapshot-Source': found.source,
+      'Cache-Control': isFinished ? 'public, max-age=300, stale-while-revalidate=600' : 'public, max-age=60',
+    });
+  }
+
+  // POST /api/snapshots/save (Auto-create & diff-based auto-update for per-MAL-ID anime snapshots)
+  if (pathname === '/api/snapshots/save' && request.method === 'POST') {
+    const clientIp = (
+      request.headers.get('cf-connecting-ip') ||
+      request.headers.get('x-forwarded-for')?.split(',')[0] ||
+      request.headers.get('x-real-ip') ||
+      'unknown'
+    ).trim();
+    const rateKey = `snapshot_save_rate:${clientIp}`;
+    const rate = getCached<{ count: number; resetAt: number }>(rateKey);
+    const nowMs = Date.now();
+    if (rate && rate.resetAt > nowMs && rate.count >= 40) {
+      return jsonResponse(
+        {
+          ok: false,
+          saved: false,
+          updated: false,
+          reason: 'rate-limited',
+          error: 'Snapshot sync rate limit exceeded',
+        },
+        429,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
+    const contentLenHeader = Number(request.headers.get('content-length') || 0);
+    if (contentLenHeader > 1_500_000) {
+      return jsonResponse(
+        { ok: false, saved: false, updated: false, reason: 'invalid', error: 'Payload too large' },
+        413,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
+    let rawText: string;
+    try {
+      rawText = await request.text();
+    } catch {
+      return jsonResponse(
+        { ok: false, saved: false, updated: false, reason: 'invalid', error: 'Invalid request body' },
+        400,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+    if (!rawText || rawText.length > 1_500_000) {
+      return jsonResponse(
+        { ok: false, saved: false, updated: false, reason: 'invalid', error: 'Payload exceeds size limit' },
+        413,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
+    let parsedBody: unknown;
+    try {
+      parsedBody = JSON.parse(rawText);
+    } catch {
+      return jsonResponse(
+        { ok: false, saved: false, updated: false, reason: 'invalid', error: 'Malformed JSON body' },
+        400,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
+    setCached(
+      rateKey,
+      {
+        count: (rate && rate.resetAt > nowMs ? rate.count : 0) + 1,
+        resetAt: rate && rate.resetAt > nowMs ? rate.resetAt : nowMs + 10 * 60 * 1000,
+      },
+      10 * 60 * 1000
+    );
+
+    const result = await saveSnapshotIfChanged(env, parsedBody);
+    return jsonResponse(
+      result,
+      result.ok ? 200 : 400,
       { 'Cache-Control': 'no-store' }
     );
   }

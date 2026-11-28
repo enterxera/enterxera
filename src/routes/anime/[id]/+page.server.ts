@@ -1,5 +1,6 @@
 import { error } from '@sveltejs/kit';
 import { ANILIST_ENDPOINT } from '../../../lib/shared/anilistHelpers';
+import { readSnapshotForServer } from '../../../lib/server/snapshotStore';
 import type { AnimePageSeo } from '../../../lib/shared/seo';
 import type { PageServerLoad } from './$types';
 
@@ -71,7 +72,25 @@ export const load: PageServerLoad = async ({ params, url, platform }) => {
 
   let seo: AnimePageSeo | null = null;
 
-  if (malClientId) {
+  try {
+    const snapHit = await readSnapshotForServer(platform?.env ?? {}, parsedMalId);
+    if (snapHit?.snapshot?.detail?.title) {
+      const d = snapHit.snapshot.detail;
+      const suffix = [d.format, d.seasonYear].filter(Boolean).join(' · ');
+      const desc = d.editorialSynopsis?.summary || d.description;
+      seo = {
+        animeId: parsedMalId,
+        title: suffix ? `${d.title} (${suffix}) | EnterXEra Anime` : `${d.title} | EnterXEra Anime`,
+        description: cleanDescription(desc, d.title),
+        image: d.bannerImage || d.heroPoster || d.coverImage || null,
+        path: `/anime/${parsedMalId}`,
+      };
+    }
+  } catch {
+    // Fall through to live MAL / AniList SEO lookup
+  }
+
+  if (!seo && malClientId) {
     try {
       const malRes = await fetch(
         `${MAL_API_BASE}/anime/${parsedMalId}?fields=id,title,main_picture,alternative_titles,synopsis,media_type,start_season,start_date`,

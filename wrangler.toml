@@ -4,6 +4,13 @@ compatibility_flags = ["nodejs_compat"]
 workers_dev = true
 keep_vars = true
 
+[vars]
+GITHUB_DATA_BRANCH = "main"
+GITHUB_DATA_PATH_PREFIX = "anime"
+GITHUB_DATA_REPO = "enterxera/Resource-ExE-05"
+NYAA_APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbw8iyqwTYWG-93e89MbFgvjnw0NL892oa02Vv4oM3Gtd27Y8COAuy4kQfzDAojvt_xL6w/exec"
+SG_YOUTUBE_PROXY_URL = "https://railway-sg-relay-production.up.railway.app"
+
 # Cloudflare D1 & R2 Bindings (set database_id after `npx wrangler d1 create enterxera_db` and create bucket `npx wrangler r2 bucket create enterxera-media`)
 # [[d1_databases]]
 # binding = "DB"

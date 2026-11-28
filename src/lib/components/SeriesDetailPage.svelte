@@ -18,10 +18,12 @@
   import { fade, fly } from 'svelte/transition';
   import { lockBodyScroll, portal } from '../actions/portal';
   import {
-    fetchAnimeDetailFromBrowser,
     fetchSeasonEpisodesFromBrowser,
     fetchWatchOrderFromBrowser,
+    loadSeriesDossierWithSnapshot,
+    persistAnimePageSnapshot,
   } from '../anilistClient';
+  import type { AnimePageSnapshot } from '../shared/animeSnapshot';
   import {
     isGuidePlaceholderEpisode,
     pickPrimaryWatchProvider,
@@ -104,6 +106,7 @@
   let watchOrderRequestSeq = 0;
   let activeEmbedId = $state<string | null>(null);
   let activeEpisodeIndex = $state<number | null>(null);
+  let currentSnapshot = $state<AnimePageSnapshot | null>(null);
 
   const NOTES_STORAGE_KEY = 'enterxera_series_notes_v1';
 
@@ -184,51 +187,55 @@
     watchOrder = null;
     activeEmbedId = null;
     activeEpisodeIndex = null;
+    currentSnapshot = null;
     const woSeq = ++watchOrderRequestSeq;
 
     if (typeof window !== 'undefined') {
       window.scrollTo(0, 0);
     }
 
-    fetchAnimeDetailFromBrowser(id, (progressiveData) => {
-      if (!cancelled) {
-        detail = progressiveData;
-        loading = false;
-        onDetailLoaded?.(progressiveData);
-      }
-    })
-      .then((data) => {
+    loadSeriesDossierWithSnapshot(id, {
+      isCancelled: () => cancelled,
+      onSnapshot: (snap) => {
+        if (!cancelled) {
+          currentSnapshot = snap;
+        }
+      },
+      onDetail: (data, meta) => {
         if (!cancelled) {
           detail = data;
           loading = false;
-          enrichingEpisodes = false;
+          if (meta.isFinal) {
+            enrichingEpisodes = false;
+          }
           onDetailLoaded?.(data);
         }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          if (!detail) {
-            errorMsg = err instanceof Error ? err.message : 'Failed to load series details';
-          }
-          loading = false;
-          enrichingEpisodes = false;
-        }
-      });
-
-    fetchWatchOrderFromBrowser(id)
-      .then((data) => {
+      },
+      onWatchOrder: (data) => {
         if (!cancelled && woSeq === watchOrderRequestSeq) {
           watchOrder = data;
           loadingWatchOrder = false;
         }
-      })
-      .catch((err) => {
-        if (!cancelled && woSeq === watchOrderRequestSeq) {
+      },
+      onWatchOrderError: (err) => {
+        if (!cancelled && woSeq === watchOrderRequestSeq && !watchOrder) {
           watchOrderError =
             err instanceof Error ? err.message : 'Failed to resolve franchise watch order';
           loadingWatchOrder = false;
         }
-      });
+      },
+    }).catch((err) => {
+      if (!cancelled) {
+        if (!detail) {
+          errorMsg = err instanceof Error ? err.message : 'Failed to load series details';
+        }
+        loading = false;
+        enrichingEpisodes = false;
+        if (woSeq === watchOrderRequestSeq && !watchOrder) {
+          loadingWatchOrder = false;
+        }
+      }
+    });
 
     return () => {
       cancelled = true;
@@ -241,10 +248,19 @@
     loadingWatchOrder = true;
     watchOrderError = null;
     try {
-      const data = await fetchWatchOrderFromBrowser(id);
+      const data = await fetchWatchOrderFromBrowser(id, { bypassCache: true });
       if (woSeq === watchOrderRequestSeq) {
         watchOrder = data;
         loadingWatchOrder = false;
+        if (detail) {
+          void persistAnimePageSnapshot({
+            malId: id,
+            detail,
+            watchOrder: data,
+            existingSnapshot: currentSnapshot,
+            isComplete: true,
+          });
+        }
       }
     } catch (err) {
       if (woSeq === watchOrderRequestSeq) {
@@ -396,6 +412,22 @@
       if (reqSeq === seasonRequestSeq && detail) {
         seasonEpisodesData = data;
         loadingSeasonEpisodes = false;
+        const key = String(seasonId);
+        const existingSeason = currentSnapshot?.seasonEpisodes?.[key];
+        if (!existingSeason || existingSeason.episodes.length !== data.episodes.length) {
+          const nextSeasons = {
+            ...(currentSnapshot?.seasonEpisodes ?? {}),
+            [key]: data,
+          };
+          void persistAnimePageSnapshot({
+            malId: detail.id,
+            detail,
+            watchOrder,
+            seasonEpisodes: nextSeasons,
+            existingSnapshot: currentSnapshot,
+            isComplete: Boolean(watchOrder),
+          });
+        }
       }
     } catch (err) {
       if (reqSeq === seasonRequestSeq) {

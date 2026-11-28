@@ -45,6 +45,17 @@ import {
   normalizeStreamingUrl,
 } from './shared/streamingHelpers';
 import { resolveWatchOrder } from './shared/watchOrder';
+import {
+  buildAnimeSnapshot,
+  buildPublicSnapshotUrl,
+  mergeAnimeSnapshots,
+  sanitizeSnapshotPayload,
+  shouldCheckSnapshotFreshness,
+  shouldUpgradeSnapshot,
+  type AnimePageSnapshot,
+  type SnapshotPublicConfig,
+  type SnapshotSaveResult,
+} from './shared/animeSnapshot';
 
 interface CacheEntry<T> {
   expiresAt: number;
@@ -1279,12 +1290,19 @@ export async function resolveMalIdFromBrowser(opts: {
   return setClientCached(cacheKey, ranked[0].malId, 6 * 60 * 60 * 1000);
 }
 
-export async function fetchWatchOrderFromBrowser(malId: number): Promise<WatchOrderResponse> {
+export async function fetchWatchOrderFromBrowser(
+  malId: number,
+  options?: { bypassCache?: boolean }
+): Promise<WatchOrderResponse> {
+  const bypassCache = Boolean(options?.bypassCache);
   const cacheKey = `browser_watch_order_mal_v2:${malId}`;
-  const cached = getClientCached<WatchOrderResponse>(cacheKey);
-  if (cached) return cached;
+  if (!bypassCache) {
+    const cached = getClientCached<WatchOrderResponse>(cacheKey);
+    if (cached) return cached;
+  }
 
-  const existing = inflightRequests.get(cacheKey);
+  const reqKey = bypassCache ? `${cacheKey}:fresh` : cacheKey;
+  const existing = inflightRequests.get(reqKey);
   if (existing) return existing as Promise<WatchOrderResponse>;
 
   const promise = getClixAniToMalMap()
@@ -1293,25 +1311,30 @@ export async function fetchWatchOrderFromBrowser(malId: number): Promise<WatchOr
     )
     .then((base) => enrichWatchOrderWithClix(base))
     .then((res) => setClientCached(cacheKey, res, 6 * 60 * 60 * 1000))
-    .finally(() => inflightRequests.delete(cacheKey));
+    .finally(() => inflightRequests.delete(reqKey));
 
-  inflightRequests.set(cacheKey, promise);
+  inflightRequests.set(reqKey, promise);
   return promise;
 }
 
 export async function fetchAnimeDetailFromBrowser(
   malId: number,
-  onEnriched?: (enriched: AnimeDetail) => void
+  onEnriched?: (enriched: AnimeDetail) => void,
+  options?: { bypassCache?: boolean }
 ): Promise<AnimeDetail> {
+  const bypassCache = Boolean(options?.bypassCache);
   const cacheKey = `browser_detail_mal_v4:${malId}`;
   const swrKey = `detail_mal_v4:${malId}`;
-  const cached = getClientCached<AnimeDetail>(cacheKey);
-  if (cached) return cached;
+  if (!bypassCache) {
+    const cached = getClientCached<AnimeDetail>(cacheKey);
+    if (cached) return cached;
+  }
 
-  const existing = inflightRequests.get(cacheKey);
+  const reqKey = bypassCache ? `${cacheKey}:fresh` : cacheKey;
+  const existing = inflightRequests.get(reqKey);
   if (existing) return existing as Promise<AnimeDetail>;
 
-  const swrCached = readSwrCache<AnimeDetail>(swrKey, 12 * 60 * 60 * 1000);
+  const swrCached = bypassCache ? null : readSwrCache<AnimeDetail>(swrKey, 12 * 60 * 60 * 1000);
   if (swrCached && onEnriched) {
     onEnriched(swrCached);
   }
@@ -1729,9 +1752,9 @@ export async function fetchAnimeDetailFromBrowser(
 
     onEnriched?.(detail);
     return setClientCached(cacheKey, detail, 60 * 1000);
-  })().finally(() => inflightRequests.delete(cacheKey));
+  })().finally(() => inflightRequests.delete(reqKey));
 
-  inflightRequests.set(cacheKey, promise);
+  inflightRequests.set(reqKey, promise);
   return promise;
 }
 
@@ -2133,5 +2156,299 @@ export function persistReleasesSnapshot(
   const swrKey = `official_releases_v1:${swrParams.toString()}`;
   writeSwrCache(swrKey, stripReleaseSeeds(response));
 }
+
+const SNAPSHOT_SWR_PREFIX = 'anime_page_snapshot_v1:';
+let runtimeSnapshotConfig: SnapshotPublicConfig | null = null;
+let snapshotConfigPromise: Promise<SnapshotPublicConfig | null> | null = null;
+const lastSavedHashByMalId = new Map<number, string>();
+const inflightSnapshotSaves = new Map<number, Promise<SnapshotSaveResult | null>>();
+
+export function setRuntimeSnapshotConfig(cfg: SnapshotPublicConfig | null | undefined): void {
+  if (!cfg) return;
+  runtimeSnapshotConfig = cfg;
+}
+
+export async function getRuntimeSnapshotConfig(): Promise<SnapshotPublicConfig | null> {
+  if (runtimeSnapshotConfig) return runtimeSnapshotConfig;
+  if (typeof window === 'undefined') return null;
+  if (!snapshotConfigPromise) {
+    snapshotConfigPromise = fetch('/api/snapshots/config', {
+      signal: AbortSignal.timeout(getAdaptiveTimeoutMs(4000)),
+    })
+      .then(async (res) => (res.ok ? ((await res.json()) as SnapshotPublicConfig) : null))
+      .then((cfg) => {
+        if (cfg) runtimeSnapshotConfig = cfg;
+        return cfg;
+      })
+      .catch(() => null);
+  }
+  return snapshotConfigPromise;
+}
+
+function seedClientCachesFromSnapshot(snapshot: AnimePageSnapshot): void {
+  setClientCached(`browser_detail_mal_v4:${snapshot.malId}`, snapshot.detail, 5 * 60 * 1000);
+  if (snapshot.watchOrder) {
+    setClientCached(
+      `browser_watch_order_mal_v2:${snapshot.malId}`,
+      snapshot.watchOrder,
+      6 * 60 * 60 * 1000
+    );
+  }
+  for (const [seasonIdStr, seasonData] of Object.entries(snapshot.seasonEpisodes ?? {})) {
+    setClientCached(`browser_season_eps_mal_v3:${seasonIdStr}`, seasonData, 6 * 60 * 60 * 1000);
+  }
+}
+
+export async function fetchAnimeSnapshotFromBrowser(
+  malId: number
+): Promise<AnimePageSnapshot | null> {
+  if (!Number.isInteger(malId) || malId <= 0) return null;
+
+  const memKey = `browser_snapshot_mal_v1:${malId}`;
+  const memHit = getClientCached<AnimePageSnapshot>(memKey);
+  if (memHit) return memHit;
+
+  const swrHit = readSwrCache<AnimePageSnapshot>(
+    `${SNAPSHOT_SWR_PREFIX}${malId}`,
+    7 * 24 * 60 * 60 * 1000
+  );
+
+  const cfg = await getRuntimeSnapshotConfig();
+  const publicUrl = buildPublicSnapshotUrl(cfg, malId);
+  const fetchUrl = publicUrl || `/api/snapshots/${malId}`;
+
+  let remoteSnap: AnimePageSnapshot | null = null;
+  try {
+    const res = await fetch(fetchUrl, {
+      signal: AbortSignal.timeout(getAdaptiveTimeoutMs(5000)),
+    });
+    if (res.ok) {
+      remoteSnap = sanitizeSnapshotPayload(await res.json());
+    }
+  } catch {
+    remoteSnap = null;
+  }
+
+  let chosen: AnimePageSnapshot | null = remoteSnap;
+  if (swrHit) {
+    if (!remoteSnap) {
+      chosen = swrHit;
+    } else {
+      const swrUpdated = Date.parse(swrHit.updatedAt) || 0;
+      const remoteUpdated = Date.parse(remoteSnap.updatedAt) || 0;
+      if (swrUpdated > remoteUpdated) {
+        chosen = mergeAnimeSnapshots(remoteSnap, swrHit);
+      } else {
+        chosen = mergeAnimeSnapshots(swrHit, remoteSnap);
+      }
+    }
+  }
+
+  if (chosen) {
+    setClientCached(memKey, chosen, 5 * 60 * 1000);
+    writeSwrCache(`${SNAPSHOT_SWR_PREFIX}${malId}`, chosen);
+    seedClientCachesFromSnapshot(chosen);
+  }
+
+  return chosen;
+}
+
+export async function persistAnimePageSnapshot(input: {
+  malId: number;
+  detail: AnimeDetail;
+  watchOrder: WatchOrderResponse | null;
+  seasonEpisodes?: Record<string, SeasonEpisodesResponse>;
+  existingSnapshot?: AnimePageSnapshot | null;
+  isComplete?: boolean;
+}): Promise<SnapshotSaveResult | null> {
+  if (typeof window === 'undefined') return null;
+  if (!Number.isInteger(input.malId) || input.malId <= 0) return null;
+
+  const rawCandidate = buildAnimeSnapshot({
+    malId: input.malId,
+    detail: input.detail,
+    watchOrder: input.watchOrder,
+    seasonEpisodes: input.seasonEpisodes ?? input.existingSnapshot?.seasonEpisodes ?? {},
+    isComplete: input.isComplete ?? Boolean(input.watchOrder),
+    createdAt: input.existingSnapshot?.createdAt,
+  });
+
+  const candidate = mergeAnimeSnapshots(input.existingSnapshot ?? null, rawCandidate);
+  const diff = shouldUpgradeSnapshot(input.existingSnapshot ?? null, candidate);
+  if (!diff.shouldSave) {
+    return null;
+  }
+
+  if (lastSavedHashByMalId.get(input.malId) === candidate.contentHash) {
+    return null;
+  }
+
+  const inflight = inflightSnapshotSaves.get(input.malId);
+  if (inflight) {
+    await inflight.catch(() => null);
+    if (lastSavedHashByMalId.get(input.malId) === candidate.contentHash) {
+      return null;
+    }
+  }
+
+  // Always update browser cache immediately so refreshes stay consistent during raw GitHub CDN propagation
+  setClientCached(`browser_snapshot_mal_v1:${input.malId}`, candidate, 5 * 60 * 1000);
+  writeSwrCache(`${SNAPSHOT_SWR_PREFIX}${input.malId}`, candidate);
+  seedClientCachesFromSnapshot(candidate);
+
+  const savePromise = fetch('/api/snapshots/save', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(getAdaptiveTimeoutMs(14000)),
+    body: JSON.stringify(candidate),
+  })
+    .then(async (res) => {
+      if (!res.ok) return null;
+      const result = (await res.json()) as SnapshotSaveResult;
+      if (result.ok) {
+        lastSavedHashByMalId.set(input.malId, result.contentHash || candidate.contentHash);
+      }
+      return result;
+    })
+    .catch(() => null)
+    .finally(() => {
+      inflightSnapshotSaves.delete(input.malId);
+    });
+
+  inflightSnapshotSaves.set(input.malId, savePromise);
+  return savePromise;
+}
+
+export async function loadSeriesDossierWithSnapshot(
+  malId: number,
+  callbacks: {
+    onDetail: (detail: AnimeDetail, meta: { fromSnapshot: boolean; isFinal: boolean }) => void;
+    onWatchOrder: (watchOrder: WatchOrderResponse, meta: { fromSnapshot: boolean }) => void;
+    onWatchOrderError?: (err: unknown) => void;
+    onSnapshot?: (snapshot: AnimePageSnapshot) => void;
+    isCancelled?: () => boolean;
+  }
+): Promise<void> {
+  const isCancelled = () => Boolean(callbacks.isCancelled?.());
+  const snapshot = await fetchAnimeSnapshotFromBrowser(malId).catch(() => null);
+  if (isCancelled()) return;
+
+  if (snapshot) {
+    callbacks.onSnapshot?.(snapshot);
+    callbacks.onDetail(snapshot.detail, { fromSnapshot: true, isFinal: false });
+    if (snapshot.watchOrder) {
+      callbacks.onWatchOrder(snapshot.watchOrder, { fromSnapshot: true });
+    }
+
+    if (!shouldCheckSnapshotFreshness(snapshot)) {
+      callbacks.onDetail(snapshot.detail, { fromSnapshot: true, isFinal: true });
+      return;
+    }
+
+    // Background freshness / upgrade check for airing, upcoming, incomplete, or periodic updates
+    const [liveDetailRes, liveWoRes] = await Promise.allSettled([
+      fetchAnimeDetailFromBrowser(malId, undefined, { bypassCache: true }),
+      fetchWatchOrderFromBrowser(malId, { bypassCache: true }),
+    ]);
+    if (isCancelled()) return;
+
+    const liveDetail =
+      liveDetailRes.status === 'fulfilled' ? liveDetailRes.value : snapshot.detail;
+    const liveWo =
+      liveWoRes.status === 'fulfilled' ? liveWoRes.value : snapshot.watchOrder;
+
+    if (!snapshot.watchOrder && liveWoRes.status === 'rejected') {
+      callbacks.onWatchOrderError?.(liveWoRes.reason);
+    }
+
+    const liveSnapshot = buildAnimeSnapshot({
+      malId,
+      detail: liveDetail,
+      watchOrder: liveWo,
+      seasonEpisodes: snapshot.seasonEpisodes,
+      isComplete: Boolean(liveWo),
+      createdAt: snapshot.createdAt,
+    });
+    const merged = mergeAnimeSnapshots(snapshot, liveSnapshot);
+    const diff = shouldUpgradeSnapshot(snapshot, merged);
+
+    if (diff.shouldSave) {
+      callbacks.onSnapshot?.(merged);
+      callbacks.onDetail(merged.detail, { fromSnapshot: false, isFinal: true });
+      if (merged.watchOrder) {
+        callbacks.onWatchOrder(merged.watchOrder, { fromSnapshot: false });
+      }
+      void persistAnimePageSnapshot({
+        malId,
+        detail: merged.detail,
+        watchOrder: merged.watchOrder,
+        seasonEpisodes: merged.seasonEpisodes,
+        existingSnapshot: snapshot,
+        isComplete: merged.isComplete,
+      });
+    } else {
+      callbacks.onDetail(snapshot.detail, { fromSnapshot: true, isFinal: true });
+    }
+    return;
+  }
+
+  // Brand-new anime: run full live fetch concurrently, render progressively, then persist complete snapshot
+  let resolvedDetail: AnimeDetail | null = null;
+  let resolvedWatchOrder: WatchOrderResponse | null = null;
+  let detailSettled = false;
+  let woSettled = false;
+
+  const tryPersistComplete = () => {
+    if (!detailSettled || !woSettled || !resolvedDetail) return;
+    const assembled = buildAnimeSnapshot({
+      malId,
+      detail: resolvedDetail,
+      watchOrder: resolvedWatchOrder,
+      seasonEpisodes: {},
+      isComplete: Boolean(resolvedWatchOrder),
+    });
+    callbacks.onSnapshot?.(assembled);
+    void persistAnimePageSnapshot({
+      malId,
+      detail: resolvedDetail,
+      watchOrder: resolvedWatchOrder,
+      isComplete: Boolean(resolvedWatchOrder),
+    });
+  };
+
+  const detailPromise = fetchAnimeDetailFromBrowser(malId, (progressiveData) => {
+    if (!isCancelled()) {
+      callbacks.onDetail(progressiveData, { fromSnapshot: false, isFinal: false });
+    }
+  })
+    .then((finalDetail) => {
+      resolvedDetail = finalDetail;
+      detailSettled = true;
+      if (!isCancelled()) {
+        callbacks.onDetail(finalDetail, { fromSnapshot: false, isFinal: true });
+      }
+      tryPersistComplete();
+    });
+
+  const watchOrderPromise = fetchWatchOrderFromBrowser(malId)
+    .then((wo) => {
+      resolvedWatchOrder = wo;
+      woSettled = true;
+      if (!isCancelled()) {
+        callbacks.onWatchOrder(wo, { fromSnapshot: false });
+      }
+      tryPersistComplete();
+    })
+    .catch((err) => {
+      woSettled = true;
+      if (!isCancelled()) {
+        callbacks.onWatchOrderError?.(err);
+      }
+      tryPersistComplete();
+    });
+
+  await Promise.all([detailPromise, watchOrderPromise]);
+}
+
 
 
