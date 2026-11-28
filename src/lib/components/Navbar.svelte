@@ -22,6 +22,7 @@
 
   interface Props {
     activeView: AppView;
+    solidBackground?: boolean;
     watchlistCount: number;
     onOpenWatchlist: () => void;
     onNavigateView: (view: AppView) => void;
@@ -47,6 +48,7 @@
 
   let {
     activeView,
+    solidBackground = false,
     watchlistCount,
     onOpenWatchlist,
     onNavigateView,
@@ -93,8 +95,8 @@
 />
 
 <header
-  class="fixed inset-x-0 top-0 z-40 pt-[max(0.75rem,env(safe-area-inset-top))] md:pt-[env(safe-area-inset-top)] transition-colors duration-200 {scrolled || activeView !== 'home'
-    ? 'border-b border-sky-300/15 bg-[#060E20]/96 shadow-[0_10px_36px_rgba(4,12,32,0.75)] md:bg-[#060E20]/88 md:backdrop-blur-xl'
+  class="fixed inset-x-0 top-0 z-40 pt-[max(0.75rem,env(safe-area-inset-top))] md:pt-[env(safe-area-inset-top)] transition-colors duration-200 {scrolled || solidBackground || activeView !== 'home'
+    ? 'border-b border-sky-300/15 bg-[#060E20] shadow-[0_10px_36px_rgba(4,12,32,0.75)] md:bg-[#060E20]/90 md:backdrop-blur-xl'
     : 'bg-gradient-to-b from-[#040814]/94 via-[#040814]/65 to-transparent'}"
 >
   <div class="mx-auto flex max-w-[1440px] items-center justify-between gap-2 px-3.5 py-2.5 sm:gap-4 sm:px-5 sm:py-3 lg:gap-6 lg:px-10">

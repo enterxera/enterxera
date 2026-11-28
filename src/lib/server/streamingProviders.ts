@@ -494,7 +494,7 @@ export function attachInSiteEpisodeStreams(
   );
 
   if (ytCandidates.length === 0) {
-    return attachPlatformFallbackToEpisodes(episodes, providers);
+    return attachPlatformFallbackToEpisodes(episodes, providers, seriesTitle || '');
   }
 
   // Prefer providers whose playlist title doesn't mismatch Season 2+ with Season 1
@@ -526,6 +526,7 @@ export function attachInSiteEpisodeStreams(
         runtime: tmdbEp?.runtime ?? defaultDuration,
         inSiteEmbedUrl: v.embedUrl,
         inSiteProvider: primaryLabel,
+        fallbackSearchUrl: v.watchUrl,
       };
     });
   }
@@ -576,6 +577,7 @@ export function attachInSiteEpisodeStreams(
           site: providerLabel,
           inSiteEmbedUrl: matchedVideo.embedUrl,
           inSiteProvider: providerLabel,
+          fallbackSearchUrl: matchedVideo.watchUrl,
         };
       }
     }
@@ -583,5 +585,5 @@ export function attachInSiteEpisodeStreams(
     return ep;
   });
 
-  return attachPlatformFallbackToEpisodes(withYtStreams, providers);
+  return attachPlatformFallbackToEpisodes(withYtStreams, providers, seriesTitle || '');
 }

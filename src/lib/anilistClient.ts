@@ -1613,7 +1613,7 @@ export async function fetchAnimeDetailFromBrowser(
       recsMap.set(recMalId, normalizeSummary(rec, recMalId));
     }
 
-    const baselineProviders = buildBaselineStreamingProviders(m?.externalLinks ?? []);
+    const baselineProviders = buildBaselineStreamingProviders(m?.externalLinks ?? [], base.title);
     const baseStreamingLinks = attachPlatformFallbackToEpisodes(
       (m?.streamingEpisodes ?? []).map((ep) => ({
         title: ep.title,
@@ -1621,7 +1621,8 @@ export async function fetchAnimeDetailFromBrowser(
         url: normalizeStreamingUrl(ep.url),
         site: ep.site,
       })),
-      baselineProviders
+      baselineProviders,
+      base.title
     );
 
     const detail: AnimeDetail = {
@@ -1748,7 +1749,8 @@ export async function fetchAnimeDetailFromBrowser(
           streamingProviders: resolvedProviders,
           streamingEpisodes: attachPlatformFallbackToEpisodes(
             enriched.streamingEpisodes,
-            resolvedProviders
+            resolvedProviders,
+            detail.title
           ),
           awards: Array.isArray(enriched.awards) ? enriched.awards : detail.awards ?? [],
         };

@@ -579,6 +579,7 @@
   <div class="relative z-10 flex min-h-screen flex-col">
     <Navbar
       {activeView}
+      solidBackground={selectedAnimeId !== null}
       watchlistCount={watchlist.length}
       onOpenWatchlist={() => (watchlistOpen = true)}
       onNavigateView={(view) => navigateToView(view)}
@@ -935,6 +936,14 @@
               </li>
             </ul>
           </div>
+        </div>
+
+        <!-- Legal & AdSense Licensing Notice -->
+        <div class="mt-2 mb-8 rounded-2xl border border-sky-300/10 bg-[#040A1A]/80 p-4 text-[11px] leading-relaxed text-slate-400">
+          <p>
+            <strong class="font-semibold text-slate-200">Legal Index Disclaimer:</strong>
+            EnterXEra Anime is an editorial index and research catalog for Japanese animation. We do not host or store video files on our infrastructure. All video links direct users to official licensed streaming platforms (such as Crunchyroll, Netflix, Bilibili) or verified YouTube channels (such as Muse Asia and Ani-One). Geographic broadcast availability is strictly determined by individual copyright holders and territorial distribution rights.
+          </p>
         </div>
 
         <!-- Bottom Bar -->

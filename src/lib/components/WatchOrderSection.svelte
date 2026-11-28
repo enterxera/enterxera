@@ -216,7 +216,7 @@
   }
 </script>
 
-<section id="detail-watch-order" class="mx-auto max-w-[1440px] px-4 pt-10 sm:px-6 sm:pt-14 lg:px-10">
+<section id="detail-watch-order" class="scroll-mt-36 mx-auto max-w-[1440px] px-4 pt-10 sm:px-6 sm:pt-14 lg:px-10">
   {#if loading}
     <AnimeSkeletonScreen variant="watch-order" label="Loading franchise watch order..." />
   {:else if error}

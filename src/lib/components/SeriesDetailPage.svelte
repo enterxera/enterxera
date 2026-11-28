@@ -6,11 +6,17 @@
     Bookmark,
     Check,
     ChevronDown,
+    ChevronLeft,
+    ChevronRight,
     ChevronUp,
+    Clock,
     ExternalLink,
     Film,
+    Globe,
+    HelpCircle,
     Layers,
     Play,
+    Search,
     Share2,
     ShieldCheck,
     Star,
@@ -28,6 +34,9 @@
   } from '../anilistClient';
   import type { AnimePageSnapshot } from '../shared/animeSnapshot';
   import {
+    buildOfficialYouTubeSearchUrl,
+    buildPlatformSearchFallbackUrl,
+    cleanAnimeTitleForSearch,
     isGuidePlaceholderEpisode,
     pickPrimaryWatchProvider,
   } from '../shared/streamingHelpers';
@@ -84,6 +93,9 @@
   let showAllEpisodes = $state(false);
   let episodePage = $state(0);
   let activeSubTab = $state<'cast' | 'staff' | 'relations'>('cast');
+  let activeSection = $state<string>('detail-overview');
+  let statusMenuOpen = $state(false);
+  let statusMenuContainer = $state<HTMLDivElement | null>(null);
   let seasonMenuOpen = $state(false);
   let seasonMenuContainer = $state<HTMLDivElement | null>(null);
   let mobileSeasonSheetEl = $state<HTMLDivElement | null>(null);
@@ -161,7 +173,9 @@
     showAllNominations = false;
     showAllEpisodes = false;
     episodePage = 0;
+    statusMenuOpen = false;
     seasonMenuOpen = false;
+    activeSection = 'detail-overview';
     activeEpisodeSeasonId = id;
     seasonEpisodesData = null;
     loadingSeasonEpisodes = false;
@@ -327,6 +341,12 @@
 
   function scrollToAwards() {
     const el = document.getElementById('detail-awards');
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function scrollToSection(sectionId: string) {
+    activeSection = sectionId;
+    const el = document.getElementById(sectionId);
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
@@ -708,6 +728,128 @@
       'Verified season episodes & official streaming links.'
     );
   });
+  let sectionNavTabs = $derived.by(() => {
+    if (!detail) return [] as Array<{ id: string; label: string }>;
+    const tabs: Array<{ id: string; label: string }> = [
+      { id: 'detail-overview', label: 'Overview' },
+    ];
+    if (loadingWatchOrder || watchOrder) {
+      tabs.push({ id: 'detail-watch-order', label: 'Watch Order' });
+    }
+    if (activeStreamingProviders.length > 0) {
+      tabs.push({ id: 'detail-where-to-watch', label: 'Where to Watch' });
+    }
+    tabs.push({
+      id: 'detail-episodes',
+      label:
+        activeEpisodesList.length > 0
+          ? `Episodes (${activeEpisodesList.length})`
+          : 'Episodes',
+    });
+    tabs.push({ id: 'detail-cast', label: 'Cast & Staff' });
+    tabs.push({ id: 'detail-reviews', label: 'Reviews' });
+    if (detail.recommendations.length > 0) {
+      tabs.push({ id: 'detail-recommendations', label: 'More Like This' });
+    }
+    return tabs;
+  });
+
+  $effect(() => {
+    if (!detail || typeof IntersectionObserver === 'undefined') return;
+    const ids = sectionNavTabs.map((t) => t.id);
+    const elements = ids
+      .map((id) => document.getElementById(id))
+      .filter((el): el is HTMLElement => Boolean(el));
+    if (elements.length === 0) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((entry) => entry.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        if (visible[0]?.target?.id) {
+          activeSection = visible[0].target.id;
+        }
+      },
+      { rootMargin: '-150px 0px -55% 0px', threshold: 0.01 }
+    );
+
+    for (const el of elements) {
+      observer.observe(el);
+    }
+
+    return () => observer.disconnect();
+  });
+
+  let tabsContainer = $state<HTMLElement | null>(null);
+  let canScrollLeft = $state(false);
+  let canScrollRight = $state(false);
+  let isDraggingTabs = false;
+  let dragStartX = 0;
+  let dragScrollLeft = 0;
+  let hasDraggedTabs = false;
+
+  function updateTabsScrollState() {
+    if (!tabsContainer) return;
+    const { scrollLeft, scrollWidth, clientWidth } = tabsContainer;
+    canScrollLeft = scrollLeft > 6;
+    canScrollRight = scrollLeft + clientWidth < scrollWidth - 6;
+  }
+
+  function scrollTabs(direction: 'left' | 'right') {
+    if (!tabsContainer) return;
+    const delta = direction === 'left' ? -260 : 260;
+    tabsContainer.scrollBy({ left: delta, behavior: 'smooth' });
+  }
+
+  function handleTabsWheel(e: WheelEvent) {
+    if (!tabsContainer) return;
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && tabsContainer.scrollWidth > tabsContainer.clientWidth) {
+      tabsContainer.scrollLeft += e.deltaY;
+      e.preventDefault();
+      updateTabsScrollState();
+    }
+  }
+
+  function handleTabsMouseDown(e: MouseEvent) {
+    if (!tabsContainer || e.button !== 0) return;
+    isDraggingTabs = true;
+    hasDraggedTabs = false;
+    dragStartX = e.pageX - tabsContainer.offsetLeft;
+    dragScrollLeft = tabsContainer.scrollLeft;
+  }
+
+  function handleTabsMouseMove(e: MouseEvent) {
+    if (!isDraggingTabs || !tabsContainer) return;
+    const x = e.pageX - tabsContainer.offsetLeft;
+    const walk = (x - dragStartX) * 1.4;
+    if (Math.abs(walk) > 4) {
+      hasDraggedTabs = true;
+    }
+    tabsContainer.scrollLeft = dragScrollLeft - walk;
+    updateTabsScrollState();
+  }
+
+  function handleTabsMouseUp() {
+    isDraggingTabs = false;
+  }
+
+  $effect(() => {
+    if (!tabsContainer) return;
+    updateTabsScrollState();
+    const handleResize = () => updateTabsScrollState();
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  });
+
+  $effect(() => {
+    if (!activeSection || !tabsContainer) return;
+    const activeBtn = tabsContainer.querySelector(`[data-tab-id="${activeSection}"]`) as HTMLElement | null;
+    if (activeBtn) {
+      activeBtn.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+    }
+  });
+
   $effect(() => {
     if (seasonMenuOpen && typeof window !== 'undefined' && window.innerWidth < 640) {
       return lockBodyScroll();
@@ -723,10 +865,14 @@
     if (seasonMenuOpen && !insideDesktop && !insideMobile) {
       seasonMenuOpen = false;
     }
+    if (statusMenuOpen && !(statusMenuContainer && statusMenuContainer.contains(target))) {
+      statusMenuOpen = false;
+    }
   }}
   onkeydown={(e) => {
-    if (e.key === 'Escape' && seasonMenuOpen) {
-      seasonMenuOpen = false;
+    if (e.key === 'Escape') {
+      if (seasonMenuOpen) seasonMenuOpen = false;
+      if (statusMenuOpen) statusMenuOpen = false;
     }
   }}
 />
@@ -751,7 +897,7 @@
     </div>
   {:else if detail}
     <!-- 1. CRUNCHYROLL FULL-BLEED CINEMATIC HERO STAGE -->
-    <section class="relative w-full overflow-hidden bg-[#040814]">
+    <section class="relative w-full bg-[#040814] {statusMenuOpen ? 'z-[35]' : 'z-10'}">
       {#if showTrailer && detail.trailer?.site === 'youtube'}
         <div class="mx-auto max-w-[1440px] px-4 pt-24 pb-10 sm:px-6 sm:pt-24 lg:px-10 lg:pt-28">
           <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -782,51 +928,61 @@
       {:else}
         {@const detailBannerSrc = detail.bannerImage || detail.heroPoster || detail.coverImage}
         {@const detailPosterSrc = detail.heroPoster || detail.coverImage}
-        <div class="relative min-h-[560px] w-full lg:min-h-[640px]">
-          <!-- Crisp GPU-composited hero backdrop -->
-          {#if detailBannerSrc && !bannerFailedMap[detailBannerSrc]}
-            {#if !bannerLoadedMap[detailBannerSrc]}
-              <div class="exe-shimmer absolute inset-0"></div>
+        {@const detailAccent = detail.coverColor || '#2563EB'}
+        <div class="relative min-h-[540px] w-full lg:min-h-[620px]">
+          <!-- Clipped GPU-composited hero backdrop & scrims -->
+          <div class="pointer-events-none absolute inset-0 overflow-hidden bg-[#040814]">
+            {#if detailBannerSrc && !bannerFailedMap[detailBannerSrc]}
+              {#if !bannerLoadedMap[detailBannerSrc]}
+                <div class="exe-shimmer absolute inset-0"></div>
+              {/if}
+              <img
+                use:watchImg={{
+                  src: detailBannerSrc,
+                  onLoad: () => (bannerLoadedMap[detailBannerSrc] = true),
+                  onError: () => (bannerFailedMap[detailBannerSrc] = true),
+                }}
+                src={detailBannerSrc}
+                srcset={detail.bannerImage && detail.bannerSrcSet ? detail.bannerSrcSet : undefined}
+                sizes="100vw"
+                fetchpriority="high"
+                loading="eager"
+                alt={`${detail.title} hero backdrop`}
+                decoding="async"
+                referrerpolicy="no-referrer"
+                class="animate-ken-burns gpu-layer h-full w-full object-cover transition-opacity duration-300 {detail.bannerImage ? 'object-[55%_25%]' : 'object-[center_20%]'} {bannerLoadedMap[detailBannerSrc] ? 'opacity-60' : 'opacity-0'}"
+              />
+            {:else}
+              <div
+                class="h-full w-full"
+                style={`background: radial-gradient(circle at 75% 30%, ${detailAccent}, #040814 78%);`}
+              ></div>
             {/if}
-            <img
-              use:watchImg={{
-                src: detailBannerSrc,
-                onLoad: () => (bannerLoadedMap[detailBannerSrc] = true),
-                onError: () => (bannerFailedMap[detailBannerSrc] = true),
-              }}
-              src={detailBannerSrc}
-              srcset={detail.bannerImage && detail.bannerSrcSet ? detail.bannerSrcSet : undefined}
-              sizes="100vw"
-              fetchpriority="high"
-              loading="eager"
-              alt={`${detail.title} hero backdrop`}
-              decoding="async"
-              referrerpolicy="no-referrer"
-              class="animate-ken-burns gpu-layer absolute inset-0 h-full w-full object-cover object-center transition-opacity duration-300 {bannerLoadedMap[detailBannerSrc] ? 'opacity-55' : 'opacity-0'}"
-            />
-          {:else}
+
+            <!-- Subtle series color atmospheric glow -->
             <div
-              class="absolute inset-0"
-              style={`background: radial-gradient(circle at 75% 30%, ${detail.coverColor || '#1D4ED8'}, #040814 78%);`}
+              class="absolute inset-0 opacity-40 mix-blend-screen"
+              aria-hidden="true"
+              style={`background: radial-gradient(58% 60% at 75% 30%, ${detailAccent}44 0%, transparent 72%);`}
             ></div>
-          {/if}
 
-          <!-- Deep sapphire glass vignette scrims -->
-          <div
-            class="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#040814] via-[#050D22]/85 to-[#040814]/40"
-          ></div>
-          <div
-            class="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#040814] via-[#040814]/35 to-[#040814]/65"
-          ></div>
+            <!-- Deep sapphire glass vignette scrims -->
+            <div
+              class="absolute inset-0 bg-gradient-to-r from-[#040814] via-[#050D22]/85 via-45% to-[#040814]/25"
+            ></div>
+            <div
+              class="absolute inset-0 bg-gradient-to-t from-[#040814] via-[#040814]/40 to-[#040814]/70"
+            ></div>
+          </div>
 
-          <div class="relative z-10 mx-auto max-w-[1440px] px-4 pt-24 pb-10 sm:px-6 sm:pt-24 sm:pb-12 lg:px-10 lg:pt-28 lg:pb-14">
+          <div class="relative z-10 mx-auto max-w-[1440px] px-4 pt-24 pb-10 sm:px-6 sm:pt-24 sm:pb-12 lg:px-10 lg:pt-28 lg:pb-12">
             <!-- Top Breadcrumb & Back Control -->
             <div class="flex flex-wrap items-center justify-between gap-4">
               <div class="flex items-center gap-3">
                 <button
                   type="button"
                   onclick={onBack}
-                  class="inline-flex items-center gap-2 rounded-xl bg-[#0D1E42]/92 px-3.5 py-2 text-xs font-semibold text-white md:bg-[#0D1E42]/85 md:backdrop-blur-xl transition-colors hover:bg-[#163066] hover:text-[#38BDF8]"
+                  class="inline-flex items-center gap-2 rounded-xl border border-sky-300/15 bg-[#0D1E42]/88 px-3.5 py-2 text-xs font-semibold text-white md:bg-[#0D1E42]/75 md:backdrop-blur-xl transition-colors hover:border-[#38BDF8]/50 hover:bg-[#163066] hover:text-[#38BDF8]"
                 >
                   <ArrowLeft class="h-3.5 w-3.5" />
                   <span>Back to Browse</span>
@@ -835,7 +991,7 @@
                 <span class="hidden items-center gap-2 text-xs font-medium text-slate-300/75 sm:inline-flex">
                   <span class="text-[#38BDF8] uppercase">{detail.format}</span>
                   <span aria-hidden="true">·</span>
-                  <span>{detail.status}</span>
+                  <span>{detail.status.replace(/_/g, ' ')}</span>
                   {#if detail.seasonYear}
                     <span aria-hidden="true">·</span>
                     <span class="tabular-nums">{detail.seasonYear}</span>
@@ -843,18 +999,16 @@
                 </span>
               </div>
 
-              <div class="flex items-center gap-2.5">
-                <a
-                  href={detail.siteUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="inline-flex items-center gap-2 rounded-lg border border-[#3B62C4]/45 bg-[#08132B]/92 px-3 py-1.5 font-mono text-[11px] font-semibold text-[#93C5FD] md:bg-[#08132B]/75 md:backdrop-blur-xl transition-colors hover:border-[#38BDF8]/60 hover:text-white tabular-nums"
-                >
-                  <MalBrandLogo variant="badge" size="xs" />
-                  <span>MAL #{detail.id}</span>
-                  <ExternalLink class="h-3 w-3" />
-                </a>
-              </div>
+              <a
+                href={detail.siteUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-300/80 transition-colors hover:text-[#38BDF8]"
+              >
+                <MalBrandLogo variant="badge" size="xs" />
+                <span class="font-mono tabular-nums">MAL #{detail.id}</span>
+                <ExternalLink class="h-3 w-3" />
+              </a>
             </div>
 
             <!-- Main Crunchyroll Poster + Series Metadata Lockup -->
@@ -1064,80 +1218,49 @@
                   </div>
                 {/if}
 
-                <!-- Official MAL Rating Lockup + Rank, Members & Raters Line -->
-                <div class="mt-4 flex flex-wrap items-center gap-x-3.5 gap-y-2 text-sm text-slate-200">
-                  <a
-                    href={detail.siteUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="inline-flex items-center gap-2 rounded-xl border border-[#3B62C4]/40 bg-[#08132B]/85 px-2.5 py-1.5 transition-colors hover:border-[#38BDF8]/60"
-                    title="View official rating on MyAnimeList"
+                <!-- Clean Inline Rating, Rank & Series Specs Strip -->
+                <div class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-slate-200 sm:text-sm">
+                  <button
+                    type="button"
+                    onclick={() => scrollToSection('detail-overview')}
+                    class="inline-flex items-center gap-1.5 font-semibold text-white transition-colors hover:text-[#38BDF8]"
+                    title="View full rating & stats breakdown"
                   >
-                    <MalBrandLogo variant="badge" size="sm" />
-                    {#if displayMalScore !== null}
-                      <div class="flex items-center gap-1.5">
-                        <div class="flex items-center gap-0.5" aria-label={`Rated ${displayMalScore.toFixed(2)} out of 10 on MyAnimeList`}>
-                          {#each [1, 2, 3, 4, 5] as starIdx (starIdx)}
-                            <Star
-                              class="h-3.5 w-3.5 {starScore >= starIdx - 0.3
-                                ? 'fill-[#22D3EE] text-[#22D3EE]'
-                                : 'text-sky-300/25'}"
-                            />
-                          {/each}
-                        </div>
-                        <span class="font-display text-base font-bold text-white tabular-nums">
-                          {displayMalScore.toFixed(2)}
-                        </span>
-                        <span class="text-[11px] font-medium text-slate-400 tabular-nums">/ 10</span>
-                      </div>
-                    {:else}
-                      <span class="text-xs font-semibold text-slate-300 tabular-nums">N/A</span>
-                    {/if}
-                  </a>
+                    <Star class="h-4 w-4 fill-[#22D3EE] text-[#22D3EE]" />
+                    <span class="font-display text-base font-bold tabular-nums">
+                      {displayMalScore !== null ? displayMalScore.toFixed(2) : 'N/A'}
+                    </span>
+                    <span class="font-mono text-[11px] font-semibold text-[#38BDF8]">MAL</span>
+                  </button>
 
                   {#if displayMalRank !== null}
+                    <span class="text-slate-500" aria-hidden="true">·</span>
                     <span class="font-mono text-xs font-semibold text-[#38BDF8] tabular-nums">
-                      Ranked <span class="text-white">#{displayMalRank.toLocaleString()}</span>
+                      #{displayMalRank.toLocaleString()} Ranked
                     </span>
                   {/if}
 
-                  {#if displayMalMembers !== null}
-                    <span class="text-sky-300/30" aria-hidden="true">·</span>
-                    <span class="font-mono text-xs text-slate-200/90 tabular-nums">
-                      <span class="font-semibold text-white">{displayMalMembers.toLocaleString()}</span>
-                      <span class="text-slate-400">Members</span>
-                    </span>
-                  {/if}
-
-                  {#if displayMalRaters !== null}
-                    <span class="text-sky-300/30" aria-hidden="true">·</span>
-                    <span class="font-mono text-xs text-slate-200/90 tabular-nums">
-                      <span class="font-semibold text-white">{displayMalRaters.toLocaleString()}</span>
-                      <span class="text-slate-400">Raters</span>
-                    </span>
-                  {/if}
-
-                  <span class="hidden text-sky-300/30 sm:inline" aria-hidden="true">|</span>
-                  <span class="text-xs font-semibold text-slate-200/85">
-                    Japanese Audio · Subtitled
-                  </span>
                   {#if detail.episodes}
-                    <span class="text-sky-300/30" aria-hidden="true">·</span>
-                    <span class="font-mono text-xs text-slate-300/80 tabular-nums">
+                    <span class="text-slate-500" aria-hidden="true">·</span>
+                    <span class="font-mono text-xs text-slate-300/85 tabular-nums">
                       {detail.episodes} {detail.episodes === 1 ? 'Episode' : 'Episodes'}
+                    </span>
+                  {/if}
+
+                  <span class="text-slate-500" aria-hidden="true">·</span>
+                  <span class="text-xs font-medium text-slate-300/90">Japanese Audio</span>
+
+                  {#if detail.genres.length > 0}
+                    <span class="hidden text-slate-500 sm:inline" aria-hidden="true">·</span>
+                    <span class="hidden text-xs font-medium text-[#38BDF8] sm:inline">
+                      {detail.genres.slice(0, 3).join(' · ')}
                     </span>
                   {/if}
                 </div>
 
-                <!-- Genres Line (unboxed clean editorial links) -->
                 {#if detail.genres.length > 0}
-                  <div class="mt-3 flex flex-wrap items-center gap-2 text-xs font-medium text-[#38BDF8]">
-                    {#each detail.genres as genre, idx (genre)}
-                      <span>{genre}</span>
-                      {#if idx < detail.genres.length - 1}
-                        <span class="text-sky-300/35" aria-hidden="true">·</span>
-                      {/if}
-                    {/each}
+                  <div class="mt-2 flex flex-wrap items-center gap-1.5 text-xs font-medium text-[#38BDF8] sm:hidden">
+                    {detail.genres.slice(0, 4).join(' · ')}
                   </div>
                 {/if}
 
@@ -1145,7 +1268,7 @@
                 {#if detail.nextAiringEpisode}
                   <div class="mt-4 flex flex-wrap items-center gap-3">
                     <div class="inline-flex items-center gap-2 rounded-xl border border-cyan-300/25 bg-[#0A1A38]/92 px-3.5 py-2 text-xs md:bg-[#0A1A38]/75 md:backdrop-blur-xl">
-                      <span class="h-2 w-2 animate-pulse rounded-full bg-[#22D3EE]"></span>
+                      <Clock class="h-3.5 w-3.5 text-[#22D3EE]" />
                       <span class="font-semibold text-white">
                         Episode {detail.nextAiringEpisode.episode} airs in
                       </span>
@@ -1154,13 +1277,13 @@
                   </div>
                 {/if}
 
-                <!-- Primary Action Row -->
+                <!-- Focused Single-Line Hero Action Bar -->
                 <div class="mt-6 flex flex-wrap items-center gap-2.5 sm:gap-3">
                   {#if firstPlayableEpisodeIndex >= 0}
                     <button
                       type="button"
                       onclick={() => playEpisodeInSite(firstPlayableEpisodeIndex)}
-                      class="inline-flex w-full items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-[#059669] to-[#06B6D4] px-5 py-3 text-xs font-bold tracking-wider text-white uppercase shadow-[0_10px_28px_rgba(16,185,129,0.38)] transition-transform duration-150 hover:brightness-110 active:scale-[0.98] sm:w-auto sm:px-6"
+                      class="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#059669] to-[#06B6D4] px-5 py-2.5 text-xs font-bold tracking-wide text-white uppercase shadow-[0_10px_28px_rgba(16,185,129,0.38)] transition-transform duration-150 hover:brightness-110 active:scale-[0.98] sm:w-auto"
                     >
                       <Play class="h-4 w-4 shrink-0 fill-white" />
                       <span class="truncate">
@@ -1171,7 +1294,7 @@
                     <button
                       type="button"
                       onclick={() => watchFreePlaylist(primaryFreeStream.id)}
-                      class="inline-flex w-full items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-[#059669] to-[#06B6D4] px-5 py-3 text-xs font-bold tracking-wider text-white uppercase shadow-[0_10px_28px_rgba(16,185,129,0.38)] transition-transform duration-150 hover:brightness-110 active:scale-[0.98] sm:w-auto sm:px-6"
+                      class="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#059669] to-[#06B6D4] px-5 py-2.5 text-xs font-bold tracking-wide text-white uppercase shadow-[0_10px_28px_rgba(16,185,129,0.38)] transition-transform duration-150 hover:brightness-110 active:scale-[0.98] sm:w-auto"
                     >
                       <Play class="h-4 w-4 shrink-0 fill-white" />
                       <span class="truncate">
@@ -1179,34 +1302,38 @@
                       </span>
                     </button>
                   {:else if primaryWatchProvider}
-                    <a
-                      href={primaryWatchProvider.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      class="inline-flex w-full items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] px-5 py-3 text-xs font-bold tracking-wider text-white uppercase shadow-[0_10px_28px_rgba(14,165,233,0.42)] transition-transform duration-150 hover:brightness-110 active:scale-[0.98] sm:w-auto sm:px-6"
-                    >
-                      <Play class="h-4 w-4 shrink-0 fill-white" />
-                      <span class="truncate">Watch on {primaryWatchProvider.displayName}</span>
-                      <ExternalLink class="h-3.5 w-3.5 shrink-0" />
-                    </a>
+                    {@const providerSearchUrl = primaryWatchProvider.fallbackSearchUrl || buildPlatformSearchFallbackUrl(primaryWatchProvider.site, detail.title)}
+                    <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                      <a
+                        href={primaryWatchProvider.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] px-5 py-2.5 text-xs font-bold tracking-wide text-white uppercase shadow-[0_10px_28px_rgba(14,165,233,0.42)] transition-transform duration-150 hover:brightness-110 active:scale-[0.98] sm:flex-initial"
+                      >
+                        <Play class="h-4 w-4 shrink-0 fill-white" />
+                        <span class="truncate">Watch on {primaryWatchProvider.displayName}</span>
+                        <ExternalLink class="h-3.5 w-3.5 shrink-0" />
+                      </a>
+                      <a
+                        href={providerSearchUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={`Search ${primaryWatchProvider.displayName} catalog in your country if direct link is region-locked`}
+                        class="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-sky-300/20 bg-[#0D1E42]/88 px-3.5 py-2.5 text-xs font-semibold text-slate-200 transition-colors hover:border-cyan-300/40 hover:bg-[#163066] hover:text-white"
+                      >
+                        <Search class="h-3.5 w-3.5 text-[#38BDF8]" />
+                        <span class="hidden sm:inline">Search Catalog</span>
+                        <span class="sm:hidden">Catalog</span>
+                      </a>
+                    </div>
                   {:else}
                     <button
                       type="button"
                       onclick={scrollToEpisodes}
-                      class="inline-flex w-full items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] px-5 py-3 text-xs font-bold tracking-wider text-white uppercase shadow-[0_10px_28px_rgba(14,165,233,0.42)] transition-transform duration-150 hover:brightness-110 active:scale-[0.98] sm:w-auto sm:px-6"
+                      class="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] px-5 py-2.5 text-xs font-bold tracking-wide text-white uppercase shadow-[0_10px_28px_rgba(14,165,233,0.42)] transition-transform duration-150 hover:brightness-110 active:scale-[0.98] sm:w-auto"
                     >
                       <Play class="h-4 w-4 shrink-0 fill-white" />
                       <span>Episodes &amp; Where to Watch</span>
-                    </button>
-                  {/if}
-
-                  {#if (detail.streamingProviders?.filter((p) => !p.isTrailerOnly).length ?? 0) > 1}
-                    <button
-                      type="button"
-                      onclick={scrollToWhereToWatch}
-                      class="inline-flex items-center gap-2 rounded-xl bg-[#0D1E42]/92 px-4 py-3 text-xs font-bold tracking-wide text-[#38BDF8] uppercase md:bg-[#0D1E42]/85 md:backdrop-blur-xl transition-colors hover:bg-[#163066] hover:text-white sm:px-5"
-                    >
-                      <span>All Platforms ({detail.streamingProviders?.filter((p) => !p.isTrailerOnly).length})</span>
                     </button>
                   {/if}
 
@@ -1214,7 +1341,7 @@
                     <button
                       type="button"
                       onclick={() => (showTrailer = true)}
-                      class="inline-flex items-center gap-2 rounded-xl bg-[#0D1E42]/92 px-4 py-3 text-xs font-bold tracking-wide text-white uppercase md:bg-[#0D1E42]/85 md:backdrop-blur-xl transition-colors hover:bg-[#163066] sm:px-5"
+                      class="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-sky-200/20 bg-[#0D1E42]/88 px-4 py-2.5 text-xs font-semibold text-white whitespace-nowrap md:bg-[#0D1E42]/75 md:backdrop-blur-xl transition-colors hover:border-sky-300/45 hover:bg-[#163066]"
                     >
                       <Film class="h-4 w-4 text-[#38BDF8]" />
                       <span>Official Trailer</span>
@@ -1224,50 +1351,96 @@
                   <button
                     type="button"
                     onclick={() => onToggleWatchlist(detail!)}
-                    class="inline-flex items-center gap-2 rounded-xl bg-[#0D1E42]/92 px-4 py-3 text-xs font-bold tracking-wide text-white uppercase md:bg-[#0D1E42]/85 md:backdrop-blur-xl transition-colors hover:bg-[#163066] sm:px-5"
+                    class="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-sky-200/20 bg-[#0D1E42]/88 px-4 py-2.5 text-xs font-semibold text-white whitespace-nowrap md:bg-[#0D1E42]/75 md:backdrop-blur-xl transition-colors hover:border-sky-300/45 hover:bg-[#163066]"
                   >
                     {#if watchlistIds.has(detail.id)}
                       <Check class="h-4 w-4 text-[#22D3EE]" />
                       <span>In Watchlist</span>
                     {:else}
                       <Bookmark class="h-4 w-4 text-[#38BDF8]" />
-                      <span>Add to Watchlist</span>
+                      <span>Watchlist</span>
                     {/if}
                   </button>
 
-                  <!-- Watch Status Quick Selector -->
-                  <div class="no-scrollbar inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-xl bg-[#0A1836]/92 p-1 md:bg-[#0A1836]/85 md:backdrop-blur-xl">
-                    {#each ['Watching', 'Completed', 'Plan to Watch'] as statusOption (statusOption)}
-                      <button
-                        type="button"
-                        onclick={() =>
-                          onSetWatchStatus(
-                            detail!,
-                            watchStatus === statusOption ? null : (statusOption as WatchStatus)
-                          )}
-                        class="shrink-0 rounded-lg px-3 py-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors {watchStatus ===
-                        statusOption
-                          ? 'bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white'
-                          : 'text-slate-300/80 hover:text-white'}"
+                  <!-- Compact Watch Status Dropdown -->
+                  <div bind:this={statusMenuContainer} class="relative">
+                    <button
+                      type="button"
+                      onclick={(e) => {
+                        e.stopPropagation();
+                        statusMenuOpen = !statusMenuOpen;
+                      }}
+                      aria-expanded={statusMenuOpen}
+                      aria-haspopup="menu"
+                      class="inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold whitespace-nowrap transition-colors md:backdrop-blur-xl {watchStatus
+                        ? 'border-cyan-300/45 bg-[#102752]/90 text-white'
+                        : 'border-sky-200/20 bg-[#0D1E42]/88 text-slate-200 md:bg-[#0D1E42]/75 hover:border-sky-300/45 hover:bg-[#163066] hover:text-white'}"
+                    >
+                      <span>{watchStatus === 'Plan to Watch' ? 'Planned' : watchStatus ?? 'Set Status'}</span>
+                      <ChevronDown class="h-3.5 w-3.5 text-[#38BDF8] transition-transform duration-150 {statusMenuOpen ? 'rotate-180' : ''}" />
+                    </button>
+
+                    {#if statusMenuOpen}
+                      <div
+                        role="menu"
+                        class="absolute bottom-full left-0 z-50 mb-2 w-48 overflow-hidden rounded-2xl border border-sky-300/25 bg-[#08132B] p-1.5 shadow-[0_20px_50px_rgba(2,8,24,0.95)] sm:top-full sm:right-0 sm:bottom-auto sm:left-auto sm:mt-2 sm:mb-0"
                       >
-                        {statusOption === 'Plan to Watch' ? 'Planned' : statusOption}
-                      </button>
-                    {/each}
+                        {#each ['Watching', 'Completed', 'Plan to Watch'] as statusOption (statusOption)}
+                          {@const activeStatus = watchStatus === statusOption}
+                          <button
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={activeStatus}
+                            onclick={() => {
+                              statusMenuOpen = false;
+                              onSetWatchStatus(
+                                detail!,
+                                activeStatus ? null : (statusOption as WatchStatus)
+                              );
+                            }}
+                            class="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs font-semibold transition-colors {activeStatus
+                              ? 'bg-[#2563EB]/25 text-white'
+                              : 'text-slate-200 hover:bg-white/5'}"
+                          >
+                            <span>{statusOption === 'Plan to Watch' ? 'Planned' : statusOption}</span>
+                            {#if activeStatus}
+                              <Check class="h-3.5 w-3.5 text-[#22D3EE]" />
+                            {/if}
+                          </button>
+                        {/each}
+                      </div>
+                    {/if}
                   </div>
 
                   <button
                     type="button"
                     onclick={copyShareUrl}
                     aria-label="Copy series share link"
-                    class="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#0D1E42]/92 px-3.5 text-xs font-semibold text-slate-200 md:bg-[#0D1E42]/85 md:backdrop-blur-xl transition-colors hover:bg-[#163066] hover:text-white"
+                    title={copiedShare ? 'Link copied' : 'Copy series share link'}
+                    class="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-sky-200/20 bg-[#0D1E42]/88 text-slate-200 md:bg-[#0D1E42]/75 md:backdrop-blur-xl transition-colors hover:border-sky-300/45 hover:bg-[#163066] hover:text-white"
                   >
                     {#if copiedShare}
-                      <Check class="h-3.5 w-3.5 text-[#22D3EE]" />
-                      <span>Copied</span>
+                      <Check class="h-4 w-4 text-[#22D3EE]" />
                     {:else}
-                      <Share2 class="h-3.5 w-3.5 text-[#38BDF8]" />
-                      <span>Share</span>
+                      <Share2 class="h-4 w-4 text-[#38BDF8]" />
                     {/if}
+                  </button>
+                </div>
+
+                <!-- Editorial Transparency & Territory Compliance Caption -->
+                <div class="mt-3.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300/80">
+                  <span class="inline-flex items-center gap-1.5 font-semibold text-emerald-400">
+                    <ShieldCheck class="h-3.5 w-3.5" />
+                    <span>Official Rights Index</span>
+                  </span>
+                  <span class="text-slate-600" aria-hidden="true">·</span>
+                  <span>Stream availability varies by territory.</span>
+                  <button
+                    type="button"
+                    onclick={() => scrollToSection('detail-where-to-watch')}
+                    class="font-semibold text-[#38BDF8] underline underline-offset-2 hover:text-white"
+                  >
+                    View legal platforms &amp; region guide
                   </button>
                 </div>
               </div>
@@ -1277,10 +1450,70 @@
       {/if}
     </section>
 
-    <!-- 2. SYNOPSIS & COMMUNITY RATING BREAKDOWN (Crunchyroll Two-Column Layout) -->
-    <section class="mx-auto max-w-[1440px] px-4 pt-8 sm:px-6 sm:pt-10 lg:px-10">
+    <!-- 1b. STICKY SECTION JUMP NAVIGATION BAR -->
+    <nav
+      aria-label="Series sections"
+      class="sticky top-[calc(72px+env(safe-area-inset-top))] z-30 border-b border-sky-300/15 bg-[#050C1D]/96 md:top-[calc(64px+env(safe-area-inset-top))] md:bg-[#050C1D]/85 md:backdrop-blur-xl"
+    >
+      <div class="relative mx-auto flex max-w-[1440px] items-center px-4 sm:px-6 lg:px-10">
+        {#if canScrollLeft}
+          <button
+            type="button"
+            onclick={() => scrollTabs('left')}
+            aria-label="Scroll tabs left"
+            class="absolute left-2 top-1/2 z-10 hidden -translate-y-1/2 h-8 w-8 items-center justify-center rounded-full border border-sky-300/25 bg-[#061028]/95 text-slate-200 shadow-[0_4px_16px_rgba(2,8,24,0.8)] backdrop-blur transition-all hover:border-[#38BDF8] hover:bg-[#163066] hover:text-white md:flex"
+          >
+            <ChevronLeft class="h-4 w-4" />
+          </button>
+          <div class="pointer-events-none absolute left-0 top-0 bottom-0 z-[5] hidden w-10 bg-gradient-to-r from-[#050C1D] to-transparent md:block"></div>
+        {/if}
+
+        <div
+          bind:this={tabsContainer}
+          onscroll={updateTabsScrollState}
+          onwheel={handleTabsWheel}
+          onmousedown={handleTabsMouseDown}
+          onmousemove={handleTabsMouseMove}
+          onmouseup={handleTabsMouseUp}
+          onmouseleave={handleTabsMouseUp}
+          class="no-scrollbar flex w-full items-center gap-6 overflow-x-auto py-0.5 select-none sm:gap-7 lg:gap-8 cursor-grab active:cursor-grabbing"
+        >
+          {#each sectionNavTabs as tab (tab.id)}
+            {@const isActive = activeSection === tab.id}
+            <button
+              type="button"
+              data-tab-id={tab.id}
+              onclick={() => {
+                if (!hasDraggedTabs) scrollToSection(tab.id);
+              }}
+              aria-current={isActive ? 'true' : undefined}
+              class="relative shrink-0 py-3.5 text-xs font-semibold tracking-wide whitespace-nowrap transition-colors duration-150 sm:text-sm after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:origin-left after:bg-gradient-to-r after:from-[#2563EB] after:to-[#22D3EE] after:transition-transform after:duration-200 {isActive
+                ? 'text-white after:scale-x-100'
+                : 'text-slate-300/75 hover:text-white after:scale-x-0 hover:after:scale-x-100'}"
+            >
+              {tab.label}
+            </button>
+          {/each}
+        </div>
+
+        {#if canScrollRight}
+          <div class="pointer-events-none absolute right-0 top-0 bottom-0 z-[5] hidden w-10 bg-gradient-to-l from-[#050C1D] to-transparent md:block"></div>
+          <button
+            type="button"
+            onclick={() => scrollTabs('right')}
+            aria-label="Scroll tabs right"
+            class="absolute right-2 top-1/2 z-10 hidden -translate-y-1/2 h-8 w-8 items-center justify-center rounded-full border border-sky-300/25 bg-[#061028]/95 text-slate-200 shadow-[0_4px_16px_rgba(2,8,24,0.8)] backdrop-blur transition-all hover:border-[#38BDF8] hover:bg-[#163066] hover:text-white md:flex"
+          >
+            <ChevronRight class="h-4 w-4" />
+          </button>
+        {/if}
+      </div>
+    </nav>
+
+    <!-- 2. SYNOPSIS, AWARDS, REVIEWS & STICKY RATING + NOTES SIDEBAR -->
+    <section id="detail-overview" class="scroll-mt-36 mx-auto max-w-[1440px] px-4 pt-8 sm:px-6 sm:pt-10 lg:px-10">
       <div class="grid grid-cols-1 gap-6 sm:gap-8 lg:grid-cols-12">
-        <!-- Editorial Overview, Watch Order & Metadata Table -->
+        <!-- Main Editorial Column -->
         <div class="space-y-6 lg:col-span-8">
           <div class="rounded-3xl border border-sky-300/15 bg-[#08132B]/90 p-5 md:bg-[#08132B]/60 md:backdrop-blur-2xl sm:p-8">
             <div class="flex flex-wrap items-center justify-between gap-2">
@@ -1391,7 +1624,7 @@
           {#if groupedAwards.length > 0}
             <div
               id="detail-awards"
-              class="scroll-mt-24 rounded-3xl border border-amber-400/20 bg-[#08132B]/90 p-5 md:bg-[#08132B]/65 md:backdrop-blur-2xl sm:p-7"
+              class="scroll-mt-36 rounded-3xl border border-amber-400/20 bg-[#08132B]/90 p-5 md:bg-[#08132B]/65 md:backdrop-blur-2xl sm:p-7"
             >
               <div class="flex flex-wrap items-center justify-between gap-3">
                 <div class="flex items-center gap-2.5">
@@ -1510,41 +1743,15 @@
             </div>
           {/if}
 
-          <!-- Personal Watch Notes & Impressions (Local Browser Storage) -->
-          <div class="rounded-3xl border border-sky-300/15 bg-[#08132B]/90 p-5 md:bg-[#08132B]/55 md:backdrop-blur-2xl sm:p-7">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 class="font-display text-base font-bold text-white">
-                  Personal Watch Notes &amp; Review
-                </h3>
-                <p class="mt-0.5 text-xs text-slate-400">
-                  Jot down episode impressions, favorite scenes, or rewatch reminders (saved locally on your device).
-                </p>
-              </div>
-              <button
-                type="button"
-                onclick={savePersonalNote}
-                class="rounded-xl bg-sky-500/20 px-4 py-2 text-xs font-bold tracking-wide text-[#38BDF8] uppercase ring-1 ring-sky-300/30 transition-colors hover:bg-[#0EA5E9] hover:text-white"
-              >
-                {noteSaved ? 'Saved' : 'Save Note'}
-              </button>
-            </div>
-            <textarea
-              bind:value={personalNote}
-              rows="3"
-              placeholder={`Write your notes for ${detail.title}...`}
-              aria-label={`Personal notes for ${detail.title}`}
-              class="mt-3.5 w-full rounded-2xl border border-sky-300/18 bg-[#040B1B]/90 px-4 py-3 text-base text-slate-100 placeholder-slate-500 focus:border-[#38BDF8]/60 focus:outline-none sm:text-sm"
-            ></textarea>
-          </div>
-
           <!-- Community Reviews & 1-10 Ratings -->
-          <AnimeReviewsSection animeId={detail.id} animeTitle={detail.title} />
+          <div id="detail-reviews" class="scroll-mt-36">
+            <AnimeReviewsSection animeId={detail.id} animeTitle={detail.title} />
+          </div>
         </div>
 
-        <!-- Official MyAnimeList Score, Rank, Members, Raters & Theme Tags Card -->
-        <aside class="lg:col-span-4">
-          <div class="h-full rounded-3xl border border-sky-300/18 bg-[#09152E]/90 p-5 md:bg-[#09152E]/65 md:backdrop-blur-2xl sm:p-7">
+        <!-- Sticky Right Sidebar: MyAnimeList Score, Stats, Themes & Personal Notes -->
+        <aside class="space-y-5 lg:col-span-4 lg:sticky lg:top-36 lg:self-start">
+          <div class="rounded-3xl border border-sky-300/18 bg-[#09152E]/90 p-5 md:bg-[#09152E]/65 md:backdrop-blur-2xl sm:p-7">
             <div class="flex items-center justify-between gap-3 border-b border-sky-300/15 pb-4">
               <a
                 href={detail.siteUrl}
@@ -1665,6 +1872,34 @@
               </div>
             {/if}
           </div>
+
+          <!-- Personal Watch Notes & Impressions -->
+          <div class="rounded-3xl border border-sky-300/15 bg-[#08132B]/90 p-5 md:bg-[#08132B]/60 md:backdrop-blur-2xl sm:p-6">
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="font-display text-base font-bold text-white">
+                Personal Watch Notes
+              </h3>
+              <button
+                type="button"
+                onclick={savePersonalNote}
+                class="rounded-xl bg-sky-500/20 px-3.5 py-1.5 text-xs font-bold tracking-wide text-[#38BDF8] uppercase ring-1 ring-sky-300/30 transition-colors hover:bg-[#0EA5E9] hover:text-white"
+              >
+                {noteSaved ? 'Saved' : 'Save'}
+              </button>
+            </div>
+            <p class="mt-1 text-xs text-slate-400">
+              {authStore.user
+                ? 'Synced to your account across devices.'
+                : 'Saved on this device. Sign in to sync across devices.'}
+            </p>
+            <textarea
+              bind:value={personalNote}
+              rows="3"
+              placeholder={`Write notes or episode reminders for ${detail.title}...`}
+              aria-label={`Personal notes for ${detail.title}`}
+              class="mt-3 w-full rounded-2xl border border-sky-300/18 bg-[#040B1B]/90 px-3.5 py-2.5 text-base text-slate-100 placeholder-slate-500 focus:border-[#38BDF8]/60 focus:outline-none sm:text-sm"
+            ></textarea>
+          </div>
         </aside>
       </div>
     </section>
@@ -1692,7 +1927,7 @@
     />
 
     <!-- 3. CRUNCHYROLL-STYLE EPISODES & SEASON SWITCHER SECTION -->
-    <section id="detail-episodes" class="mx-auto max-w-[1440px] px-4 pt-10 sm:px-6 sm:pt-14 lg:px-10">
+    <section id="detail-episodes" class="scroll-mt-36 mx-auto max-w-[1440px] px-4 pt-10 sm:px-6 sm:pt-14 lg:px-10">
       <div class="flex flex-col justify-between gap-4 border-b border-sky-300/15 pb-5 sm:flex-row sm:items-center">
         <div>
           <div class="flex flex-wrap items-center gap-3">
@@ -2125,13 +2360,16 @@
               </button>
             {:else}
               {@const isGuideOnly = isGuidePlaceholderEpisode(ep)}
-              <a
-                href={ep.url}
-                target="_blank"
-                rel="noopener noreferrer"
+              {@const epFallbackSearch = ep.fallbackSearchUrl || buildOfficialYouTubeSearchUrl(displayedSeasonTitle, ep.epNum)}
+              <div
                 class="gpu-layer group flex flex-col overflow-hidden rounded-2xl border border-sky-300/15 bg-[#09152E]/85 transition-transform duration-200 ease-out hover:-translate-y-1 hover:border-cyan-300/45"
               >
-                <div class="relative aspect-[16/9] w-full overflow-hidden bg-[#040814]">
+                <a
+                  href={ep.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="relative aspect-[16/9] w-full overflow-hidden bg-[#040814]"
+                >
                   {#if ep.thumbnail && !episodeFailedMap[ep.thumbnail]}
                     {@const epThumbOut = ep.thumbnail}
                     {#if !episodeLoadedMap[epThumbOut]}
@@ -2175,7 +2413,7 @@
                       ? `${ep.runtime || displayedSeasonDuration}m`
                       : 'HD'}
                   </div>
-                </div>
+                </a>
 
                 <div class="flex flex-1 flex-col justify-between p-4">
                   <div>
@@ -2183,9 +2421,16 @@
                       <span class="truncate">{ep.site}</span>
                       <span class="shrink-0 font-mono text-slate-400 tabular-nums">E{ep.epNum}</span>
                     </div>
-                    <h3 class="mt-1.5 line-clamp-2 text-sm font-semibold text-white transition-colors group-hover:text-[#38BDF8]">
-                      {ep.title}
-                    </h3>
+                    <a
+                      href={ep.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="mt-1.5 block"
+                    >
+                      <h3 class="line-clamp-2 text-sm font-semibold text-white transition-colors hover:text-[#38BDF8]">
+                        {ep.title}
+                      </h3>
+                    </a>
                     {#if ep.overview}
                       <p class="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-slate-300/70">
                         {ep.overview}
@@ -2193,22 +2438,41 @@
                     {/if}
                   </div>
                   <div class="mt-3 flex items-center justify-between text-[11px] text-slate-400">
-                    <span>
+                    <span class="truncate">
                       {ep.isUpcoming
                         ? ep.airingAt
                           ? new Date(ep.airingAt * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
                           : 'Scheduled'
                         : isGuideOnly
-                          ? 'Official Guide'
+                          ? 'Synopsis Guide'
                           : 'Official Stream'}
                     </span>
-                    <span class="inline-flex items-center gap-1 font-semibold text-[#22D3EE]">
-                      {isGuideOnly || ep.isUpcoming ? 'Details' : 'Watch'}
-                      <ExternalLink class="h-3 w-3" />
-                    </span>
+                    <div class="flex items-center gap-2">
+                      {#if !isGuideOnly && !ep.isUpcoming}
+                        <a
+                          href={epFallbackSearch}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title="Search licensed stream for your territory"
+                          class="inline-flex items-center gap-1 font-semibold text-slate-400 transition-colors hover:text-[#38BDF8]"
+                        >
+                          <Search class="h-3 w-3" />
+                          <span>Search</span>
+                        </a>
+                      {/if}
+                      <a
+                        href={ep.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="inline-flex items-center gap-1 font-semibold text-[#22D3EE] transition-colors hover:text-white"
+                      >
+                        <span>{isGuideOnly || ep.isUpcoming ? 'Details' : 'Watch'}</span>
+                        <ExternalLink class="h-3 w-3" />
+                      </a>
+                    </div>
                   </div>
                 </div>
-              </a>
+              </div>
             {/if}
           {/each}
         </div>
@@ -2308,7 +2572,7 @@
     </section>
 
     <!-- 4. CHARACTERS, VOICE CAST, STAFF & FRANCHISE RELATIONS -->
-    <section class="mx-auto max-w-[1440px] px-4 pt-12 sm:px-6 sm:pt-16 lg:px-10">
+    <section id="detail-cast" class="scroll-mt-36 mx-auto max-w-[1440px] px-4 pt-12 sm:px-6 sm:pt-16 lg:px-10">
       <div class="flex flex-wrap items-center justify-between gap-4 border-b border-sky-300/15 pb-4">
         <div class="no-scrollbar flex max-w-full flex-nowrap items-center gap-2 overflow-x-auto sm:flex-wrap sm:overflow-visible">
           {#each [
@@ -2440,7 +2704,7 @@
 
   <!-- 5. CRUNCHYROLL-STYLE "MORE LIKE THIS" RECOMMENDATIONS SHELF -->
   {#if detail.recommendations.length > 0}
-    <section class="mx-auto max-w-[1440px] px-4 pt-12 sm:px-6 sm:pt-16 lg:px-10">
+    <section id="detail-recommendations" class="scroll-mt-36 mx-auto max-w-[1440px] px-4 pt-12 sm:px-6 sm:pt-16 lg:px-10">
       <div class="mb-6 flex items-end justify-between gap-4">
         <div>
           <h2 class="font-display text-2xl font-bold tracking-tight text-white">

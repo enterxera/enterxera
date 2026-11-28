@@ -188,8 +188,73 @@ export function compareStreamingProviders(a: StreamingProviderItem, b: Streaming
   return a.displayName.localeCompare(b.displayName);
 }
 
+export function cleanAnimeTitleForSearch(rawTitle: string): string {
+  if (!rawTitle) return '';
+  return rawTitle
+    .replace(/\s*\([^)]*\)/g, '')
+    .replace(/\s*Season\s+\d+/i, '')
+    .replace(/\s*2nd\s+Season/i, '')
+    .replace(/\s*3rd\s+Season/i, '')
+    .replace(/\s*4th\s+Season/i, '')
+    .replace(/\s*Part\s+\d+/i, '')
+    .replace(/[:：].*$/, '')
+    .trim();
+}
+
+export function buildPlatformSearchFallbackUrl(site: string, seriesTitle: string): string {
+  const cleanTitle = cleanAnimeTitleForSearch(seriesTitle) || seriesTitle.trim();
+  const lowerSite = site.toLowerCase();
+
+  if (lowerSite.includes('crunchyroll')) {
+    return `https://www.crunchyroll.com/search?q=${encodeURIComponent(cleanTitle || 'anime')}`;
+  }
+  if (lowerSite.includes('netflix')) {
+    return `https://www.netflix.com/search?q=${encodeURIComponent(cleanTitle || 'anime')}`;
+  }
+  if (lowerSite.includes('bilibili')) {
+    return `https://www.bilibili.tv/en/search-result?q=${encodeURIComponent(cleanTitle || 'anime')}`;
+  }
+  if (lowerSite.includes('hidive')) {
+    return `https://www.hidive.com/search?q=${encodeURIComponent(cleanTitle || 'anime')}`;
+  }
+  if (lowerSite.includes('hulu')) {
+    return `https://www.hulu.com/search?q=${encodeURIComponent(cleanTitle || 'anime')}`;
+  }
+  if (lowerSite.includes('youtube')) {
+    return `https://www.youtube.com/results?search_query=${encodeURIComponent(`${cleanTitle} official anime episode`)}`;
+  }
+  if (lowerSite.includes('disney')) {
+    return `https://www.disneyplus.com/search?q=${encodeURIComponent(cleanTitle || 'anime')}`;
+  }
+  if (lowerSite.includes('prime') || lowerSite.includes('amazon')) {
+    return `https://www.amazon.com/s?k=${encodeURIComponent(`${cleanTitle} anime`)}`;
+  }
+  if (lowerSite.includes('tubi')) {
+    return `https://tubitv.com/search/${encodeURIComponent(cleanTitle || 'anime')}`;
+  }
+  if (lowerSite.includes('pluto')) {
+    return `https://pluto.tv/en/search/details/channels?q=${encodeURIComponent(cleanTitle || 'anime')}`;
+  }
+  if (lowerSite.includes('iq') || lowerSite.includes('iqiyi')) {
+    return `https://www.iq.com/search?query=${encodeURIComponent(cleanTitle || 'anime')}`;
+  }
+  return `https://www.google.com/search?q=${encodeURIComponent(`watch ${cleanTitle} official anime license`)}`;
+}
+
+export function buildOfficialYouTubeSearchUrl(
+  seriesTitle: string,
+  episodeNum?: number | null
+): string {
+  const cleanTitle = cleanAnimeTitleForSearch(seriesTitle) || seriesTitle.trim();
+  const epPart = episodeNum ? ` episode ${episodeNum}` : ' episode 1';
+  return `https://www.youtube.com/results?search_query=${encodeURIComponent(
+    `${cleanTitle}${epPart} official anime Muse Asia AniOne`
+  )}`;
+}
+
 export function buildBaselineStreamingProviders(
-  rawLinks: RawExternalLinkData[]
+  rawLinks: RawExternalLinkData[],
+  seriesTitle: string = ''
 ): StreamingProviderItem[] {
   const streamingLinks = rawLinks.filter(
     (link) =>
@@ -231,6 +296,11 @@ export function buildBaselineStreamingProviders(
       }
     }
 
+    const fallbackSearchUrl = buildPlatformSearchFallbackUrl(siteName, seriesTitle);
+    const regionalNotice = isYouTube
+      ? 'Official YouTube stream. Licensing territories vary by publisher.'
+      : 'Official distributor catalog. Territorial availability applies.';
+
     return {
       id: `${link.id}-${siteName}`,
       site: siteName,
@@ -250,6 +320,8 @@ export function buildBaselineStreamingProviders(
       youtubePlaylistTitle: null,
       embedUrl,
       isTrailerOnly: channelOnly || undefined,
+      fallbackSearchUrl,
+      regionalNotice,
     };
   });
 
@@ -274,15 +346,27 @@ export function pickPrimaryWatchProvider(
 
 export function attachPlatformFallbackToEpisodes(
   episodes: StreamingEpisodeItem[],
-  providers: StreamingProviderItem[]
+  providers: StreamingProviderItem[],
+  seriesTitle: string = ''
 ): StreamingEpisodeItem[] {
   const primaryProvider = pickPrimaryWatchProvider(providers);
   if (episodes.length === 0) return episodes;
 
-  return episodes.map((ep) => {
+  return episodes.map((ep, idx) => {
     const cleanUrl = ep.url ? normalizeStreamingUrl(ep.url) : ep.url;
+    const epNum = idx + 1;
+    const fallbackSearchUrl =
+      ep.fallbackSearchUrl ||
+      buildOfficialYouTubeSearchUrl(seriesTitle, epNum) ||
+      primaryProvider?.fallbackSearchUrl ||
+      null;
+
     if (!isGuidePlaceholderEpisode({ url: cleanUrl, site: ep.site })) {
-      return cleanUrl !== ep.url ? { ...ep, url: cleanUrl } : ep;
+      return {
+        ...ep,
+        url: cleanUrl || fallbackSearchUrl || '#',
+        fallbackSearchUrl,
+      };
     }
 
     if (primaryProvider) {
@@ -290,9 +374,14 @@ export function attachPlatformFallbackToEpisodes(
         ...ep,
         url: primaryProvider.url,
         site: primaryProvider.displayName,
+        fallbackSearchUrl,
       };
     }
 
-    return cleanUrl !== ep.url ? { ...ep, url: cleanUrl } : ep;
+    return {
+      ...ep,
+      url: cleanUrl || fallbackSearchUrl || '#',
+      fallbackSearchUrl,
+    };
   });
 }

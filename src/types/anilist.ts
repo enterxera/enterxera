@@ -70,6 +70,7 @@ export interface StreamingEpisodeItem {
   isUpcoming?: boolean;
   inSiteEmbedUrl?: string | null;
   inSiteProvider?: string | null;
+  fallbackSearchUrl?: string | null;
 }
 
 export interface SeasonEpisodesResponse {
@@ -169,6 +170,8 @@ export interface StreamingProviderItem {
   embedUrl: string | null;
   isTrailerOnly?: boolean;
   playlistVideos?: YouTubeEpisodeVideo[];
+  fallbackSearchUrl?: string | null;
+  regionalNotice?: string | null;
 }
 
 export interface AnimeDetail extends AnimeSummary {
