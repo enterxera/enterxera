@@ -2,9 +2,11 @@
   import {
     ArrowLeft,
     ArrowUpDown,
+    Award,
     Bookmark,
     Check,
     ChevronDown,
+    ChevronUp,
     ExternalLink,
     Film,
     Layers,
@@ -12,6 +14,7 @@
     Share2,
     ShieldCheck,
     Star,
+    Trophy,
     Users,
     X,
   } from 'lucide-svelte';
@@ -75,6 +78,7 @@
 
   let showTrailer = $state(false);
   let showReferenceBlurb = $state(false);
+  let showAllNominations = $state(false);
   const EPISODE_PAGE_SIZE = 48;
   let episodeSortAsc = $state(true);
   let showAllEpisodes = $state(false);
@@ -154,6 +158,7 @@
     errorMsg = null;
     showTrailer = false;
     showReferenceBlurb = false;
+    showAllNominations = false;
     showAllEpisodes = false;
     episodePage = 0;
     seasonMenuOpen = false;
@@ -319,6 +324,117 @@
     const el = document.getElementById('detail-watch-order');
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
+
+  function scrollToAwards() {
+    const el = document.getElementById('detail-awards');
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function formatAwardEditionLabel(ceremony: string, edition: number | null, year: number): string {
+    if (!edition) return `${ceremony} · ${year}`;
+    const mod100 = edition % 100;
+    let suffix = 'th';
+    if (mod100 < 11 || mod100 > 13) {
+      if (edition % 10 === 1) suffix = 'st';
+      else if (edition % 10 === 2) suffix = 'nd';
+      else if (edition % 10 === 3) suffix = 'rd';
+    }
+    return `${edition}${suffix} ${ceremony} · ${year}`;
+  }
+
+  let awardsList = $derived(detail?.awards ?? []);
+  let awardWins = $derived(awardsList.filter((a) => a.result === 'winner'));
+  let awardNominations = $derived(awardsList.filter((a) => a.result === 'nominee'));
+
+  let heroAwardBadge = $derived.by(() => {
+    if (awardsList.length === 0) return null;
+
+    const sortedWins = [...awardWins].sort((a, b) => {
+      const aCr = /crunchyroll/i.test(a.ceremony) ? 1 : 0;
+      const bCr = /crunchyroll/i.test(b.ceremony) ? 1 : 0;
+      if (b.year !== a.year) return b.year - a.year;
+      return bCr - aCr;
+    });
+
+    if (sortedWins.length > 0) {
+      const top = sortedWins[0];
+      let label: string;
+      if (/crunchyroll/i.test(top.ceremony)) {
+        label = `${top.year} Anime Awards Winner`;
+      } else if (/japan academy/i.test(top.ceremony)) {
+        label = `${top.year} Japan Academy Prize Winner`;
+      } else {
+        label = `${top.year} ${top.ceremony} Winner`;
+      }
+      return {
+        label,
+        isWinner: true,
+        winsCount: awardWins.length,
+        nominationsCount: awardNominations.length,
+        totalCount: awardsList.length,
+      };
+    }
+
+    const sortedNoms = [...awardNominations].sort((a, b) => {
+      const aCr = /crunchyroll/i.test(a.ceremony) ? 1 : 0;
+      const bCr = /crunchyroll/i.test(b.ceremony) ? 1 : 0;
+      if (b.year !== a.year) return b.year - a.year;
+      return bCr - aCr;
+    });
+
+    const topNom = sortedNoms[0];
+    let label: string;
+    if (/crunchyroll/i.test(topNom.ceremony)) {
+      label = `${topNom.year} Anime Awards Nominee`;
+    } else if (/japan academy/i.test(topNom.ceremony)) {
+      label = `${topNom.year} Japan Academy Prize Nominee`;
+    } else {
+      label = `${topNom.year} ${topNom.ceremony} Nominee`;
+    }
+    return {
+      label,
+      isWinner: false,
+      winsCount: 0,
+      nominationsCount: awardNominations.length,
+      totalCount: awardsList.length,
+    };
+  });
+
+  let groupedAwards = $derived.by(() => {
+    if (awardsList.length === 0) return [];
+    const groups = new Map<
+      string,
+      {
+        key: string;
+        heading: string;
+        year: number;
+        wins: typeof awardsList;
+        nominations: typeof awardsList;
+      }
+    >();
+
+    for (const item of awardsList) {
+      const key = `${item.year}|${item.ceremony}|${item.edition ?? ''}`;
+      let grp = groups.get(key);
+      if (!grp) {
+        grp = {
+          key,
+          heading: formatAwardEditionLabel(item.ceremony, item.edition ?? null, item.year),
+          year: item.year,
+          wins: [],
+          nominations: [],
+        };
+        groups.set(key, grp);
+      }
+      if (item.result === 'winner') {
+        grp.wins.push(item);
+      } else {
+        grp.nominations.push(item);
+      }
+    }
+
+    return [...groups.values()].sort((a, b) => b.year - a.year);
+  });
 
   async function copyShareUrl() {
     if (typeof window === 'undefined' || !detail) return;
@@ -898,6 +1014,56 @@
                   </p>
                 </div>
 
+                <!-- Anime Awards Winner / Nominee Lockup (directly below title) -->
+                {#if heroAwardBadge}
+                  <div class="mt-3.5 flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      onclick={scrollToAwards}
+                      class="group inline-flex items-center gap-2.5 text-left transition-opacity hover:opacity-90"
+                      title="View full awards & nominations breakdown"
+                    >
+                      <!-- Signature Crunchyroll-inspired sculpted geometric 'A' award emblem -->
+                      <svg
+                        viewBox="0 0 32 32"
+                        class="h-6 w-6 shrink-0 drop-shadow-[0_2px_10px_rgba(245,158,11,0.45)]"
+                        aria-hidden="true"
+                      >
+                        <defs>
+                          <linearGradient id="exeAwardGold" x1="0%" y1="0%" x2="100%" y2="100%">
+                            {#if heroAwardBadge.isWinner}
+                              <stop offset="0%" stop-color="#FDBA74" />
+                              <stop offset="45%" stop-color="#F97316" />
+                              <stop offset="100%" stop-color="#EA580C" />
+                            {:else}
+                              <stop offset="0%" stop-color="#E2E8F0" />
+                              <stop offset="55%" stop-color="#38BDF8" />
+                              <stop offset="100%" stop-color="#0284C7" />
+                            {/if}
+                          </linearGradient>
+                        </defs>
+                        <path
+                          fill="url(#exeAwardGold)"
+                          d="M14.2 3.5h3.6l9.6 25h-4.7l-2.3-6.3-8.6 3.1-1.3 3.2H5.8L14.2 3.5Zm1.7 6.8-3.1 8.8 5.9-2.1-2.8-6.7Z"
+                        />
+                      </svg>
+                      <span class="font-display text-sm font-semibold tracking-tight text-white transition-colors group-hover:text-amber-200 sm:text-[15px]">
+                        {heroAwardBadge.label}
+                      </span>
+                      <span class="font-mono text-xs text-slate-300/80 tabular-nums">
+                        {#if heroAwardBadge.isWinner}
+                          · {heroAwardBadge.winsCount} {heroAwardBadge.winsCount === 1 ? 'Win' : 'Wins'}
+                          {#if heroAwardBadge.totalCount > heroAwardBadge.winsCount}
+                            · {heroAwardBadge.totalCount} Noms
+                          {/if}
+                        {:else}
+                          · {heroAwardBadge.nominationsCount} {heroAwardBadge.nominationsCount === 1 ? 'Nomination' : 'Nominations'}
+                        {/if}
+                      </span>
+                    </button>
+                  </div>
+                {/if}
+
                 <!-- Official MAL Rating Lockup + Rank, Members & Raters Line -->
                 <div class="mt-4 flex flex-wrap items-center gap-x-3.5 gap-y-2 text-sm text-slate-200">
                   <a
@@ -1220,6 +1386,129 @@
               </div>
             </dl>
           </div>
+
+          <!-- Official Awards & Recognition Breakdown -->
+          {#if groupedAwards.length > 0}
+            <div
+              id="detail-awards"
+              class="scroll-mt-24 rounded-3xl border border-amber-400/20 bg-[#08132B]/90 p-5 md:bg-[#08132B]/65 md:backdrop-blur-2xl sm:p-7"
+            >
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="flex items-center gap-2.5">
+                  <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-amber-400/30 bg-amber-500/15 text-amber-300">
+                    <Trophy class="h-4.5 w-4.5" />
+                  </div>
+                  <div>
+                    <h3 class="font-display text-base font-bold text-white sm:text-lg">
+                      Awards &amp; Official Recognition
+                    </h3>
+                    <p class="text-xs text-slate-400">
+                      {#if awardWins.length > 0}
+                        {awardWins.length} {awardWins.length === 1 ? 'Win' : 'Wins'}
+                        {#if awardNominations.length > 0}
+                          · {awardsList.length} Total Nominations
+                        {/if}
+                      {:else}
+                        {awardNominations.length} Official {awardNominations.length === 1 ? 'Nomination' : 'Nominations'}
+                      {/if}
+                    </p>
+                  </div>
+                </div>
+
+                {#if awardNominations.length > 0 && (awardWins.length > 0 || groupedAwards.some((g) => g.nominations.length > 4))}
+                  <button
+                    type="button"
+                    onclick={() => (showAllNominations = !showAllNominations)}
+                    class="inline-flex items-center gap-1.5 rounded-xl border border-sky-300/20 bg-[#050D22]/85 px-3.5 py-2 text-xs font-bold tracking-wide text-[#38BDF8] uppercase transition-colors hover:border-[#38BDF8]/50 hover:text-white"
+                  >
+                    <span>
+                      {showAllNominations
+                        ? awardWins.length > 0
+                          ? 'Hide Nominations'
+                          : 'Show Fewer'
+                        : awardWins.length > 0
+                          ? `Show ${awardNominations.length} ${awardNominations.length === 1 ? 'Nomination' : 'Nominations'}`
+                          : `Show All ${awardNominations.length} Nominations`}
+                    </span>
+                    {#if showAllNominations}
+                      <ChevronUp class="h-3.5 w-3.5" />
+                    {:else}
+                      <ChevronDown class="h-3.5 w-3.5" />
+                    {/if}
+                  </button>
+                {/if}
+              </div>
+
+              <div class="mt-5 space-y-5">
+                {#each groupedAwards as grp (grp.key)}
+                  {@const visibleNoms = showAllNominations
+                    ? grp.nominations
+                    : grp.wins.length === 0
+                      ? grp.nominations.slice(0, 4)
+                      : []}
+                  {#if grp.wins.length > 0 || visibleNoms.length > 0}
+                    <div class="space-y-2.5">
+                      <div class="flex items-center justify-between gap-2 text-xs font-bold tracking-wider text-slate-300/90 uppercase">
+                        <span>{grp.heading}</span>
+                        <span class="font-mono text-[11px] font-medium text-slate-400 tabular-nums">
+                          {#if grp.wins.length > 0}
+                            {grp.wins.length} {grp.wins.length === 1 ? 'Win' : 'Wins'}
+                            {#if grp.nominations.length > 0}
+                              · {grp.wins.length + grp.nominations.length} Noms
+                            {/if}
+                          {:else}
+                            {grp.nominations.length} {grp.nominations.length === 1 ? 'Nomination' : 'Nominations'}
+                          {/if}
+                        </span>
+                      </div>
+
+                      <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                        {#each grp.wins as win (`w-${grp.key}-${win.category}-${win.detail ?? ''}`)}
+                          <div class="flex items-start gap-3 rounded-2xl border border-amber-400/30 bg-gradient-to-br from-amber-500/14 via-[#0A1836]/90 to-[#060F24]/95 px-3.5 py-3">
+                            <Trophy class="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+                            <div class="min-w-0 flex-1">
+                              <div class="flex items-center gap-2">
+                                <span class="font-mono text-[10px] font-bold tracking-wider text-amber-300 uppercase">
+                                  Winner
+                                </span>
+                              </div>
+                              <div class="mt-0.5 text-sm font-semibold text-white">
+                                {win.category}
+                              </div>
+                              {#if win.detail}
+                                <p class="mt-0.5 truncate text-xs text-amber-100/80" title={win.detail}>
+                                  {win.detail}
+                                </p>
+                              {/if}
+                            </div>
+                          </div>
+                        {/each}
+
+                        {#each visibleNoms as nom (`n-${grp.key}-${nom.category}-${nom.detail ?? ''}`)}
+                          <div class="flex items-start gap-3 rounded-2xl border border-sky-300/15 bg-[#060F24]/85 px-3.5 py-3">
+                            <Award class="mt-0.5 h-4 w-4 shrink-0 text-[#38BDF8]/80" />
+                            <div class="min-w-0 flex-1">
+                              <div class="font-mono text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                                Nominee
+                              </div>
+                              <div class="mt-0.5 text-sm font-medium text-slate-100">
+                                {nom.category}
+                              </div>
+                              {#if nom.detail}
+                                <p class="mt-0.5 truncate text-xs text-slate-400" title={nom.detail}>
+                                  {nom.detail}
+                                </p>
+                              {/if}
+                            </div>
+                          </div>
+                        {/each}
+                      </div>
+                    </div>
+                  {/if}
+                {/each}
+              </div>
+            </div>
+          {/if}
 
           <!-- Personal Watch Notes & Impressions (Local Browser Storage) -->
           <div class="rounded-3xl border border-sky-300/15 bg-[#08132B]/90 p-5 md:bg-[#08132B]/55 md:backdrop-blur-2xl sm:p-7">

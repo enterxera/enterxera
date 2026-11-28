@@ -1,6 +1,7 @@
 import type {
   AiringScheduleItem,
   AniListStudioItem,
+  AnimeAwardItem,
   AnimeDetail,
   AnimeRelationItem,
   AnimeScheduleCalendarResponse,
@@ -1323,8 +1324,8 @@ export async function fetchAnimeDetailFromBrowser(
   options?: { bypassCache?: boolean }
 ): Promise<AnimeDetail> {
   const bypassCache = Boolean(options?.bypassCache);
-  const cacheKey = `browser_detail_mal_v4:${malId}`;
-  const swrKey = `detail_mal_v4:${malId}`;
+  const cacheKey = `browser_detail_mal_v5:${malId}`;
+  const swrKey = `detail_mal_v5:${malId}`;
   if (!bypassCache) {
     const cached = getClientCached<AnimeDetail>(cacheKey);
     if (cached) return cached;
@@ -1344,6 +1345,7 @@ export async function fetchAnimeDetailFromBrowser(
       query AnimeDetailByMal($idMal: Int!) {
         Media(idMal: $idMal, type: ANIME, isAdult: false) {
           ${SUMMARY_FIELDS}
+          synonyms
           tags {
             name
             rank
@@ -1437,6 +1439,7 @@ export async function fetchAnimeDetailFromBrowser(
     `;
 
     interface RawDetailNode extends RawMediaNode {
+      synonyms?: string[] | null;
       tags?: Array<{ name: string; rank: number; isMediaSpoiler: boolean }>;
       trailer?: { id: string; site: string; thumbnail: string | null } | null;
       staff?: {
@@ -1667,6 +1670,7 @@ export async function fetchAnimeDetailFromBrowser(
             bannerImage: swrCached.bannerImage || detail.bannerImage,
             bannerSrcSet: swrCached.bannerSrcSet ?? detail.bannerSrcSet,
             heroPoster: swrCached.heroPoster || detail.heroPoster,
+            awards: swrCached.awards ?? detail.awards,
             streamingProviders:
               (swrCached.streamingProviders?.length ?? 0) > 0
                 ? swrCached.streamingProviders
@@ -1691,8 +1695,12 @@ export async function fetchAnimeDetailFromBrowser(
       base.nextAiringEpisode?.episode && base.nextAiringEpisode.episode > 1
         ? base.nextAiringEpisode.episode - 1
         : null;
+    const detailSynonyms = [
+      ...(m?.synonyms ?? []),
+      ...(malNode?.alternative_titles?.synonyms ?? []),
+    ].filter((s): s is string => typeof s === 'string' && s.trim().length > 0);
 
-    // Enrich with 100% TMDB episode stills, clearlogos, backdrops & streaming providers keyed by MAL ID
+    // Enrich with 100% TMDB episode stills, clearlogos, backdrops, awards & streaming providers keyed by MAL ID
     try {
       const res = await fetch('/api/enrich/detail', {
         method: 'POST',
@@ -1703,6 +1711,7 @@ export async function fetchAnimeDetailFromBrowser(
           anilistId: base.anilistId ?? m?.id ?? null,
           title: base.title,
           romajiTitle: base.romajiTitle,
+          synonyms: detailSynonyms,
           format: base.format,
           status: base.status,
           duration: base.duration,
@@ -1724,6 +1733,7 @@ export async function fetchAnimeDetailFromBrowser(
           heroPoster: string | null;
           streamingProviders: StreamingProviderItem[];
           streamingEpisodes: StreamingEpisodeItem[];
+          awards?: AnimeAwardItem[];
         };
         const resolvedProviders =
           enriched.streamingProviders.length > 0
@@ -1740,6 +1750,7 @@ export async function fetchAnimeDetailFromBrowser(
             enriched.streamingEpisodes,
             resolvedProviders
           ),
+          awards: Array.isArray(enriched.awards) ? enriched.awards : detail.awards ?? [],
         };
         setClientCached(cacheKey, merged);
         writeSwrCache(swrKey, merged);
@@ -2467,8 +2478,8 @@ async function backfillMissingEpisodeStills(
       ...detail,
       streamingEpisodes: workingEpisodes,
     };
-    setClientCached(`browser_detail_mal_v4:${malId}`, upgraded);
-    writeSwrCache(`mal_detail_swr_v1:${malId}`, upgraded);
+    setClientCached(`browser_detail_mal_v5:${malId}`, upgraded);
+    writeSwrCache(`detail_mal_v5:${malId}`, upgraded);
     return upgraded;
   })().finally(() => {
     inflightStillBackfills.delete(malId);

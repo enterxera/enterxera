@@ -85,6 +85,7 @@ async function buildAndSaveSnapshot(malId, baseUrl, outDir) {
         id
         idMal
         title { english romaji native }
+        synonyms
         format
         status
         description(asHtml: false)
@@ -168,6 +169,7 @@ async function buildAndSaveSnapshot(malId, baseUrl, outDir) {
       anilistId: m?.id ?? null,
       title,
       romajiTitle,
+      synonyms: [...(m?.synonyms ?? []), ...(malNode?.alternative_titles?.synonyms ?? [])],
       format,
       status,
       duration,
@@ -248,6 +250,7 @@ async function buildAndSaveSnapshot(malId, baseUrl, outDir) {
     relations: [],
     streamingEpisodes: enriched?.streamingEpisodes ?? [],
     streamingProviders: enriched?.streamingProviders ?? [],
+    awards: Array.isArray(enriched?.awards) ? enriched.awards : [],
     recommendations: [],
   };
 

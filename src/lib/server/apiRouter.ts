@@ -48,6 +48,7 @@ import {
   saveSnapshotIfChanged,
   type SnapshotEnv,
 } from './snapshotStore';
+import { getAnimeAwardsIndexStats, lookupAnimeAwards } from './animeAwards';
 
 export interface ApiEnv extends SnapshotEnv {
   ANIMESCHEDULE_API_TOKEN?: string;
@@ -4406,6 +4407,7 @@ async function handleApiRequestInner(
         anilistId?: number | null;
         title: string;
         romajiTitle?: string | null;
+        synonyms?: string[] | null;
         format?: string;
         status?: string;
         duration?: number | null;
@@ -4432,7 +4434,7 @@ async function handleApiRequestInner(
       const hasTmdbCreds = Boolean(
         env.TMDB_READ_ACCESS_TOKEN?.trim() || env.TMDB_API_KEY?.trim()
       );
-      const detailCacheKey = `enrich_detail_v3:${malId}:${hasTmdbCreds ? 'tmdb' : 'std'}:${body.status ?? ''}:${body.episodes ?? 0}:${body.airedEpisodes ?? 0}:${body.nextAiringEpisode?.episode ?? 0}:${body.streamingEpisodes?.length ?? 0}:${body.externalLinks?.length ?? 0}`;
+      const detailCacheKey = `enrich_detail_v4:${malId}:${hasTmdbCreds ? 'tmdb' : 'std'}:${body.status ?? ''}:${body.episodes ?? 0}:${body.airedEpisodes ?? 0}:${body.nextAiringEpisode?.episode ?? 0}:${body.streamingEpisodes?.length ?? 0}:${body.externalLinks?.length ?? 0}`;
       const memDetail = getCached<Record<string, unknown>>(detailCacheKey);
       if (memDetail) {
         return jsonResponse(memDetail, 200, edgeCacheHeaders(600, 7200, 1800));
@@ -4443,7 +4445,7 @@ async function handleApiRequestInner(
         return jsonResponse(edgeDetail, 200, edgeCacheHeaders(600, 7200, 1800));
       }
 
-      const [enrichment, streamingProviders] = await Promise.all([
+      const [enrichment, streamingProviders, awards] = await Promise.all([
         fetchAniZipEnrichment(
           env,
           malId,
@@ -4460,6 +4462,17 @@ async function handleApiRequestInner(
           waitUntil
         ),
         resolveStreamingProviders(body.externalLinks ?? []),
+        lookupAnimeAwards(
+          {
+            title: body.title,
+            romajiTitle: body.romajiTitle ?? null,
+            synonyms: body.synonyms ?? null,
+            seasonYear: body.seasonYear ?? null,
+            format: body.format ?? 'TV',
+            status: body.status ?? null,
+          },
+          waitUntil
+        ),
       ]);
 
       const resolvedEpisodes = resolveAccurateEpisodes(
@@ -4503,6 +4516,7 @@ async function handleApiRequestInner(
         heroPoster: enrichment.heroPoster,
         streamingProviders,
         streamingEpisodes,
+        awards,
       };
       const airedMissingCount = streamingEpisodes.filter(
         (ep) => !ep.isUpcoming && !ep.thumbnail
@@ -5250,6 +5264,34 @@ async function handleApiRequestInner(
       },
       410,
       { 'Cache-Control': 'no-store' }
+    );
+  }
+
+  // GET /api/awards (Live Wikipedia Crunchyroll Anime Awards & Japan Academy Film Prize lookup)
+  if (pathname === '/api/awards' && request.method === 'GET') {
+    const title = (params.get('title') ?? '').trim();
+    if (!title) {
+      return jsonResponse({ stats: getAnimeAwardsIndexStats(), awards: [] }, 200, edgeCacheHeaders(300, 1800, 600));
+    }
+    const romajiTitle = (params.get('romajiTitle') ?? '').trim() || null;
+    const format = (params.get('format') ?? '').trim() || null;
+    const status = (params.get('status') ?? '').trim() || null;
+    const yearRaw = Number(params.get('seasonYear'));
+    const seasonYear = Number.isInteger(yearRaw) && yearRaw >= 1950 ? yearRaw : null;
+    const synonyms = params
+      .getAll('synonyms')
+      .flatMap((s) => s.split('||'))
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const awards = await lookupAnimeAwards(
+      { title, romajiTitle, synonyms, seasonYear, format, status },
+      waitUntil
+    );
+    return jsonResponse(
+      { awards, stats: getAnimeAwardsIndexStats() },
+      200,
+      edgeCacheHeaders(600, 7200, 1800)
     );
   }
 

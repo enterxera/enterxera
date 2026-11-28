@@ -1,4 +1,5 @@
 import type {
+  AnimeAwardItem,
   AnimeDetail,
   AnimeRelationItem,
   AnimeSummary,
@@ -256,10 +257,44 @@ function sanitizeStreamingEpisodes(raw: unknown, fallbackUrl: string): Streaming
   return out;
 }
 
+function sanitizeAwards(raw: unknown): AnimeAwardItem[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: AnimeAwardItem[] = [];
+  const seen = new Set<string>();
+  for (const item of raw.slice(0, 80)) {
+    if (!item || typeof item !== 'object') continue;
+    const a = item as Record<string, unknown>;
+    const ceremony = stripControlChars(a.ceremony, 140);
+    const category = stripControlChars(a.category, 160);
+    const year = finiteNumberOrNull(a.year, 1950, 2100);
+    if (!ceremony || !category || year === null) continue;
+    const result: 'winner' | 'nominee' = a.result === 'winner' ? 'winner' : 'nominee';
+    const key = `${ceremony}|${Math.trunc(year)}|${category}|${result}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const sourceRaw = stripControlChars(a.source, 24);
+    const source: AnimeAwardItem['source'] =
+      sourceRaw === 'manual' || sourceRaw === 'wikidata' || sourceRaw === 'wikipedia'
+        ? sourceRaw
+        : 'wikipedia';
+    out.push({
+      ceremony,
+      edition: finiteNumberOrNull(a.edition, 1, 200),
+      year: Math.trunc(year),
+      category,
+      result,
+      detail: stripControlChars(a.detail, 240) || null,
+      source,
+    });
+  }
+  return out;
+}
+
 function sanitizeDetail(raw: unknown, malId: number): AnimeDetail | null {
   const base = sanitizeSummary(raw, malId);
   if (!base) return null;
   const r = raw as Record<string, unknown>;
+  const awards = sanitizeAwards(r.awards);
 
   const tags = Array.isArray(r.tags)
     ? r.tags
@@ -382,6 +417,7 @@ function sanitizeDetail(raw: unknown, malId: number): AnimeDetail | null {
     streamingEpisodes: sanitizeStreamingEpisodes(r.streamingEpisodes, base.siteUrl),
     streamingProviders: sanitizeStreamingProviders(r.streamingProviders),
     recommendations,
+    ...(awards !== undefined ? { awards } : {}),
     ...(editorialSynopsis ? { editorialSynopsis } : {}),
   };
 }
@@ -729,6 +765,26 @@ export function mergeAnimeSnapshots(
       ? incoming.detail.streamingProviders!
       : existing.detail.streamingProviders ?? [];
 
+  const existingAwards = existing.detail.awards;
+  const incomingAwards = incoming.detail.awards;
+  let mergedAwards: AnimeAwardItem[] | undefined = incomingAwards ?? existingAwards;
+  if (Array.isArray(incomingAwards) && Array.isArray(existingAwards)) {
+    if (incomingAwards.length === 0 && existingAwards.length > 0) {
+      mergedAwards = existingAwards;
+    } else {
+      const byKey = new Map<string, AnimeAwardItem>();
+      for (const a of incomingAwards) {
+        byKey.set(`${a.ceremony}|${a.year}|${a.category}|${a.result}`, a);
+      }
+      for (const a of existingAwards) {
+        if (a.source === 'manual') {
+          byKey.set(`${a.ceremony}|${a.year}|${a.category}|${a.result}`, a);
+        }
+      }
+      mergedAwards = [...byKey.values()];
+    }
+  }
+
   const mergedDetail: AnimeDetail = {
     ...incoming.detail,
     titleLogo: incoming.detail.titleLogo || existing.detail.titleLogo || null,
@@ -751,6 +807,7 @@ export function mergeAnimeSnapshots(
         : existing.detail.recommendations,
     streamingProviders: mergedProviders,
     streamingEpisodes: mergedEpisodes,
+    ...(mergedAwards !== undefined ? { awards: mergedAwards } : {}),
   };
 
   const mergedWatchOrder =
@@ -837,14 +894,18 @@ export function shouldCheckSnapshotFreshness(
     return ageMs >= UPCOMING_RECHECK_INTERVAL_MS;
   }
 
-  // Missing watchOrder, backdrop, logo, or stills for episodes -> recheck periodically to pick up daily anime_merged.json / TMDB updates
+  // Missing watchOrder, backdrop, logo, awards field, or stills for episodes -> recheck periodically to pick up daily anime_merged.json / TMDB / awards updates
   const missingCoreEnrichment =
     !snapshot.isComplete ||
     !snapshot.completeness.hasWatchOrder ||
     !snapshot.completeness.hasBackdrop ||
+    !Array.isArray(snapshot.detail.awards) ||
     (snapshot.completeness.episodeCount > 0 && snapshot.completeness.episodeStillsCount === 0);
 
   if (missingCoreEnrichment) {
+    if (!Array.isArray(snapshot.detail.awards)) {
+      return true;
+    }
     return ageMs >= INCOMPLETE_RECHECK_INTERVAL_MS;
   }
 

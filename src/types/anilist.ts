@@ -86,6 +86,16 @@ export interface SeasonEpisodesResponse {
   episodes: StreamingEpisodeItem[];
 }
 
+export interface AnimeAwardItem {
+  ceremony: string;
+  edition: number | null;
+  year: number;
+  category: string;
+  result: 'winner' | 'nominee';
+  detail?: string | null;
+  source?: 'wikipedia' | 'wikidata' | 'manual';
+}
+
 export interface AnimeSummary {
   id: number;
   idMal: number | null;
@@ -121,6 +131,7 @@ export interface AnimeSummary {
   studios: string[];
   nextAiringEpisode: AiringCountdown | null;
   siteUrl: string;
+  awards?: AnimeAwardItem[];
 }
 
 export interface EditorialSynopsis {
