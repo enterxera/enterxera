@@ -17,6 +17,7 @@
   } from 'lucide-svelte';
   import { untrack } from 'svelte';
   import { fade } from 'svelte/transition';
+  import { authStore } from '../stores/authStore.svelte';
   import type { AppView } from '../../types/anilist';
 
   export type PolicyView = 'about' | 'privacy' | 'terms' | 'dmca' | 'contact';
@@ -47,9 +48,9 @@
     ],
     privacy: [
       { id: 'privacy-controller', label: '01. Scope & Data Controller' },
-      { id: 'privacy-local', label: '02. Browser Local Storage' },
+      { id: 'privacy-local', label: '02. Browser Storage & Sign-In' },
       { id: 'privacy-controls', label: '03. Your Data Controls' },
-      { id: 'privacy-logs', label: '04. Access Logs & Security' },
+      { id: 'privacy-logs', label: '04. Server Logs & Security' },
       { id: 'privacy-apis', label: '05. Third-Party Services' },
       { id: 'privacy-ads', label: '06. Cookies & Advertising' },
       { id: 'privacy-rights', label: '07. GDPR & CCPA Rights' },
@@ -57,19 +58,19 @@
     ],
     terms: [
       { id: 'terms-acceptance', label: '01. Acceptance of Terms' },
-      { id: 'terms-scope', label: '02. Informational Index Only' },
+      { id: 'terms-scope', label: '02. Informational Purpose Only' },
       { id: 'terms-ip', label: '03. Intellectual Property' },
       { id: 'terms-conduct', label: '04. Acceptable Use' },
-      { id: 'terms-third-party', label: '05. External Links & Embeds' },
+      { id: 'terms-third-party', label: '05. External Links & Media' },
       { id: 'terms-warranty', label: '06. Disclaimer of Warranties' },
       { id: 'terms-liability', label: '07. Limitation of Liability' },
       { id: 'terms-governing', label: '08. Modifications & Law' },
     ],
     about: [
-      { id: 'about-mission', label: '01. Editorial Mission' },
-      { id: 'about-architecture', label: '02. Zero-Hosting Index' },
-      { id: 'about-sources', label: '03. Data & API Attributions' },
-      { id: 'about-governance', label: '04. Compliance & Links' },
+      { id: 'about-mission', label: '01. Who We Are' },
+      { id: 'about-features', label: '02. Platform Features' },
+      { id: 'about-index', label: '03. Informational Index Only' },
+      { id: 'about-community', label: '04. Community & Support' },
     ],
     contact: [
       { id: 'contact-channels', label: '01. Official Desks' },
@@ -323,6 +324,7 @@
   let localStats = $state({
     watchlistCount: 0,
     notesCount: 0,
+    reviewsCount: 0,
     cacheKeysCount: 0,
   });
   let confirmClearAll = $state(false);
@@ -331,29 +333,52 @@
   function refreshLocalStorageStats() {
     if (typeof window === 'undefined') return;
     try {
-      const rawWl = localStorage.getItem('enterxera_watchlist_mal_v2');
-      const wl = rawWl ? (JSON.parse(rawWl) as unknown[]) : [];
-      const rawNotes = localStorage.getItem('enterxera_series_notes_v1');
-      const notes = rawNotes ? (JSON.parse(rawNotes) as Record<string, string>) : {};
+      const uid = authStore.user?.uid;
+      const wlRaw =
+        (uid ? localStorage.getItem(`enterxera_user_watchlist_v1:${uid}`) : null) ??
+        localStorage.getItem('enterxera_watchlist_mal_v2');
+      const wl = wlRaw ? (JSON.parse(wlRaw) as unknown[]) : [];
+
+      const mergedNotes = new Set<string>();
+      const localNotes = JSON.parse(localStorage.getItem('enterxera_series_notes_v1') || '{}') as Record<string, string>;
+      if (localNotes && typeof localNotes === 'object') {
+        Object.keys(localNotes).forEach((k) => mergedNotes.add(k));
+      }
+      if (uid) {
+        const userNotes = JSON.parse(localStorage.getItem(`enterxera_user_notes_v1:${uid}`) || '{}') as Record<string, string>;
+        if (userNotes && typeof userNotes === 'object') {
+          Object.keys(userNotes).forEach((k) => mergedNotes.add(k));
+        }
+      }
+
+      const rawReviews = JSON.parse(localStorage.getItem('enterxera_community_reviews_v1') || '[]') as unknown[];
+      const reviewsCount = Array.isArray(rawReviews) ? rawReviews.length : 0;
+
       let cacheCount = 0;
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (
-          k &&
+        if (!k) continue;
+        if (k.startsWith('swr_')) {
+          cacheCount += 1;
+        } else if (
           k.startsWith('enterxera_') &&
           k !== 'enterxera_watchlist_mal_v2' &&
-          k !== 'enterxera_series_notes_v1'
+          k !== 'enterxera_series_notes_v1' &&
+          k !== 'enterxera_community_reviews_v1' &&
+          !k.startsWith('enterxera_user_watchlist_v1:') &&
+          !k.startsWith('enterxera_user_notes_v1:')
         ) {
           cacheCount += 1;
         }
       }
       localStats = {
         watchlistCount: Array.isArray(wl) ? wl.length : 0,
-        notesCount: notes && typeof notes === 'object' ? Object.keys(notes).length : 0,
+        notesCount: mergedNotes.size,
+        reviewsCount,
         cacheKeysCount: cacheCount,
       };
     } catch {
-      localStats = { watchlistCount: 0, notesCount: 0, cacheKeysCount: 0 };
+      localStats = { watchlistCount: 0, notesCount: 0, reviewsCount: 0, cacheKeysCount: 0 };
     }
   }
 
@@ -366,20 +391,38 @@
   function exportLocalPrivacyData() {
     if (typeof window === 'undefined') return;
     try {
+      const uid = authStore.user?.uid;
       const watchlist = JSON.parse(localStorage.getItem('enterxera_watchlist_mal_v2') || '[]');
+      const accountWatchlist = uid
+        ? JSON.parse(localStorage.getItem(`enterxera_user_watchlist_v1:${uid}`) || '[]')
+        : undefined;
       const notes = JSON.parse(localStorage.getItem('enterxera_series_notes_v1') || '{}');
+      const accountNotes = uid
+        ? JSON.parse(localStorage.getItem(`enterxera_user_notes_v1:${uid}`) || '{}')
+        : undefined;
+      const communityReviews = JSON.parse(
+        localStorage.getItem('enterxera_community_reviews_v1') || '[]'
+      );
+      const googleAccountSession = JSON.parse(
+        localStorage.getItem('enterxera_google_auth_user_v1') || 'null'
+      );
       const payload = {
         exportedAt: new Date().toISOString(),
         service: 'EnterXEra Anime (enterxera.xyz)',
         watchlist,
+        ...(accountWatchlist ? { accountWatchlist } : {}),
         seriesNotes: notes,
+        ...(accountNotes ? { accountSeriesNotes: accountNotes } : {}),
+        communityReviews,
+        ...(googleAccountSession ? { googleAccountSession } : {}),
       };
       downloadTextFile(
         `enterxera-local-data-${new Date().toISOString().slice(0, 10)}.json`,
         JSON.stringify(payload, null, 2),
         'application/json;charset=utf-8'
       );
-      privacyActionNotice = 'Your local Watchlist and Personal Notes JSON export has started.';
+      privacyActionNotice =
+        'Your Watchlist, Personal Notes, Community Reviews, and Session JSON export has started.';
     } catch {
       privacyActionNotice = 'No readable local data found in this browser.';
     }
@@ -392,13 +435,23 @@
       const toRemove: string[] = [];
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (k && k.startsWith('enterxera_') && k !== 'enterxera_watchlist_mal_v2') {
+        if (!k) continue;
+        if (k.startsWith('swr_') || k.startsWith('enterxera_user_notes_v1:')) {
+          toRemove.push(k);
+        } else if (
+          k.startsWith('enterxera_') &&
+          k !== 'enterxera_watchlist_mal_v2' &&
+          k !== 'enterxera_google_auth_user_v1' &&
+          k !== 'enterxera_community_reviews_v1' &&
+          !k.startsWith('enterxera_user_watchlist_v1:')
+        ) {
           toRemove.push(k);
         }
       }
       toRemove.forEach((k) => localStorage.removeItem(k));
       refreshLocalStorageStats();
-      privacyActionNotice = 'Personal series notes and cached API snapshots cleared from this browser.';
+      privacyActionNotice =
+        'Personal series notes and cached browser data have been cleared.';
     } catch {
       // Ignore storage errors
     }
@@ -416,10 +469,11 @@
       }
       toRemove.forEach((k) => localStorage.removeItem(k));
       onClearWatchlist?.();
+      void authStore.signOut();
       confirmClearAll = false;
       refreshLocalStorageStats();
       privacyActionNotice =
-        'All EnterXEra localStorage entries (watchlist, notes, and caches) have been erased.';
+        'All saved watchlist entries, notes, reviews, and session data have been erased from this browser.';
     } catch {
       confirmClearAll = false;
     }
@@ -436,16 +490,20 @@
       class="no-scrollbar mb-6 flex flex-nowrap items-center gap-2 overflow-x-auto border-b border-sky-300/15 pb-4 sm:mb-8 sm:flex-wrap sm:overflow-visible sm:pb-5"
     >
       {#each POLICY_TABS as tab (tab.key)}
-        <button
-          type="button"
-          onclick={() => onNavigateView(tab.key)}
-          class="min-h-[40px] shrink-0 rounded-xl px-4 py-2 text-xs font-bold tracking-wide whitespace-nowrap uppercase transition-colors {view ===
+        <a
+          href={`/${tab.key}`}
+          aria-current={view === tab.key ? 'page' : undefined}
+          onclick={(e) => {
+            e.preventDefault();
+            onNavigateView(tab.key);
+          }}
+          class="inline-flex min-h-[40px] shrink-0 items-center rounded-xl px-4 py-2 text-xs font-bold tracking-wide whitespace-nowrap uppercase transition-colors {view ===
           tab.key
             ? 'bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white shadow-[0_8px_22px_rgba(14,165,233,0.3)]'
             : 'border border-sky-300/15 bg-[#09152E]/75 text-slate-300 hover:border-cyan-300/35 hover:text-white'}"
         >
           {tab.label}
-        </button>
+        </a>
       {/each}
     </nav>
 
@@ -464,7 +522,7 @@
             <div class="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-400 tabular-nums">
               <span>Framework: 17 U.S.C. § 512 (DMCA)</span>
               <span aria-hidden="true">·</span>
-              <span>Effective: November 26, 2026</span>
+              <span>Effective: November 28, 2026</span>
               <span aria-hidden="true">·</span>
               <span>SLA: 24–48 Hours</span>
             </div>
@@ -473,13 +531,13 @@
           <div class="mt-8 space-y-10 text-sm leading-[1.8] text-slate-200/85 sm:text-[15px]">
             <section id="dmca-overview" class="scroll-mt-24 max-w-[70ch]">
               <h2 class="font-display text-xl font-bold text-white">
-                01. Safe Harbor Status &amp; Zero-Hosting Index Scope
+                01. Safe Harbor Status &amp; Index Scope
               </h2>
               <p class="mt-3">
-                EnterXEra Anime (<span class="font-mono text-[#38BDF8]">enterxera.xyz</span>) respects the intellectual property rights of anime studios, production committees, publishers, licensors, and creators worldwide, and expects all visitors to do the same.
+                EnterXEra Anime (<span class="font-mono text-[#38BDF8]">enterxera.xyz</span>) respects the intellectual property rights of anime studios, publishers, licensors, and creators worldwide, and expects all visitors to do the same.
               </p>
               <p class="mt-3">
-                EnterXEra operates exclusively as an informational anime metadata archive, seasonal airing schedule, and franchise reference index. <strong class="text-white">We do not host, store, upload, stream, transcode, mirror, or distribute copyrighted video files, full episodes, or peer-to-peer torrent files on our infrastructure.</strong> Promotional posters, episode stills, and descriptive metadata displayed across series dossiers are retrieved dynamically from public reference APIs (MyAnimeList, TMDB, Ani.zip, AniList, and Wikimedia Commons) under descriptive indexing and platform attribution terms, while playback links direct users solely to authorized official streaming services or publicly embedded official YouTube channels.
+                EnterXEra operates exclusively as an informational anime guide, release schedule, awards catalog, and reference index. <strong class="text-white">We do not host, store, upload, stream, or distribute copyrighted video files, full episodes, or torrent files on our servers.</strong> Promotional artwork, trailers, and series information are presented for catalog reference, while watch links direct users solely to authorized streaming services and official YouTube channels.
               </p>
             </section>
 
@@ -498,7 +556,7 @@
                   <strong class="font-mono text-[#38BDF8]">2.</strong> Identification of the copyrighted work claimed to have been infringed, or a representative list if multiple works are covered by a single notification.
                 </li>
                 <li>
-                  <strong class="font-mono text-[#38BDF8]">3.</strong> Identification of the specific material on EnterXEra claimed to be infringing and information reasonably sufficient to permit us to locate it (for example, exact <span class="font-mono text-white">/anime/&lt;id&gt;</span> URLs or image endpoints).
+                  <strong class="font-mono text-[#38BDF8]">3.</strong> Identification of the specific material on EnterXEra claimed to be infringing and information reasonably sufficient to permit us to locate it (for example, exact <span class="font-mono text-white">/anime/&lt;id&gt;</span> URLs).
                 </li>
                 <li>
                   <strong class="font-mono text-[#38BDF8]">4.</strong> Information reasonably sufficient to permit EnterXEra to contact the complaining party, including full legal name, organization (if applicable), and a valid email address.
@@ -520,10 +578,10 @@
               <div class="flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <h2 class="font-display text-xl font-bold text-white">
-                    03. Interactive DMCA Filing Portal
+                    03. Submit a DMCA Notice
                   </h2>
                   <p class="mt-1 text-xs text-slate-300/75">
-                    Validate, generate, and submit a statutory notice with an official Case Reference ID and downloadable receipt.
+                    Complete the form below to generate a verified notice receipt and send it directly to our copyright agent.
                   </p>
                 </div>
 
@@ -914,7 +972,7 @@
               Privacy Policy &amp; Local Data Controls
             </h1>
             <div class="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-400 tabular-nums">
-              <span>Last Updated: November 26, 2026</span>
+              <span>Last Updated: November 28, 2026</span>
               <span aria-hidden="true">·</span>
               <span>Domain: enterxera.xyz</span>
               <span aria-hidden="true">·</span>
@@ -928,19 +986,22 @@
                 01. Scope &amp; Data Controller
               </h2>
               <p class="mt-3">
-                This Privacy Policy explains how <strong class="text-white">EnterXEra Anime</strong> (<span class="font-mono text-[#38BDF8]">enterxera.xyz</span>) handles information when you browse anime dossiers, release calendars, studio directories, or submit compliance and support requests. EnterXEra Anime operates without mandatory user accounts, tracking profiles, or personal credential databases. For privacy inquiries, reach our data privacy desk at <a href="mailto:privacy@enterxera.xyz" class="font-mono text-[#38BDF8] hover:underline">privacy@enterxera.xyz</a>.
+                This Privacy Policy explains how <strong class="text-white">EnterXEra Anime</strong> (<span class="font-mono text-[#38BDF8]">enterxera.xyz</span>) handles information when you browse our catalog, release calendars, studio pages, and awards guides, or submit a support or compliance request. You can browse the site without creating an account; signing in with Google is entirely optional and used only if you choose to manage account watchlists or publish community reviews. For privacy inquiries, contact <a href="mailto:privacy@enterxera.xyz" class="font-mono text-[#38BDF8] hover:underline">privacy@enterxera.xyz</a>.
               </p>
             </section>
 
             <section id="privacy-local" class="scroll-mt-24 border-t border-sky-300/15 pt-8 max-w-[70ch]">
               <h2 class="font-display text-xl font-bold text-white">
-                02. Browser Local Storage &amp; Timezone Formatting
+                02. Browser Storage, Optional Google Sign-In &amp; Timezone
               </h2>
               <p class="mt-3">
-                Interactive personalization features—specifically your Watchlist (<span class="font-mono text-slate-300">enterxera_watchlist_mal_v2</span>), Watch Status selections, Personal Series Notes (<span class="font-mono text-slate-300">enterxera_series_notes_v1</span>), and short-lived catalog response caches—are stored exclusively inside your own device's <span class="font-mono text-[#38BDF8]">localStorage</span>. We do not upload your watchlist or personal notes to remote profiling servers.
+                Personalization features—such as your watchlist, watch status, personal series notes, review drafts, and interface preferences—are saved locally in your browser's storage so they persist across visits without requiring registration.
               </p>
               <p class="mt-3">
-                Broadcast countdowns and weekly airing schedules automatically convert timestamps into your local clock using standard browser APIs (<span class="font-mono text-slate-300">Intl.DateTimeFormat</span>). Your local timezone never leaves your browser.
+                If you choose to <strong class="text-white">Sign In with Google</strong>, we use your basic Google profile (name, email address, and profile photo) to keep your session active and link your account watchlist or notes. If you publish a series review, your display name, profile photo, rating, and review text are visible publicly on that series page.
+              </p>
+              <p class="mt-3">
+                Episode countdowns and airing schedules automatically convert to your local time right inside your browser without transmitting your location to external trackers.
               </p>
             </section>
 
@@ -953,7 +1014,7 @@
                 Inspect, export, or erase everything EnterXEra Anime currently stores in this browser's storage.
               </p>
 
-              <dl class="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <dl class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
                 <div class="rounded-2xl border border-sky-300/12 bg-[#050D20]/85 px-4 py-3">
                   <dt class="text-xs text-slate-400">Saved Watchlist Titles</dt>
                   <dd class="mt-1 font-display text-2xl font-bold text-white tabular-nums">
@@ -964,6 +1025,12 @@
                   <dt class="text-xs text-slate-400">Personal Series Notes</dt>
                   <dd class="mt-1 font-display text-2xl font-bold text-white tabular-nums">
                     {localStats.notesCount}
+                  </dd>
+                </div>
+                <div class="rounded-2xl border border-sky-300/12 bg-[#050D20]/85 px-4 py-3">
+                  <dt class="text-xs text-slate-400">Saved Reviews</dt>
+                  <dd class="mt-1 font-display text-2xl font-bold text-amber-300 tabular-nums">
+                    {localStats.reviewsCount}
                   </dd>
                 </div>
                 <div class="rounded-2xl border border-sky-300/12 bg-[#050D20]/85 px-4 py-3">
@@ -1033,28 +1100,28 @@
 
             <section id="privacy-logs" class="scroll-mt-24 border-t border-sky-300/15 pt-8 max-w-[70ch]">
               <h2 class="font-display text-xl font-bold text-white">
-                04. Technical Access Logs, Edge Caching &amp; Security
+                04. Server Logs &amp; Security
               </h2>
               <p class="mt-3">
-                When you request pages or API metadata, our edge hosting and server infrastructure temporarily processes standard HTTP metadata (request path, timestamp, status code, browser user-agent, and IP address) strictly to protect API availability, enforce abuse rate limits on compliance forms, and maintain CDN response caching. Transient rate-limit counters expire automatically within minutes.
+                When you visit pages or submit forms, our hosting infrastructure temporarily processes standard connection details (such as the requested path, timestamp, browser user-agent, and IP address) strictly to maintain site reliability, prevent spam or automated abuse, and safeguard platform security.
               </p>
             </section>
 
             <section id="privacy-apis" class="scroll-mt-24 border-t border-sky-300/15 pt-8 max-w-[70ch]">
               <h2 class="font-display text-xl font-bold text-white">
-                05. Third-Party Reference Services &amp; Embedded Players
+                05. Third-Party Services &amp; External Links
               </h2>
               <p class="mt-3">
-                Series dossiers fetch public catalog data and imagery from MyAnimeList, AniList, TMDB, AnimeSchedule, Ani.zip, Wikimedia Commons, and official YouTube channel embeds. Interacting with embedded YouTube players or following outbound links to MyAnimeList, Crunchyroll, Netflix, or studio websites subjects your session to those third parties' own privacy terms and cookie policies.
+                Series pages may include embedded official trailers (such as YouTube), optional Google Sign-In, and outbound links to licensed streaming platforms or external reference websites. Interacting with embedded players, signing in with Google, or following external links is subject to those third parties' respective privacy policies.
               </p>
             </section>
 
             <section id="privacy-ads" class="scroll-mt-24 border-t border-sky-300/15 pt-8 max-w-[70ch]">
               <h2 class="font-display text-xl font-bold text-white">
-                06. Cookies, Google AdSense &amp; Opt-Out Choices
+                06. Cookies, Advertising &amp; Opt-Out Choices
               </h2>
               <p class="mt-3">
-                Third-party vendors, including Google, may use cookies (such as the DoubleClick DART cookie) to serve ads based on your prior visits to this site or other sites across the web. You may opt out of personalized advertising at any time via Google Ads Settings (<a href="https://adssettings.google.com" target="_blank" rel="noopener noreferrer" class="font-mono text-[#38BDF8] hover:underline">adssettings.google.com</a>) or the Digital Advertising Alliance portal (<a href="https://optout.aboutads.info" target="_blank" rel="noopener noreferrer" class="font-mono text-[#38BDF8] hover:underline">aboutads.info</a>). You can also block or delete cookies in your browser settings.
+                EnterXEra Anime relies on browser <span class="font-mono text-slate-300">localStorage</span> rather than invasive first-party tracking cookies. Where third-party advertising partners (such as Google AdSense) are enabled, vendors may use cookies to serve relevant ads based on prior visits. You may opt out of personalized advertising at any time via Google Ads Settings (<a href="https://adssettings.google.com" target="_blank" rel="noopener noreferrer" class="font-mono text-[#38BDF8] hover:underline">adssettings.google.com</a>) or the Digital Advertising Alliance portal (<a href="https://optout.aboutads.info" target="_blank" rel="noopener noreferrer" class="font-mono text-[#38BDF8] hover:underline">aboutads.info</a>), or block cookies directly in your browser preferences.
               </p>
             </section>
 
@@ -1063,7 +1130,7 @@
                 07. EEA/UK (GDPR) &amp; California (CCPA/CPRA) Rights
               </h2>
               <p class="mt-3">
-                Depending on your jurisdiction, you have the right to request access to, correction of, portability of, or deletion of personal information you have voluntarily submitted via our DMCA or Support forms, as well as the right to non-discrimination for exercising your privacy rights. EnterXEra Anime does not sell or rent personal information to third-party data brokers. Submit verifiable privacy requests to <a href="mailto:privacy@enterxera.xyz" class="font-mono text-[#38BDF8] hover:underline">privacy@enterxera.xyz</a> or use the Contact Desk.
+                Depending on your jurisdiction, you have the right to request access to, correction of, portability of, or deletion of personal information you have voluntarily submitted via community reviews or our DMCA/Support desks, as well as the right to non-discrimination for exercising your privacy rights. EnterXEra Anime does not sell or rent personal information to third-party data brokers. You can export or erase browser-stored data directly in Section 03 above, or send verifiable requests to <a href="mailto:privacy@enterxera.xyz" class="font-mono text-[#38BDF8] hover:underline">privacy@enterxera.xyz</a>.
               </p>
             </section>
 
@@ -1072,7 +1139,7 @@
                 08. Children's Privacy (COPPA) &amp; Policy Updates
               </h2>
               <p class="mt-3">
-                EnterXEra Anime is a general-audience informational catalog and does not knowingly collect personal information from children under the age of 13 (or the minimum digital consent age in your country). If a parent or guardian believes a child has submitted contact details via our forms, contact us immediately and we will promptly delete the submission. We may update this Privacy Policy periodically, updating the Effective Date at the top of this page.
+                EnterXEra Anime is a general-audience informational catalog and does not knowingly collect personal information from children under the age of 13 (or the minimum digital consent age in your country). If a parent or guardian believes a child has submitted contact details via our forms or sign-in flow, contact us immediately and we will promptly delete the data. We update this Privacy Policy whenever platform features change, reflecting the Last Updated date at the top of this page.
               </p>
             </section>
           </div>
@@ -1086,7 +1153,7 @@
               Terms of Service
             </h1>
             <div class="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-400 tabular-nums">
-              <span>Effective: November 26, 2026</span>
+              <span>Effective: November 28, 2026</span>
               <span aria-hidden="true">·</span>
               <span>Platform: enterxera.xyz</span>
             </div>
@@ -1096,38 +1163,38 @@
             <section id="terms-acceptance" class="scroll-mt-24">
               <h2 class="font-display text-xl font-bold text-white">01. Acceptance of Terms</h2>
               <p class="mt-3">
-                By accessing or using EnterXEra Anime (<span class="font-mono text-[#38BDF8]">enterxera.xyz</span>), including our catalog, seasonal calendars, studio directory, and compliance forms, you agree to be bound by these Terms of Service and our <button type="button" onclick={() => onNavigateView('privacy')} class="font-semibold text-[#38BDF8] hover:underline">Privacy Policy</button>. If you do not agree with these terms, please discontinue use of the site.
+                By accessing or using EnterXEra Anime (<span class="font-mono text-[#38BDF8]">enterxera.xyz</span>), including our catalog, seasonal calendars, studio directory, awards records, community reviews, and compliance forms, you agree to be bound by these Terms of Service and our <button type="button" onclick={() => onNavigateView('privacy')} class="font-semibold text-[#38BDF8] hover:underline">Privacy Policy</button>. If you do not agree with these terms, please discontinue use of the site.
               </p>
             </section>
 
             <section id="terms-scope" class="scroll-mt-24 border-t border-sky-300/15 pt-8">
-              <h2 class="font-display text-xl font-bold text-white">02. Informational Index Purpose Only</h2>
+              <h2 class="font-display text-xl font-bold text-white">02. Informational Purpose Only</h2>
               <p class="mt-3">
-                EnterXEra Anime provides anime metadata, scores, release schedules, studio credits, and watch-order guides strictly for informational and reference purposes. Broadcast air dates, episode counts, and licensing availability originate from upstream publishers and APIs and may change without prior notice due to broadcast delays or regional licensing shifts.
+                EnterXEra Anime provides anime summaries, ratings, release schedules, studio credits, awards recognition, and watch-order guides strictly for informational and reference purposes. Broadcast dates, episode counts, awards records, and streaming availability may change when publishers update releases.
               </p>
             </section>
 
             <section id="terms-ip" class="scroll-mt-24 border-t border-sky-300/15 pt-8">
-              <h2 class="font-display text-xl font-bold text-white">03. Intellectual Property &amp; Attribution</h2>
+              <h2 class="font-display text-xl font-bold text-white">03. Intellectual Property &amp; Trademarks</h2>
               <p class="mt-3">
-                All anime titles, character names, promotional posters, episode stills, and studio trademarks remain the exclusive property of their respective copyright holders, production committees, licensors, and animation studios. EnterXEra's original source code, visual design, and curated editorial overviews are owned by EnterXEra. Rights holders seeking metadata removal or correction may file a statutory notice via our <button type="button" onclick={() => onNavigateView('dmca')} class="font-semibold text-[#38BDF8] hover:underline">DMCA Compliance Portal</button>.
+                All anime titles, character names, promotional posters, episode stills, studio marks, and award trademarks remain the exclusive property of their respective copyright holders, production committees, licensors, and organizations. EnterXEra's original design, code, and editorial guides are owned by EnterXEra. Rights holders seeking removal or correction may contact us via our <button type="button" onclick={() => onNavigateView('dmca')} class="font-semibold text-[#38BDF8] hover:underline">DMCA Policy</button>.
               </p>
             </section>
 
             <section id="terms-conduct" class="scroll-mt-24 border-t border-sky-300/15 pt-8">
-              <h2 class="font-display text-xl font-bold text-white">04. Acceptable Use &amp; Anti-Abuse</h2>
+              <h2 class="font-display text-xl font-bold text-white">04. Acceptable Use &amp; Community Guidelines</h2>
               <p class="mt-3">You agree not to:</p>
               <ul class="mt-3 space-y-2 text-slate-200/85">
-                <li>1. Deploy automated scrapers, bots, or stress tools that bypass rate limits or degrade API performance for other visitors.</li>
-                <li>2. Republish EnterXEra editorial pages, watch-order graphs, or compiled index datasets in bulk for commercial resale without written authorization.</li>
-                <li>3. Submit false, fraudulent, or abusive DMCA takedown notices or automated spam through our compliance and support endpoints.</li>
+                <li>1. Use automated scrapers, bots, or excessive request tools that disrupt site availability for other visitors.</li>
+                <li>2. Bulk-copy or commercially redistribute EnterXEra pages or compiled catalog content without written permission.</li>
+                <li>3. Post spam, harassment, hate speech, impersonation, or unlawful material in Member Reviews, or submit false DMCA or support notices. EnterXEra reserves the right to moderate or remove violating reviews.</li>
               </ul>
             </section>
 
             <section id="terms-third-party" class="scroll-mt-24 border-t border-sky-300/15 pt-8">
-              <h2 class="font-display text-xl font-bold text-white">05. External Streaming Links &amp; Third-Party Sites</h2>
+              <h2 class="font-display text-xl font-bold text-white">05. External Links &amp; Embedded Media</h2>
               <p class="mt-3">
-                Detail pages may link to licensed streaming platforms, official distributor channels (such as YouTube), and public reference databases (such as MyAnimeList). EnterXEra does not control or endorse third-party websites, regional availability restrictions, or external subscription pricing.
+                Series pages may link to licensed streaming platforms, official video channels, and external websites for your convenience. EnterXEra does not control or endorse third-party websites, regional licensing restrictions, or external subscription pricing.
               </p>
             </section>
 
@@ -1141,7 +1208,7 @@
             <section id="terms-liability" class="scroll-mt-24 border-t border-sky-300/15 pt-8">
               <h2 class="font-display text-xl font-bold text-white">07. Limitation of Liability &amp; Indemnification</h2>
               <p class="mt-3">
-                To the maximum extent permitted by applicable law, EnterXEra and its maintainers shall not be liable for any indirect, incidental, special, consequential, or punitive damages arising from your access to, reliance upon, or inability to access metadata, countdowns, or third-party links listed on the site.
+                To the maximum extent permitted by applicable law, EnterXEra and its maintainers shall not be liable for any indirect, incidental, special, consequential, or punitive damages arising from your access to, reliance upon, or inability to access metadata, countdowns, awards data, or third-party links listed on the site.
               </p>
             </section>
 
@@ -1155,68 +1222,58 @@
         {:else if view === 'about'}
           <div class="border-b border-sky-300/15 pb-6">
             <div class="text-xs font-bold tracking-[0.14em] text-[#38BDF8] uppercase">
-              Institutional Overview
+              Platform Overview
             </div>
             <h1 class="mt-2 font-display text-3xl font-bold tracking-tight text-white [text-wrap:balance] sm:text-4xl">
               About EnterXEra Anime
             </h1>
             <p class="mt-2 text-sm text-slate-300/80">
-              Curated anime metadata archive, seasonal broadcast index, and animation studio dossier platform.
+              Curated anime discovery guide, seasonal airing calendar, animation studio directory, and community platform.
             </p>
+            <div class="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-400 tabular-nums">
+              <span>Updated: November 28, 2026</span>
+              <span aria-hidden="true">·</span>
+              <span>Platform: enterxera.xyz</span>
+            </div>
           </div>
 
           <div class="mt-8 space-y-9 text-sm leading-[1.8] text-slate-200/85 sm:text-[15px]">
             <section id="about-mission" class="scroll-mt-24 max-w-[70ch]">
-              <h2 class="font-display text-xl font-bold text-white">01. Editorial Mission</h2>
+              <h2 class="font-display text-xl font-bold text-white">01. Who We Are</h2>
               <p class="mt-3">
-                <strong class="text-white">EnterXEra Anime</strong> operates under the <span class="font-mono text-[#38BDF8]">enterxera.xyz</span> web ecosystem to organize complex multi-season anime franchises, weekly simulcast calendars, and Japanese animation studio filmographies into a fast, verifiable reference workspace.
-              </p>
-              <p class="mt-3">
-                Each series dossier pairs official MyAnimeList scores, rank, members, and raters telemetry with spoiler-free watch-order maps, production staff credits, and verified licensed streaming links.
+                <strong class="text-white">EnterXEra Anime</strong> (<span class="font-mono text-[#38BDF8]">enterxera.xyz</span>) is built for anime fans who want a clean, fast place to discover new series, follow weekly broadcasts, explore Japanese animation studios, and keep track of multi-season franchises without clutter.
               </p>
             </section>
 
-            <section id="about-architecture" class="scroll-mt-24 border-t border-sky-300/15 pt-8 max-w-[70ch]">
-              <h2 class="font-display text-xl font-bold text-white">02. Zero-Hosting Index Architecture</h2>
+            <section id="about-features" class="scroll-mt-24 border-t border-sky-300/15 pt-8 max-w-[70ch]">
+              <h2 class="font-display text-xl font-bold text-white">02. Platform Features</h2>
+              <ul class="mt-3 space-y-2.5 text-slate-200/85">
+                <li>
+                  <strong class="text-white">Browse &amp; Discovery:</strong> Filter thousands of anime titles by genre, format, season, and ratings.
+                </li>
+                <li>
+                  <strong class="text-white">Release Calendar &amp; Countdowns:</strong> Follow weekly Sub, JP Raw, and Dub simulcasts converted automatically to your local timezone.
+                </li>
+                <li>
+                  <strong class="text-white">Watch-Order &amp; Episode Guides:</strong> Navigate complex franchises with spoiler-free viewing orders, full episode lists, and major anime award honors.
+                </li>
+                <li>
+                  <strong class="text-white">Studios, Watchlists &amp; Reviews:</strong> Explore animation studio filmographies, save your personal watchlist and notes, and share 1–10 community reviews.
+                </li>
+              </ul>
+            </section>
+
+            <section id="about-index" class="scroll-mt-24 border-t border-sky-300/15 pt-8 max-w-[70ch]">
+              <h2 class="font-display text-xl font-bold text-white">03. Informational Index Only</h2>
               <p class="mt-3">
-                EnterXEra Anime functions strictly as an informational index and release calendar. We do not host video files, media streams, or downloadable archives on our servers—every episode guide and platform button links transparently to verified official broadcasters and licensors.
+                EnterXEra Anime operates strictly as an informational guide and release calendar. <strong class="text-white">We do not host video files, full episodes, or torrent downloads</strong>—all watch links point transparently to licensed streaming services and official YouTube channels.
               </p>
             </section>
 
-            <section id="about-sources" class="scroll-mt-24 border-t border-sky-300/15 pt-8">
-              <h2 class="font-display text-xl font-bold text-white">03. Upstream Metadata &amp; Legal Attributions</h2>
-              <dl class="mt-4 space-y-4 rounded-2xl border border-sky-300/15 bg-[#050D20]/85 p-5">
-                <div>
-                  <dt class="font-display text-sm font-bold text-white">MyAnimeList (MAL IDs &amp; Community Telemetry)</dt>
-                  <dd class="mt-1 text-xs leading-relaxed text-slate-300/85 sm:text-sm">
-                    Canonical series identifiers, community scores, global rankings, member counts, and raters counts.
-                  </dd>
-                </div>
-                <div class="border-t border-sky-300/10 pt-3">
-                  <dt class="font-display text-sm font-bold text-white">TMDB API Attribution</dt>
-                  <dd class="mt-1 text-xs leading-relaxed text-slate-300/85 sm:text-sm">
-                    This product uses the TMDB API for verified episode stills, clearlogos, and high-resolution series backdrops, but is not endorsed or certified by TMDB.
-                  </dd>
-                </div>
-                <div class="border-t border-sky-300/10 pt-3">
-                  <dt class="font-display text-sm font-bold text-white">AnimeSchedule API v3 &amp; Ani.zip</dt>
-                  <dd class="mt-1 text-xs leading-relaxed text-slate-300/85 sm:text-sm">
-                    Weekly Sub, JP Raw, and Dub airtimes, simulcast status tracking, and cross-database episode numbering alignment.
-                  </dd>
-                </div>
-                <div class="border-t border-sky-300/10 pt-3">
-                  <dt class="font-display text-sm font-bold text-white">AniList GraphQL &amp; Wikimedia Commons</dt>
-                  <dd class="mt-1 text-xs leading-relaxed text-slate-300/85 sm:text-sm">
-                    Live broadcast countdowns, Japanese voice cast credits, franchise relation trees, and studio brand marks.
-                  </dd>
-                </div>
-              </dl>
-            </section>
-
-            <section id="about-governance" class="scroll-mt-24 border-t border-sky-300/15 pt-8 max-w-[70ch]">
-              <h2 class="font-display text-xl font-bold text-white">04. Compliance &amp; Corrections</h2>
+            <section id="about-community" class="scroll-mt-24 border-t border-sky-300/15 pt-8 max-w-[70ch]">
+              <h2 class="font-display text-xl font-bold text-white">04. Community &amp; Support</h2>
               <p class="mt-3">
-                Rights holders and visitors can submit copyright notices through our <button type="button" onclick={() => onNavigateView('dmca')} class="font-semibold text-[#38BDF8] hover:underline">DMCA Portal</button> or request metadata updates via <button type="button" onclick={() => onNavigateView('contact')} class="font-semibold text-[#38BDF8] hover:underline">Contact Us</button>.
+                You can browse freely and manage a personal watchlist without signing in, or optionally sign in with Google to participate in member reviews. For catalog corrections or general questions, visit <button type="button" onclick={() => onNavigateView('contact')} class="font-semibold text-[#38BDF8] hover:underline">Contact Us</button>; for copyright inquiries, use our <button type="button" onclick={() => onNavigateView('dmca')} class="font-semibold text-[#38BDF8] hover:underline">DMCA Policy</button>.
               </p>
             </section>
           </div>
@@ -1230,8 +1287,13 @@
               Contact EnterXEra Anime
             </h1>
             <p class="mt-2 text-sm text-slate-300/80">
-              Reach our editorial and compliance teams for metadata fixes, privacy requests, partnerships, or copyright notices on <span class="font-mono text-[#38BDF8]">enterxera.xyz</span>.
+              Reach our team for catalog corrections, general feedback, privacy requests, partnerships, or copyright notices on <span class="font-mono text-[#38BDF8]">enterxera.xyz</span>.
             </p>
+            <div class="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-400 tabular-nums">
+              <span>Response SLA: 24–48 Hours</span>
+              <span aria-hidden="true">·</span>
+              <span>Updated: November 28, 2026</span>
+            </div>
           </div>
 
           <div class="mt-8 space-y-8">
@@ -1306,9 +1368,9 @@
             <section id="contact-form" class="scroll-mt-24 border-t border-sky-300/15 pt-8">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 class="font-display text-lg font-bold text-white">02. Submit Support or Correction Ticket</h2>
+                  <h2 class="font-display text-lg font-bold text-white">02. Send a Message</h2>
                   <p class="mt-1 text-xs text-slate-400">
-                    For formal copyright takedowns under 17 U.S.C. § 512, please use the dedicated <button type="button" onclick={() => onNavigateView('dmca')} class="font-semibold text-[#38BDF8] hover:underline">DMCA Filing Portal</button>.
+                    Submit your question or catalog correction below and save a reference copy for your records. For copyright takedowns, please use the <button type="button" onclick={() => onNavigateView('dmca')} class="font-semibold text-[#38BDF8] hover:underline">DMCA Policy</button> page.
                   </p>
                 </div>
               </div>
@@ -1427,6 +1489,7 @@
                       >
                         <option value="General Feedback">General Feedback</option>
                         <option value="Metadata Correction">Metadata / MAL ID Correction</option>
+                        <option value="Awards / Watch Order Correction">Awards / Watch Order Correction</option>
                         <option value="Copyright / DMCA">Copyright / DMCA Inquiry</option>
                         <option value="Privacy / Data Request">Privacy / Data Request</option>
                         <option value="Advertising / Partnership">Advertising &amp; Partnership</option>
@@ -1553,12 +1616,20 @@
                 <dd class="font-mono font-semibold text-emerald-300">None (Index Only)</dd>
               </div>
               <div class="flex items-center justify-between gap-2 border-b border-sky-300/10 pb-2.5">
+                <dt class="text-slate-400">Support Desk</dt>
+                <dd class="font-mono text-white">contact@enterxera.xyz</dd>
+              </div>
+              <div class="flex items-center justify-between gap-2 border-b border-sky-300/10 pb-2.5">
                 <dt class="text-slate-400">DMCA Agent</dt>
                 <dd class="font-mono text-white">dmca@enterxera.xyz</dd>
               </div>
               <div class="flex items-center justify-between gap-2 border-b border-sky-300/10 pb-2.5">
                 <dt class="text-slate-400">Privacy Desk</dt>
                 <dd class="font-mono text-white">privacy@enterxera.xyz</dd>
+              </div>
+              <div class="flex items-center justify-between gap-2 border-b border-sky-300/10 pb-2.5">
+                <dt class="text-slate-400">Policy Updated</dt>
+                <dd class="font-mono text-slate-200 tabular-nums">Nov 28, 2026</dd>
               </div>
               <div class="flex items-center justify-between gap-2">
                 <dt class="text-slate-400">Target SLA</dt>

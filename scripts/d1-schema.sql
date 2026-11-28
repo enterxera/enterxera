@@ -94,3 +94,29 @@ CREATE TABLE IF NOT EXISTS media_assets (
 );
 
 CREATE INDEX IF NOT EXISTS idx_media_assets_entry ON media_assets(entry_id);
+
+CREATE TABLE IF NOT EXISTS user_watchlists (
+  user_uid TEXT NOT NULL,
+  anime_id INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  cover_image TEXT DEFAULT '',
+  format TEXT DEFAULT 'TV',
+  average_score REAL,
+  status TEXT NOT NULL CHECK (status IN ('Watching', 'Completed', 'Plan to Watch')),
+  added_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (user_uid, anime_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_watchlists_uid ON user_watchlists(user_uid, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS user_notes (
+  user_uid TEXT NOT NULL,
+  anime_id INTEGER NOT NULL,
+  note_text TEXT NOT NULL,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (user_uid, anime_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_notes_uid ON user_notes(user_uid);
+

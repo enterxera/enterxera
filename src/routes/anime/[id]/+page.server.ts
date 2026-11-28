@@ -73,7 +73,13 @@ export const load: PageServerLoad = async ({ params, url, platform }) => {
   let seo: AnimePageSeo | null = null;
 
   try {
-    const snapHit = await readSnapshotForServer(platform?.env ?? {}, parsedMalId);
+    const snapHit = await readSnapshotForServer(
+      {
+        ...(platform?.env ?? {}),
+        DB: platform?.env?.DB ?? platform?.env?.enterxera_db,
+      },
+      parsedMalId
+    );
     if (snapHit?.snapshot?.detail?.title) {
       const d = snapHit.snapshot.detail;
       const suffix = [d.format, d.seasonYear].filter(Boolean).join(' · ');

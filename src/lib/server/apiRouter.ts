@@ -9,6 +9,7 @@ import type {
   NewReleasesResponse,
   SeasonEpisodesResponse,
   StreamingEpisodeItem,
+  WatchlistEntry,
 } from '../../types/anilist';
 import {
   ANILIST_ENDPOINT,
@@ -37,9 +38,15 @@ import {
 } from './animeMergedMap';
 import {
   deleteReviewInD1,
+  deleteUserWatchlistItem,
   getStorageStatus,
+  getUserSeriesNote,
   listReviewsForAnime,
+  listUserWatchlist,
+  mergeUserWatchlistItems,
   upsertReviewInD1,
+  upsertUserSeriesNote,
+  upsertUserWatchlistItem,
 } from './storage';
 import {
   getSnapshotPublicConfig,
@@ -3378,8 +3385,15 @@ export function buildRobotsTxt(requestOrigin: string, env: ApiEnv = {}): string 
   ].join('\n');
 }
 
-export function buildSitemapXml(requestOrigin: string, env: ApiEnv = {}): string {
-  const baseUrl = env.PUBLIC_SITE_URL?.trim().replace(/\/+$/, '') || requestOrigin;
+export function buildSitemapXml(
+  requestOrigin: string,
+  env: ApiEnv = {},
+  extraAnimeIds: number[] = []
+): string {
+  const baseUrl = (env.PUBLIC_SITE_URL?.trim().replace(/\/+$/, '') || requestOrigin).replace(
+    /&/g,
+    '&amp;'
+  );
   const routes = [
     '',
     'releases',
@@ -3392,13 +3406,24 @@ export function buildSitemapXml(requestOrigin: string, env: ApiEnv = {}): string
     'dmca',
     'contact',
   ];
-  const urls = routes
-    .map(
-      (slug) =>
-        `  <url><loc>${baseUrl}/${slug}</loc><changefreq>${slug === '' || slug === 'releases' || slug === 'calendar' ? 'hourly' : 'weekly'}</changefreq></url>`
-    )
-    .join('\n');
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>`;
+  const staticUrls = routes.map((slug) => {
+    const freq = slug === '' || slug === 'releases' || slug === 'calendar' ? 'hourly' : 'weekly';
+    const prio = slug === '' ? '1.0' : ['releases', 'browse', 'calendar', 'studios'].includes(slug) ? '0.9' : '0.5';
+    return `  <url><loc>${baseUrl}/${slug}</loc><changefreq>${freq}</changefreq><priority>${prio}</priority></url>`;
+  });
+
+  const seenIds = new Set<number>();
+  const animeUrls: string[] = [];
+  for (const rawId of extraAnimeIds) {
+    const id = Math.trunc(Number(rawId));
+    if (!Number.isInteger(id) || id <= 0 || seenIds.has(id)) continue;
+    seenIds.add(id);
+    animeUrls.push(
+      `  <url><loc>${baseUrl}/anime/${id}</loc><changefreq>daily</changefreq><priority>0.8</priority></url>`
+    );
+  }
+
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${[...staticUrls, ...animeUrls].join('\n')}\n</urlset>`;
 }
 
 async function fetchOfficialEpisodeReleases(
@@ -3984,6 +4009,7 @@ async function handleApiRequestInner(
     const ALLOWED_TOPICS = new Set([
       'General Feedback',
       'Metadata Correction',
+      'Awards / Watch Order Correction',
       'Copyright / DMCA',
       'Privacy / Data Request',
       'Advertising / Partnership',
@@ -5493,6 +5519,105 @@ async function handleApiRequestInner(
     }
     await deleteReviewInD1(env, reviewId);
     return privateJsonResponse({ ok: true }, 200, reqOrigin);
+  }
+
+  // GET /api/user/watchlist, PUT /api/user/watchlist, DELETE /api/user/watchlist/:animeId
+  if (pathname === '/api/user/watchlist' && request.method === 'GET') {
+    const reqOrigin = request.headers.get('origin');
+    const authUser = await verifyGoogleBearerToken(request, env);
+    if (!authUser || !authUser.emailVerified) {
+      return privateJsonResponse({ error: 'Verified sign-in required.' }, 401, reqOrigin);
+    }
+    const items = await listUserWatchlist(env, authUser.uid);
+    return privateJsonResponse({ items }, 200, reqOrigin);
+  }
+
+  if (pathname === '/api/user/watchlist' && request.method === 'PUT') {
+    const reqOrigin = request.headers.get('origin');
+    const authUser = await verifyGoogleBearerToken(request, env);
+    if (!authUser || !authUser.emailVerified) {
+      return privateJsonResponse({ error: 'Verified sign-in required.' }, 401, reqOrigin);
+    }
+
+    let rawBody: Record<string, unknown>;
+    try {
+      rawBody = (await request.json()) as Record<string, unknown>;
+    } catch {
+      return privateJsonResponse({ error: 'Invalid JSON payload.' }, 400, reqOrigin);
+    }
+
+    if (Array.isArray(rawBody.entries)) {
+      const items = await mergeUserWatchlistItems(
+        env,
+        authUser.uid,
+        rawBody.entries as Array<Partial<WatchlistEntry>>
+      );
+      return privateJsonResponse({ ok: true, items }, 200, reqOrigin);
+    }
+
+    if (rawBody.entry && typeof rawBody.entry === 'object') {
+      const saved = await upsertUserWatchlistItem(
+        env,
+        authUser.uid,
+        rawBody.entry as Partial<WatchlistEntry>
+      );
+      if (!saved) {
+        return privateJsonResponse({ error: 'Valid watchlist entry required.' }, 400, reqOrigin);
+      }
+      return privateJsonResponse({ ok: true, item: saved }, 200, reqOrigin);
+    }
+
+    return privateJsonResponse({ error: 'Missing watchlist entry or entries.' }, 400, reqOrigin);
+  }
+
+  const watchlistDeleteMatch = pathname.match(/^\/api\/user\/watchlist\/(\d{1,9})$/);
+  if (watchlistDeleteMatch && request.method === 'DELETE') {
+    const reqOrigin = request.headers.get('origin');
+    const authUser = await verifyGoogleBearerToken(request, env);
+    if (!authUser || !authUser.emailVerified) {
+      return privateJsonResponse({ error: 'Verified sign-in required.' }, 401, reqOrigin);
+    }
+    const animeId = Number(watchlistDeleteMatch[1]);
+    await deleteUserWatchlistItem(env, authUser.uid, animeId);
+    return privateJsonResponse({ ok: true }, 200, reqOrigin);
+  }
+
+  // GET /api/user/notes?animeId=..., PUT /api/user/notes
+  if (pathname === '/api/user/notes' && request.method === 'GET') {
+    const reqOrigin = request.headers.get('origin');
+    const authUser = await verifyGoogleBearerToken(request, env);
+    if (!authUser || !authUser.emailVerified) {
+      return privateJsonResponse({ error: 'Verified sign-in required.' }, 401, reqOrigin);
+    }
+    const animeId = Number(params.get('animeId'));
+    if (!Number.isInteger(animeId) || animeId <= 0) {
+      return privateJsonResponse({ error: 'Valid anime ID required.' }, 400, reqOrigin);
+    }
+    const note = await getUserSeriesNote(env, authUser.uid, animeId);
+    return privateJsonResponse({ note }, 200, reqOrigin);
+  }
+
+  if (pathname === '/api/user/notes' && request.method === 'PUT') {
+    const reqOrigin = request.headers.get('origin');
+    const authUser = await verifyGoogleBearerToken(request, env);
+    if (!authUser || !authUser.emailVerified) {
+      return privateJsonResponse({ error: 'Verified sign-in required.' }, 401, reqOrigin);
+    }
+
+    let rawBody: Record<string, unknown>;
+    try {
+      rawBody = (await request.json()) as Record<string, unknown>;
+    } catch {
+      return privateJsonResponse({ error: 'Invalid JSON payload.' }, 400, reqOrigin);
+    }
+
+    const animeId = Math.trunc(Number(rawBody.animeId));
+    if (!Number.isInteger(animeId) || animeId <= 0) {
+      return privateJsonResponse({ error: 'Valid anime ID required.' }, 400, reqOrigin);
+    }
+    const noteText = typeof rawBody.note === 'string' ? rawBody.note : '';
+    const savedNote = await upsertUserSeriesNote(env, authUser.uid, animeId, noteText);
+    return privateJsonResponse({ ok: true, note: savedNote }, 200, reqOrigin);
   }
 
   // Manual media uploads are discontinued; artwork/stills are sourced from MAL, AniList, and TMDB APIs.

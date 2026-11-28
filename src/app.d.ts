@@ -6,6 +6,7 @@ declare global {
     interface Platform {
       env?: ApiEnv & {
         DB?: D1DatabaseLike;
+        enterxera_db?: D1DatabaseLike;
         MEDIA_BUCKET?: R2BucketLike;
       };
       ctx?: {

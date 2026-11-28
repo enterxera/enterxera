@@ -344,10 +344,35 @@
                   </div>
                 </div>
 
-                <span class="inline-flex shrink-0 items-center gap-1 rounded-lg bg-amber-500/15 px-2.5 py-1 font-mono text-xs font-bold text-amber-300 ring-1 ring-amber-400/25 tabular-nums">
-                  <Star class="h-3 w-3 fill-amber-300 text-amber-300" />
-                  {rev.rating}/10
-                </span>
+                <div class="flex shrink-0 items-center gap-2">
+                  {#if authStore.isAdmin && rev.authorUid !== authStore.user?.uid}
+                    <button
+                      type="button"
+                      disabled={deleting}
+                      onclick={async () => {
+                        if (deleting) return;
+                        deleting = true;
+                        formError = null;
+                        try {
+                          await deleteAnimeReview(animeId, rev.authorUid);
+                        } catch (err) {
+                          formError = err instanceof Error ? err.message : 'Unable to remove review.';
+                        } finally {
+                          deleting = false;
+                        }
+                      }}
+                      aria-label={`Remove review by ${rev.authorName}`}
+                      title="Remove review"
+                      class="flex h-7 w-7 items-center justify-center rounded-lg border border-rose-400/25 bg-rose-500/10 text-rose-300 transition-colors hover:bg-rose-500/20 disabled:opacity-50"
+                    >
+                      <Trash2 class="h-3.5 w-3.5" />
+                    </button>
+                  {/if}
+                  <span class="inline-flex shrink-0 items-center gap-1 rounded-lg bg-amber-500/15 px-2.5 py-1 font-mono text-xs font-bold text-amber-300 ring-1 ring-amber-400/25 tabular-nums">
+                    <Star class="h-3 w-3 fill-amber-300 text-amber-300" />
+                    {rev.rating}/10
+                  </span>
+                </div>
               </div>
 
               <h3 class="mt-3 font-display text-sm font-bold text-white">{rev.title}</h3>

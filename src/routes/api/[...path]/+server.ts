@@ -39,7 +39,7 @@ function resolveRuntimeEnv(platform: App.Platform | undefined): ApiEnv {
     PUBLIC_GITHUB_DATA_BRANCH: pickEnv(platform, 'PUBLIC_GITHUB_DATA_BRANCH'),
     PUBLIC_GITHUB_DATA_PATH_PREFIX: pickEnv(platform, 'PUBLIC_GITHUB_DATA_PATH_PREFIX'),
     PUBLIC_GITHUB_DATA_URL: pickEnv(platform, 'PUBLIC_GITHUB_DATA_URL'),
-    DB: platform?.env?.DB,
+    DB: platform?.env?.DB ?? platform?.env?.enterxera_db,
     MEDIA_BUCKET: platform?.env?.MEDIA_BUCKET,
   };
 }
@@ -82,5 +82,6 @@ async function safeHandle(event: Parameters<RequestHandler>[0]): Promise<Respons
 
 export const GET: RequestHandler = safeHandle;
 export const POST: RequestHandler = safeHandle;
+export const PUT: RequestHandler = safeHandle;
 export const DELETE: RequestHandler = safeHandle;
 export const OPTIONS: RequestHandler = safeHandle;

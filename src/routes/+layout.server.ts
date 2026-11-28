@@ -25,7 +25,10 @@ export const load: LayoutServerLoad = ({ platform }) => {
     'GOOGLE_CLIENT_ID',
   ]);
   const adminEmail = readServerEnv(platform, ['PUBLIC_ADMIN_EMAIL', 'ADMIN_EMAIL']);
-  const snapshotConfig = getSnapshotPublicConfig(platform?.env ?? {});
+  const snapshotConfig = getSnapshotPublicConfig({
+    ...(platform?.env ?? {}),
+    DB: platform?.env?.DB ?? platform?.env?.enterxera_db,
+  });
 
   return {
     googleClientId,

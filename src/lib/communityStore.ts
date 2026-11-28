@@ -1,4 +1,9 @@
-import type { GoogleAuthUser } from './googleAuth';
+import {
+  ensureGoogleAuthToken,
+  getGoogleAuthToken,
+  subscribeGoogleToken,
+  type GoogleAuthUser,
+} from './googleAuth';
 import type { AnimeReviewItem, WatchlistEntry } from '../types/anilist';
 
 const viteEnv =
@@ -66,10 +71,71 @@ function sanitizeText(raw: string | null | undefined, maxLen: number): string {
   return (raw ?? '').trim().slice(0, maxLen);
 }
 
-// --- Watchlist ---
+async function getOptionalToken(): Promise<string | null> {
+  const existing = getGoogleAuthToken();
+  if (existing) return existing;
+  try {
+    return await ensureGoogleAuthToken(false);
+  } catch {
+    return null;
+  }
+}
+
+// --- Watchlist (Local cache + D1 Cloud Sync) ---
 
 function getWatchlistKey(uid: string): string {
   return `${STORAGE_WATCHLIST_PREFIX}${uid}`;
+}
+
+function sortWatchlist(items: WatchlistEntry[]): WatchlistEntry[] {
+  return [...items].sort(
+    (a, b) => Date.parse(b.addedAt || '0') - Date.parse(a.addedAt || '0')
+  );
+}
+
+async function pullCloudWatchlist(uid: string, token: string): Promise<void> {
+  if (typeof window === 'undefined' || !uid || !token) return;
+  try {
+    const key = getWatchlistKey(uid);
+    const localItems = readJson<WatchlistEntry[]>(key, []);
+    const res = await fetch('/api/user/watchlist', {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/json',
+      },
+      cache: 'no-store',
+    });
+    if (!res.ok) return;
+    const data = (await res.json()) as { items?: WatchlistEntry[] };
+    const serverItems = Array.isArray(data.items) ? data.items : [];
+
+    // Push any local-only items up so offline additions aren't lost
+    const serverIds = new Set(serverItems.map((i) => i.id));
+    const localOnly = localItems.filter((i) => !serverIds.has(i.id));
+    if (localOnly.length > 0) {
+      const mergeRes = await fetch('/api/user/watchlist', {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ entries: localOnly }),
+      });
+      if (mergeRes.ok) {
+        const mergedData = (await mergeRes.json()) as { items?: WatchlistEntry[] };
+        if (Array.isArray(mergedData.items)) {
+          writeJson(key, sortWatchlist(mergedData.items));
+          notifyChannel(`watchlist:${uid}`);
+          return;
+        }
+      }
+    }
+
+    writeJson(key, sortWatchlist(serverItems));
+    notifyChannel(`watchlist:${uid}`);
+  } catch {
+    // Keep local cache if network unavailable
+  }
 }
 
 export function subscribeCloudWatchlist(
@@ -77,11 +143,24 @@ export function subscribeCloudWatchlist(
   onData: (items: WatchlistEntry[]) => void
 ): () => void {
   const key = getWatchlistKey(uid);
-  return subscribeChannel(`watchlist:${uid}`, () => {
+  const unsubChannel = subscribeChannel(`watchlist:${uid}`, () => {
     const items = readJson<WatchlistEntry[]>(key, []);
-    items.sort((a, b) => Date.parse(b.addedAt || '0') - Date.parse(a.addedAt || '0'));
-    onData(items);
+    onData(sortWatchlist(items));
   });
+
+  const existingToken = getGoogleAuthToken();
+  if (existingToken) {
+    void pullCloudWatchlist(uid, existingToken);
+  }
+
+  const unsubToken = subscribeGoogleToken((token) => {
+    void pullCloudWatchlist(uid, token);
+  });
+
+  return () => {
+    unsubChannel();
+    unsubToken();
+  };
 }
 
 export async function upsertCloudWatchlistEntry(uid: string, entry: WatchlistEntry): Promise<void> {
@@ -105,12 +184,32 @@ export async function upsertCloudWatchlistEntry(uid: string, entry: WatchlistEnt
 
   const idx = current.findIndex((item) => item.id === animeId);
   if (idx >= 0) {
-    current[idx] = { ...current[idx], ...sanitized, addedAt: current[idx].addedAt || sanitized.addedAt };
+    current[idx] = {
+      ...current[idx],
+      ...sanitized,
+      addedAt: current[idx].addedAt || sanitized.addedAt,
+    };
   } else {
     current.unshift(sanitized);
   }
   writeJson(key, current);
   notifyChannel(`watchlist:${uid}`);
+
+  const token = await getOptionalToken();
+  if (token) {
+    try {
+      await fetch('/api/user/watchlist', {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ entry: sanitized }),
+      });
+    } catch {
+      // Optimistic local state remains intact
+    }
+  }
 }
 
 export async function removeCloudWatchlistEntry(uid: string, animeId: number): Promise<void> {
@@ -120,27 +219,64 @@ export async function removeCloudWatchlistEntry(uid: string, animeId: number): P
   const next = readJson<WatchlistEntry[]>(key, []).filter((item) => item.id !== cleanId);
   writeJson(key, next);
   notifyChannel(`watchlist:${uid}`);
+
+  const token = await getOptionalToken();
+  if (token) {
+    try {
+      await fetch(`/api/user/watchlist/${cleanId}`, {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+    } catch {
+      // Optimistic local state remains intact
+    }
+  }
 }
 
 export async function mergeLocalWatchlistToCloud(
   uid: string,
   localEntries: WatchlistEntry[]
 ): Promise<void> {
-  if (localEntries.length === 0) return;
   const key = getWatchlistKey(uid);
   const existing = readJson<WatchlistEntry[]>(key, []);
   const existingIds = new Set(existing.map((item) => item.id));
   const pending = localEntries.filter(
     (item) => Number.isInteger(item.id) && item.id > 0 && !existingIds.has(item.id)
   );
-  if (pending.length === 0) return;
 
-  const merged = [...pending, ...existing];
-  writeJson(key, merged);
-  notifyChannel(`watchlist:${uid}`);
+  if (pending.length > 0) {
+    const merged = sortWatchlist([...pending, ...existing]);
+    writeJson(key, merged);
+    notifyChannel(`watchlist:${uid}`);
+  }
+
+  const token = getGoogleAuthToken();
+  if (token && pending.length > 0) {
+    try {
+      const res = await fetch('/api/user/watchlist', {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ entries: pending }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { items?: WatchlistEntry[] };
+        if (Array.isArray(data.items)) {
+          writeJson(key, sortWatchlist(data.items));
+          notifyChannel(`watchlist:${uid}`);
+        }
+      }
+    } catch {
+      // Ignore transient network errors
+    }
+  }
 }
 
-// --- Personal Series Notes ---
+// --- Personal Series Notes (Local cache + D1 Cloud Sync) ---
 
 function getNotesKey(uid: string): string {
   return `${STORAGE_NOTES_PREFIX}${uid}`;
@@ -149,8 +285,33 @@ function getNotesKey(uid: string): string {
 export async function loadCloudSeriesNote(uid: string, animeId: number): Promise<string | null> {
   const cleanId = Math.trunc(animeId);
   if (!Number.isInteger(cleanId) || cleanId <= 0) return null;
-  const map = readJson<Record<string, string>>(getNotesKey(uid), {});
-  return typeof map[String(cleanId)] === 'string' ? map[String(cleanId)] : null;
+
+  const key = getNotesKey(uid);
+  const map = readJson<Record<string, string>>(key, {});
+  const localNote = typeof map[String(cleanId)] === 'string' ? map[String(cleanId)] : null;
+
+  const token = getGoogleAuthToken();
+  if (!token) return localNote;
+
+  try {
+    const res = await fetch(`/api/user/notes?animeId=${cleanId}`, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/json',
+      },
+      cache: 'no-store',
+    });
+    if (!res.ok) return localNote;
+    const data = (await res.json()) as { note?: string | null };
+    if (typeof data.note === 'string') {
+      map[String(cleanId)] = data.note;
+      writeJson(key, map);
+      return data.note;
+    }
+    return localNote;
+  } catch {
+    return localNote;
+  }
 }
 
 export async function saveCloudSeriesNote(
@@ -169,22 +330,88 @@ export async function saveCloudSeriesNote(
     map[String(cleanId)] = cleanNote;
   }
   writeJson(key, map);
+
+  const token = await getOptionalToken();
+  if (token) {
+    try {
+      await fetch('/api/user/notes', {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ animeId: cleanId, note: cleanNote }),
+      });
+    } catch {
+      // Local backup remains saved
+    }
+  }
 }
 
-// --- Reviews ---
+// --- Public Community Reviews (D1 Database via /api/reviews + Local Cache) ---
+
+function getCachedReviewsForAnime(animeId: number): AnimeReviewItem[] {
+  const all = readJson<AnimeReviewItem[]>(STORAGE_REVIEWS_KEY, []);
+  return all
+    .filter((r) => r.animeId === animeId)
+    .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+}
+
+function setCachedReviewsForAnime(animeId: number, nextForAnime: AnimeReviewItem[]): void {
+  const all = readJson<AnimeReviewItem[]>(STORAGE_REVIEWS_KEY, []);
+  const others = all.filter((r) => r.animeId !== animeId);
+  const combined = [...nextForAnime, ...others].slice(0, 300);
+  writeJson(STORAGE_REVIEWS_KEY, combined);
+}
+
+async function fetchReviewsFromServer(animeId: number): Promise<AnimeReviewItem[] | null> {
+  if (typeof window === 'undefined') return null;
+  try {
+    const res = await fetch(`/api/reviews?animeId=${animeId}`, {
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { items?: AnimeReviewItem[] };
+    if (!Array.isArray(data.items)) return null;
+    const sorted = [...data.items].sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+    setCachedReviewsForAnime(animeId, sorted);
+    return sorted;
+  } catch {
+    return null;
+  }
+}
 
 export function subscribeAnimeReviews(
   animeId: number,
   onData: (reviews: AnimeReviewItem[]) => void
 ): () => void {
   const cleanId = Math.trunc(animeId);
-  return subscribeChannel('reviews', () => {
-    const all = readJson<AnimeReviewItem[]>(STORAGE_REVIEWS_KEY, []);
-    const list = all
-      .filter((r) => r.animeId === cleanId)
-      .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
-    onData(list);
+  if (!Number.isInteger(cleanId) || cleanId <= 0) {
+    onData([]);
+    return () => {};
+  }
+
+  let disposed = false;
+
+  const emitCached = () => {
+    if (!disposed) {
+      onData(getCachedReviewsForAnime(cleanId));
+    }
+  };
+
+  const unsubChannel = subscribeChannel('reviews', emitCached);
+
+  void fetchReviewsFromServer(cleanId).then((serverItems) => {
+    if (!disposed && serverItems !== null) {
+      onData(serverItems);
+    }
   });
+
+  return () => {
+    disposed = true;
+    unsubChannel();
+  };
 }
 
 export async function saveAnimeReview(
@@ -192,55 +419,63 @@ export async function saveAnimeReview(
   payload: { animeId: number; rating: number; title: string; body: string }
 ): Promise<void> {
   const animeId = Math.trunc(payload.animeId);
-  const reviewId = `${animeId}_${user.uid}`;
-
   const rating = Math.max(1, Math.min(10, Math.round(payload.rating)));
   const title = sanitizeText(payload.title, 140);
   const body = sanitizeText(payload.body, 3000);
   if (title.length < 3) throw new Error('Review headline must be at least 3 characters.');
   if (body.length < 20) throw new Error('Review must be at least 20 characters.');
 
-  const all = readJson<AnimeReviewItem[]>(STORAGE_REVIEWS_KEY, []);
-  const now = Date.now();
-  const authorName = sanitizeText(user.displayName || user.email?.split('@')[0] || 'Member', 80);
-  const authorPhoto = sanitizeSafeUrl(user.photoURL, 600);
-
-  const idx = all.findIndex((r) => r.id === reviewId);
-  if (idx >= 0) {
-    all[idx] = {
-      ...all[idx],
-      authorName,
-      authorPhoto,
-      rating,
-      title,
-      body,
-      updatedAtMs: now,
-    };
-  } else {
-    all.unshift({
-      id: reviewId,
-      animeId,
-      authorUid: user.uid,
-      authorName,
-      authorPhoto,
-      rating,
-      title,
-      body,
-      createdAtMs: now,
-      updatedAtMs: now,
-    });
+  const token = await ensureGoogleAuthToken(true);
+  if (!token) {
+    throw new Error('Please verify your Google sign-in to publish a review.');
   }
 
-  writeJson(STORAGE_REVIEWS_KEY, all);
+  const res = await fetch('/api/reviews', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ animeId, rating, title, body }),
+  });
+
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    error?: string;
+    item?: AnimeReviewItem;
+  };
+
+  if (!res.ok || !data.ok || !data.item) {
+    throw new Error(data.error || 'Unable to publish review right now.');
+  }
+
+  const existing = getCachedReviewsForAnime(animeId).filter((r) => r.id !== data.item!.id);
+  setCachedReviewsForAnime(animeId, [data.item, ...existing]);
   notifyChannel('reviews');
 }
 
 export async function deleteAnimeReview(animeId: number, authorUid: string): Promise<void> {
-  const reviewId = `${Math.trunc(animeId)}_${authorUid}`;
-  const all = readJson<AnimeReviewItem[]>(STORAGE_REVIEWS_KEY, []);
-  writeJson(
-    STORAGE_REVIEWS_KEY,
-    all.filter((r) => r.id !== reviewId)
-  );
+  const cleanId = Math.trunc(animeId);
+  const reviewId = `${cleanId}_${authorUid}`;
+
+  const token = await ensureGoogleAuthToken(true);
+  if (!token) {
+    throw new Error('Please verify your Google sign-in to delete this review.');
+  }
+
+  const res = await fetch(`/api/reviews/${encodeURIComponent(reviewId)}`, {
+    method: 'DELETE',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error || 'Unable to delete review right now.');
+  }
+
+  const next = getCachedReviewsForAnime(cleanId).filter((r) => r.id !== reviewId);
+  setCachedReviewsForAnime(cleanId, next);
   notifyChannel('reviews');
 }

@@ -1,5 +1,6 @@
 interface GoogleTokenResponse {
   access_token?: string;
+  expires_in?: number | string;
   error?: string;
   error_description?: string;
 }
@@ -51,8 +52,59 @@ let configuredClientId = '';
 let idInitializedClientId = '';
 let tokenClient: GoogleTokenClient | null = null;
 let stateListener: ((user: GoogleAuthUser | null) => void) | null = null;
+const tokenListeners = new Set<(token: string) => void>();
+
+// Bearer token is held exclusively in JS memory (never localStorage/sessionStorage)
 let lastAccessToken: string | null = null;
+let lastBearerToken: string | null = null;
+let lastBearerExpiresAt = 0;
 let inflightConfigFetch: Promise<string> | null = null;
+
+let pendingTokenRequest: {
+  resolve: (token: string | null) => void;
+  reject: (err: Error) => void;
+  timeoutId: ReturnType<typeof setTimeout>;
+} | null = null;
+
+function notifyTokenListeners(token: string) {
+  for (const listener of tokenListeners) {
+    try {
+      listener(token);
+    } catch {
+      // Ignore listener errors
+    }
+  }
+}
+
+export function subscribeGoogleToken(listener: (token: string) => void): () => void {
+  tokenListeners.add(listener);
+  return () => {
+    tokenListeners.delete(listener);
+  };
+}
+
+export function getGoogleAuthToken(): string | null {
+  if (!lastBearerToken) return null;
+  if (Date.now() >= lastBearerExpiresAt - 30_000) return null;
+  return lastBearerToken;
+}
+
+function setInMemoryBearerToken(token: string, ttlSeconds: number, isOAuthAccessToken: boolean) {
+  const safeTtl = Number.isFinite(ttlSeconds) && ttlSeconds > 60 ? ttlSeconds : 3300;
+  lastBearerToken = token;
+  lastBearerExpiresAt = Date.now() + safeTtl * 1000;
+  if (isOAuthAccessToken) {
+    lastAccessToken = token;
+  }
+  notifyTokenListeners(token);
+}
+
+function clearPendingTokenRequest() {
+  if (pendingTokenRequest) {
+    clearTimeout(pendingTokenRequest.timeoutId);
+    pendingTokenRequest = null;
+  }
+}
 
 function getSyncGoogleClientId(): string {
   if (runtimeClientId) return runtimeClientId;
@@ -184,6 +236,8 @@ function setupGoogleClients(clientId: string) {
         const email = String(payload.email ?? '');
         const uid = String(payload.sub ?? email);
         if (!uid || !email) return;
+        const expSec = typeof payload.exp === 'number' ? payload.exp : 0;
+        const ttlSec = expSec > 0 ? Math.max(60, expSec - Math.floor(Date.now() / 1000)) : 3300;
         const user: GoogleAuthUser = {
           uid,
           email,
@@ -191,7 +245,13 @@ function setupGoogleClients(clientId: string) {
           photoURL: String(payload.picture ?? ''),
         };
         cacheGoogleUser(user);
+        setInMemoryBearerToken(res.credential, ttlSec, false);
         stateListener?.(user);
+        if (pendingTokenRequest) {
+          const resolver = pendingTokenRequest.resolve;
+          clearPendingTokenRequest();
+          resolver(res.credential);
+        }
       },
     });
   }
@@ -201,14 +261,41 @@ function setupGoogleClients(clientId: string) {
       client_id: clientId,
       scope: 'openid email profile',
       callback: async (tokenResponse) => {
-        if (tokenResponse.error || !tokenResponse.access_token) return;
-        lastAccessToken = tokenResponse.access_token;
+        if (tokenResponse.error || !tokenResponse.access_token) {
+          if (pendingTokenRequest) {
+            const rejecter = pendingTokenRequest.reject;
+            clearPendingTokenRequest();
+            rejecter(
+              new Error(tokenResponse.error_description || tokenResponse.error || 'Sign-in cancelled.')
+            );
+          }
+          return;
+        }
+        const token = tokenResponse.access_token;
+        const ttlSec = Number(tokenResponse.expires_in ?? 3500);
         try {
-          const user = await fetchGoogleUserInfo(tokenResponse.access_token);
+          const user = await fetchGoogleUserInfo(token);
           cacheGoogleUser(user);
+          setInMemoryBearerToken(token, ttlSec, true);
           stateListener?.(user);
+          if (pendingTokenRequest) {
+            const resolver = pendingTokenRequest.resolve;
+            clearPendingTokenRequest();
+            resolver(token);
+          }
         } catch (err) {
-          console.error('Google OAuth userinfo error:', err);
+          if (pendingTokenRequest) {
+            const rejecter = pendingTokenRequest.reject;
+            clearPendingTokenRequest();
+            rejecter(err instanceof Error ? err : new Error('Unable to verify Google profile.'));
+          }
+        }
+      },
+      error_callback: (err) => {
+        if (pendingTokenRequest) {
+          const rejecter = pendingTokenRequest.reject;
+          clearPendingTokenRequest();
+          rejecter(new Error(err?.message || 'Google sign-in popup was closed or blocked.'));
         }
       },
     });
@@ -255,6 +342,54 @@ export function initGoogleAuthService(
   };
 }
 
+export async function ensureGoogleAuthToken(interactive = false): Promise<string | null> {
+  const existing = getGoogleAuthToken();
+  if (existing) return existing;
+  if (typeof window === 'undefined') return null;
+
+  const clientId = await resolveGoogleClientId();
+  if (!clientId || !window.google?.accounts) {
+    if (interactive) {
+      throw new Error('Google Sign-In is not configured or still loading.');
+    }
+    return null;
+  }
+
+  setupGoogleClients(clientId);
+  if (!tokenClient) {
+    if (interactive && window.google.accounts.id) {
+      window.google.accounts.id.prompt();
+    }
+    return null;
+  }
+
+  clearPendingTokenRequest();
+
+  return new Promise<string | null>((resolve, reject) => {
+    const timeoutId = setTimeout(() => {
+      clearPendingTokenRequest();
+      if (interactive) {
+        reject(new Error('Google verification timed out. Please try again.'));
+      } else {
+        resolve(null);
+      }
+    }, interactive ? 90_000 : 8_000);
+
+    pendingTokenRequest = {
+      resolve,
+      reject: (err) => {
+        if (interactive) reject(err);
+        else resolve(null);
+      },
+      timeoutId,
+    };
+
+    tokenClient!.requestAccessToken({
+      prompt: interactive ? 'select_account' : '',
+    });
+  });
+}
+
 export async function triggerGoogleSignInPrompt(): Promise<void> {
   const clientId = await resolveGoogleClientId();
   if (!clientId) {
@@ -270,7 +405,7 @@ export async function triggerGoogleSignInPrompt(): Promise<void> {
   setupGoogleClients(clientId);
 
   if (tokenClient) {
-    tokenClient.requestAccessToken({ prompt: 'select_account' });
+    await ensureGoogleAuthToken(true);
     return;
   }
 
@@ -284,6 +419,9 @@ export async function triggerGoogleSignInPrompt(): Promise<void> {
 
 export function signOutGoogleUser(): void {
   cacheGoogleUser(null);
+  clearPendingTokenRequest();
+  lastBearerToken = null;
+  lastBearerExpiresAt = 0;
   if (typeof window !== 'undefined' && window.google?.accounts) {
     try {
       if (lastAccessToken && window.google.accounts.oauth2?.revoke) {

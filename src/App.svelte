@@ -874,29 +874,64 @@
             </h3>
             <ul class="mt-4 space-y-2.5 text-sm text-slate-300/80">
               <li>
-                <button type="button" onclick={() => navigateToView('about')} class="transition-colors hover:text-white">
+                <a
+                  href="/about"
+                  onclick={(e) => {
+                    e.preventDefault();
+                    navigateToView('about');
+                  }}
+                  class="transition-colors hover:text-white"
+                >
                   About Us
-                </button>
+                </a>
               </li>
               <li>
-                <button type="button" onclick={() => navigateToView('privacy')} class="transition-colors hover:text-white">
+                <a
+                  href="/privacy"
+                  onclick={(e) => {
+                    e.preventDefault();
+                    navigateToView('privacy');
+                  }}
+                  class="transition-colors hover:text-white"
+                >
                   Privacy Policy
-                </button>
+                </a>
               </li>
               <li>
-                <button type="button" onclick={() => navigateToView('terms')} class="transition-colors hover:text-white">
+                <a
+                  href="/terms"
+                  onclick={(e) => {
+                    e.preventDefault();
+                    navigateToView('terms');
+                  }}
+                  class="transition-colors hover:text-white"
+                >
                   Terms of Service
-                </button>
+                </a>
               </li>
               <li>
-                <button type="button" onclick={() => navigateToView('dmca')} class="transition-colors hover:text-white">
+                <a
+                  href="/dmca"
+                  onclick={(e) => {
+                    e.preventDefault();
+                    navigateToView('dmca');
+                  }}
+                  class="transition-colors hover:text-white"
+                >
                   DMCA Policy
-                </button>
+                </a>
               </li>
               <li>
-                <button type="button" onclick={() => navigateToView('contact')} class="transition-colors hover:text-white">
+                <a
+                  href="/contact"
+                  onclick={(e) => {
+                    e.preventDefault();
+                    navigateToView('contact');
+                  }}
+                  class="transition-colors hover:text-white"
+                >
                   Contact Us
-                </button>
+                </a>
               </li>
             </ul>
           </div>
@@ -910,21 +945,56 @@
             <span>Part of enterxera.xyz</span>
           </div>
           <div class="flex flex-wrap items-center gap-5 text-slate-400">
-            <button type="button" onclick={() => navigateToView('about')} class="transition-colors hover:text-[#38BDF8]">
+            <a
+              href="/about"
+              onclick={(e) => {
+                e.preventDefault();
+                navigateToView('about');
+              }}
+              class="transition-colors hover:text-[#38BDF8]"
+            >
               About
-            </button>
-            <button type="button" onclick={() => navigateToView('privacy')} class="transition-colors hover:text-[#38BDF8]">
+            </a>
+            <a
+              href="/privacy"
+              onclick={(e) => {
+                e.preventDefault();
+                navigateToView('privacy');
+              }}
+              class="transition-colors hover:text-[#38BDF8]"
+            >
               Privacy
-            </button>
-            <button type="button" onclick={() => navigateToView('terms')} class="transition-colors hover:text-[#38BDF8]">
+            </a>
+            <a
+              href="/terms"
+              onclick={(e) => {
+                e.preventDefault();
+                navigateToView('terms');
+              }}
+              class="transition-colors hover:text-[#38BDF8]"
+            >
               Terms
-            </button>
-            <button type="button" onclick={() => navigateToView('dmca')} class="transition-colors hover:text-[#38BDF8]">
+            </a>
+            <a
+              href="/dmca"
+              onclick={(e) => {
+                e.preventDefault();
+                navigateToView('dmca');
+              }}
+              class="transition-colors hover:text-[#38BDF8]"
+            >
               DMCA
-            </button>
-            <button type="button" onclick={() => navigateToView('contact')} class="transition-colors hover:text-[#38BDF8]">
+            </a>
+            <a
+              href="/contact"
+              onclick={(e) => {
+                e.preventDefault();
+                navigateToView('contact');
+              }}
+              class="transition-colors hover:text-[#38BDF8]"
+            >
               Contact
-            </button>
+            </a>
           </div>
         </div>
       </div>

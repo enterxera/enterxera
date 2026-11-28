@@ -2,6 +2,8 @@ import type {
   AnimeReviewItem,
   CatalogSubmissionItem,
   IndependentAnimeEntry,
+  WatchStatus,
+  WatchlistEntry,
 } from '../../types/anilist';
 import type { D1DatabaseLike, R2BucketLike } from './cfTypes';
 
@@ -34,6 +36,8 @@ interface LocalD1Snapshot {
   submissions: CatalogSubmissionItem[];
   reviews: AnimeReviewItem[];
   mediaAssets: MediaAssetRecord[];
+  userWatchlists?: Record<string, WatchlistEntry[]>;
+  userNotes?: Record<string, Record<string, string>>;
   seeded?: boolean;
 }
 
@@ -167,6 +171,8 @@ async function readLocalD1(): Promise<LocalD1Snapshot> {
         submissions: [],
         reviews: [],
         mediaAssets: [],
+        userWatchlists: {},
+        userNotes: {},
         seeded: true,
       };
     }
@@ -185,6 +191,12 @@ async function readLocalD1(): Promise<LocalD1Snapshot> {
       submissions: Array.isArray(parsed.submissions) ? parsed.submissions : [],
       reviews: Array.isArray(parsed.reviews) ? parsed.reviews : [],
       mediaAssets: Array.isArray(parsed.mediaAssets) ? parsed.mediaAssets : [],
+      userWatchlists:
+        parsed.userWatchlists && typeof parsed.userWatchlists === 'object'
+          ? parsed.userWatchlists
+          : {},
+      userNotes:
+        parsed.userNotes && typeof parsed.userNotes === 'object' ? parsed.userNotes : {},
       seeded: parsed.seeded ?? false,
     };
     if (!snapshot.seeded && snapshot.entries.length === 0) {
@@ -200,6 +212,8 @@ async function readLocalD1(): Promise<LocalD1Snapshot> {
       submissions: [],
       reviews: [],
       mediaAssets: [],
+      userWatchlists: {},
+      userNotes: {},
       seeded: true,
     };
     localMemoryStore = initial;
@@ -300,6 +314,25 @@ async function ensureD1Schema(db: D1DatabaseLike): Promise<void> {
         uploaded_by_uid TEXT NOT NULL,
         source_url TEXT DEFAULT '',
         created_at TEXT NOT NULL
+      )`,
+      `CREATE TABLE IF NOT EXISTS user_watchlists (
+        user_uid TEXT NOT NULL,
+        anime_id INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        cover_image TEXT DEFAULT '',
+        format TEXT DEFAULT 'TV',
+        average_score REAL,
+        status TEXT NOT NULL,
+        added_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (user_uid, anime_id)
+      )`,
+      `CREATE TABLE IF NOT EXISTS user_notes (
+        user_uid TEXT NOT NULL,
+        anime_id INTEGER NOT NULL,
+        note_text TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (user_uid, anime_id)
       )`,
     ];
     for (const sql of statements) {
@@ -1019,6 +1052,264 @@ export async function deleteReviewInD1(env: StorageEnv, reviewId: string): Promi
   const snap = await readLocalD1();
   snap.reviews = snap.reviews.filter((r) => r.id !== reviewId);
   await writeLocalD1(snap);
+}
+
+const VALID_WATCH_STATUSES = new Set<WatchStatus>([
+  'Watching',
+  'Completed',
+  'Plan to Watch',
+]);
+
+function sanitizeWatchlistEntry(raw: Partial<WatchlistEntry>): WatchlistEntry | null {
+  const animeId = Math.trunc(Number(raw.id));
+  if (!Number.isInteger(animeId) || animeId <= 0) return null;
+  const status =
+    typeof raw.status === 'string' && VALID_WATCH_STATUSES.has(raw.status as WatchStatus)
+      ? (raw.status as WatchStatus)
+      : 'Plan to Watch';
+  const coverImage =
+    typeof raw.coverImage === 'string' && /^https?:\/\//i.test(raw.coverImage.trim())
+      ? raw.coverImage.trim().slice(0, 600)
+      : null;
+  const scoreRaw =
+    typeof raw.averageScore === 'number' && Number.isFinite(raw.averageScore)
+      ? Math.max(0, Math.min(100, raw.averageScore))
+      : null;
+
+  return {
+    id: animeId,
+    title: sanitizeCleanText(raw.title, 240) || `Anime #${animeId}`,
+    coverImage,
+    format: sanitizeCleanText(raw.format, 40) || 'TV',
+    averageScore: scoreRaw,
+    status,
+    addedAt: sanitizeCleanText(raw.addedAt, 64) || new Date().toISOString(),
+  };
+}
+
+function mapD1RowToWatchlistEntry(row: Record<string, unknown>): WatchlistEntry {
+  const status =
+    typeof row.status === 'string' && VALID_WATCH_STATUSES.has(row.status as WatchStatus)
+      ? (row.status as WatchStatus)
+      : 'Plan to Watch';
+  const coverRaw = String(row.cover_image ?? '').trim();
+  return {
+    id: Math.trunc(Number(row.anime_id ?? 0)),
+    title: String(row.title ?? ''),
+    coverImage: coverRaw || null,
+    format: String(row.format ?? 'TV') || 'TV',
+    averageScore:
+      row.average_score !== null && row.average_score !== undefined && Number.isFinite(Number(row.average_score))
+        ? Number(row.average_score)
+        : null,
+    status,
+    addedAt: String(row.added_at ?? new Date().toISOString()),
+  };
+}
+
+export async function listUserWatchlist(
+  env: StorageEnv,
+  userUid: string
+): Promise<WatchlistEntry[]> {
+  if (!userUid) return [];
+  if (env.DB) {
+    await ensureD1Schema(env.DB);
+    const res = await env.DB.prepare(
+      'SELECT * FROM user_watchlists WHERE user_uid = ? ORDER BY added_at DESC, updated_at DESC LIMIT 500'
+    )
+      .bind(userUid)
+      .all<Record<string, unknown>>();
+    return (res.results ?? []).map(mapD1RowToWatchlistEntry).filter((x) => x.id > 0);
+  }
+  const snap = await readLocalD1();
+  const list = snap.userWatchlists?.[userUid] ?? [];
+  return [...list].sort((a, b) => Date.parse(b.addedAt || '0') - Date.parse(a.addedAt || '0'));
+}
+
+export async function upsertUserWatchlistItem(
+  env: StorageEnv,
+  userUid: string,
+  rawEntry: Partial<WatchlistEntry>
+): Promise<WatchlistEntry | null> {
+  if (!userUid) return null;
+  const entry = sanitizeWatchlistEntry(rawEntry);
+  if (!entry) return null;
+
+  const nowIso = new Date().toISOString();
+  if (env.DB) {
+    await ensureD1Schema(env.DB);
+    await env.DB.prepare(
+      `INSERT INTO user_watchlists (
+        user_uid, anime_id, title, cover_image, format, average_score, status, added_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(user_uid, anime_id) DO UPDATE SET
+        title = excluded.title,
+        cover_image = CASE WHEN excluded.cover_image != '' THEN excluded.cover_image ELSE user_watchlists.cover_image END,
+        format = excluded.format,
+        average_score = COALESCE(excluded.average_score, user_watchlists.average_score),
+        status = excluded.status,
+        updated_at = excluded.updated_at`
+    )
+      .bind(
+        userUid,
+        entry.id,
+        entry.title,
+        entry.coverImage ?? '',
+        entry.format,
+        entry.averageScore,
+        entry.status,
+        entry.addedAt,
+        nowIso
+      )
+      .run();
+    return entry;
+  }
+
+  const snap = await readLocalD1();
+  if (!snap.userWatchlists) snap.userWatchlists = {};
+  const list = [...(snap.userWatchlists[userUid] ?? [])];
+  const idx = list.findIndex((item) => item.id === entry.id);
+  if (idx >= 0) {
+    list[idx] = {
+      ...list[idx],
+      ...entry,
+      coverImage: entry.coverImage ?? list[idx].coverImage,
+      addedAt: list[idx].addedAt || entry.addedAt,
+    };
+  } else {
+    list.unshift(entry);
+  }
+  snap.userWatchlists[userUid] = list.slice(0, 500);
+  await writeLocalD1(snap);
+  return entry;
+}
+
+export async function mergeUserWatchlistItems(
+  env: StorageEnv,
+  userUid: string,
+  rawEntries: Array<Partial<WatchlistEntry>>
+): Promise<WatchlistEntry[]> {
+  if (!userUid) return [];
+  const validEntries = rawEntries
+    .slice(0, 300)
+    .map(sanitizeWatchlistEntry)
+    .filter((item): item is WatchlistEntry => Boolean(item));
+
+  if (validEntries.length === 0) {
+    return listUserWatchlist(env, userUid);
+  }
+
+  const existing = await listUserWatchlist(env, userUid);
+  const existingIds = new Set(existing.map((e) => e.id));
+  const pending = validEntries.filter((e) => !existingIds.has(e.id));
+
+  for (const item of pending) {
+    await upsertUserWatchlistItem(env, userUid, item);
+  }
+
+  return listUserWatchlist(env, userUid);
+}
+
+export async function deleteUserWatchlistItem(
+  env: StorageEnv,
+  userUid: string,
+  animeId: number
+): Promise<void> {
+  const cleanId = Math.trunc(animeId);
+  if (!userUid || !Number.isInteger(cleanId) || cleanId <= 0) return;
+
+  if (env.DB) {
+    await ensureD1Schema(env.DB);
+    await env.DB.prepare('DELETE FROM user_watchlists WHERE user_uid = ? AND anime_id = ?')
+      .bind(userUid, cleanId)
+      .run();
+    return;
+  }
+
+  const snap = await readLocalD1();
+  if (!snap.userWatchlists) return;
+  snap.userWatchlists[userUid] = (snap.userWatchlists[userUid] ?? []).filter(
+    (item) => item.id !== cleanId
+  );
+  await writeLocalD1(snap);
+}
+
+export async function getUserSeriesNote(
+  env: StorageEnv,
+  userUid: string,
+  animeId: number
+): Promise<string | null> {
+  const cleanId = Math.trunc(animeId);
+  if (!userUid || !Number.isInteger(cleanId) || cleanId <= 0) return null;
+
+  if (env.DB) {
+    await ensureD1Schema(env.DB);
+    const row = await env.DB.prepare(
+      'SELECT note_text FROM user_notes WHERE user_uid = ? AND anime_id = ? LIMIT 1'
+    )
+      .bind(userUid, cleanId)
+      .first<{ note_text?: string }>();
+    return typeof row?.note_text === 'string' ? row.note_text : null;
+  }
+
+  const snap = await readLocalD1();
+  const note = snap.userNotes?.[userUid]?.[String(cleanId)];
+  return typeof note === 'string' ? note : null;
+}
+
+export async function upsertUserSeriesNote(
+  env: StorageEnv,
+  userUid: string,
+  animeId: number,
+  noteText: string
+): Promise<string> {
+  const cleanId = Math.trunc(animeId);
+  if (!userUid || !Number.isInteger(cleanId) || cleanId <= 0) return '';
+  const cleanNote = sanitizeCleanText(noteText, 2000);
+  const nowIso = new Date().toISOString();
+
+  if (env.DB) {
+    await ensureD1Schema(env.DB);
+    if (!cleanNote) {
+      await env.DB.prepare('DELETE FROM user_notes WHERE user_uid = ? AND anime_id = ?')
+        .bind(userUid, cleanId)
+        .run();
+      return '';
+    }
+    await env.DB.prepare(
+      `INSERT INTO user_notes (user_uid, anime_id, note_text, updated_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(user_uid, anime_id) DO UPDATE SET
+         note_text = excluded.note_text,
+         updated_at = excluded.updated_at`
+    )
+      .bind(userUid, cleanId, cleanNote, nowIso)
+      .run();
+    return cleanNote;
+  }
+
+  const snap = await readLocalD1();
+  if (!snap.userNotes) snap.userNotes = {};
+  if (!snap.userNotes[userUid]) snap.userNotes[userUid] = {};
+  if (!cleanNote) {
+    delete snap.userNotes[userUid][String(cleanId)];
+  } else {
+    snap.userNotes[userUid][String(cleanId)] = cleanNote;
+  }
+  await writeLocalD1(snap);
+  return cleanNote;
+}
+
+export async function listCatalogMalIds(env: StorageEnv, limit = 150): Promise<number[]> {
+  try {
+    const entries = await listCatalogEntries(env);
+    return entries
+      .map((e) => Math.trunc(Number(e.malId)))
+      .filter((id) => Number.isInteger(id) && id > 0)
+      .slice(0, Math.max(1, limit));
+  } catch {
+    return [];
+  }
 }
 
 function isBlockedPrivateHost(hostname: string): boolean {
