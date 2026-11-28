@@ -2121,11 +2121,21 @@ async function fetchAniZipEnrichment(
                 const epAiringAt = epAirMs !== null ? Math.floor(epAirMs / 1000) : null;
                 const epIsUpcoming = epAirMs !== null && epAirMs > Date.now();
 
+                const stillUrl =
+                  buildTmdbStillUrl(tmdbEp?.still_path) ||
+                  (typeof azEp.image === 'string' && azEp.image.startsWith('https://')
+                    ? azEp.image
+                    : null);
+
                 episodes.push({
                   title: `Episode ${malEpNum} - ${epTitle}`,
-                  thumbnail: buildTmdbStillUrl(tmdbEp?.still_path),
+                  thumbnail: stillUrl,
                   url: malUrl,
-                  site: tmdbEp?.still_path ? 'TMDB Episode Guide' : 'Episode Guide',
+                  site: tmdbEp?.still_path
+                    ? 'TMDB Episode Guide'
+                    : azEp.image
+                      ? 'TheTVDB Episode Guide'
+                      : 'Episode Guide',
                   overview: tmdbEp?.overview?.trim() || azEp.overview || azEp.summary || null,
                   runtime: tmdbEp?.runtime || azEp.runtime || azEp.length || null,
                   airingAt: epAiringAt,
@@ -2235,17 +2245,20 @@ async function fetchAniZipEnrichment(
       }
 
       if (episodes.length === 0 && azEntries.length > 0) {
-        // Without TMDB credentials/results, preserve episode titles/overviews with thumbnail: null (strictly 100% TMDB policy for episode stills)
         for (const [key, ep] of azEntries) {
           const epNum = Number(key);
           const epTitle =
             ep.title?.en || ep.title?.['x-jat'] || ep.title?.ja || `Episode ${epNum}`;
           const epAirMs = parseDateMs(ep.airDate ?? null);
+          const stillUrl =
+            typeof ep.image === 'string' && ep.image.startsWith('https://')
+              ? ep.image
+              : null;
           episodes.push({
             title: `Episode ${epNum} - ${epTitle}`,
-            thumbnail: null,
+            thumbnail: stillUrl,
             url: malUrl,
-            site: 'Episode Guide',
+            site: stillUrl ? 'TheTVDB Episode Guide' : 'Episode Guide',
             overview: ep.overview || ep.summary || null,
             runtime: ep.runtime || ep.length || null,
             airingAt: epAirMs !== null ? Math.floor(epAirMs / 1000) : null,
@@ -4747,7 +4760,7 @@ async function handleApiRequestInner(
         .sort((a, b) => a - b)
         .slice(0, 1500);
 
-      if (!hasTmdbCreds || missingNums.length === 0) {
+      if (missingNums.length === 0) {
         return jsonResponse(
           { malId, recovered: {}, fetchedSeasons: 0, pendingSeasons: 0 },
           200,
@@ -4776,34 +4789,22 @@ async function handleApiRequestInner(
         );
       }
 
-      const resolvedTmdbId = await resolveTmdbId(
-        env,
-        primaryTmdbId,
-        mediaType,
-        body.title,
-        imdbId,
-        body.romajiTitle ?? null,
-        false,
-        body.seasonYear ?? null,
-        isSequel,
-        waitUntil
-      );
-      if (resolvedTmdbId <= 0) {
-        return jsonResponse(
-          { malId, recovered: {}, fetchedSeasons: 0, pendingSeasons: 0 },
-          200,
-          { 'Cache-Control': 'no-store' }
-        );
-      }
+      const resolvedTmdbId = hasTmdbCreds
+        ? await resolveTmdbId(
+            env,
+            primaryTmdbId,
+            mediaType,
+            body.title,
+            imdbId,
+            body.romajiTitle ?? null,
+            false,
+            body.seasonYear ?? null,
+            isSequel,
+            waitUntil
+          )
+        : 0;
 
-      const tvInfo = await fetchTmdbTvDetails(resolvedTmdbId, env, waitUntil);
-      if (!tvInfo) {
-        return jsonResponse(
-          { malId, recovered: {}, fetchedSeasons: 0, pendingSeasons: 0 },
-          200,
-          { 'Cache-Control': 'no-store' }
-        );
-      }
+      const tvInfo = resolvedTmdbId > 0 ? await fetchTmdbTvDetails(resolvedTmdbId, env, waitUntil) : null;
 
       const missingSet = new Set(missingNums);
       const azEntries = azData?.episodes
@@ -4819,6 +4820,35 @@ async function handleApiRequestInner(
         if (missingSet.has(epNum)) {
           missingAzEntries.push(entry);
         }
+      }
+
+      if (!hasTmdbCreds || resolvedTmdbId <= 0 || !tvInfo) {
+        const azFallbackRecovered: Record<
+          string,
+          { title?: string | null; thumbnail: string | null; overview?: string | null; runtime?: number | null }
+        > = {};
+        for (const malEpNum of missingNums) {
+          const azEp = azByMalEp.get(malEpNum);
+          if (azEp?.image && typeof azEp.image === 'string' && azEp.image.startsWith('https://')) {
+            const azTitle = azEp.title?.en || azEp.title?.['x-jat'] || azEp.title?.ja || null;
+            azFallbackRecovered[String(malEpNum)] = {
+              title: azTitle,
+              thumbnail: azEp.image,
+              overview: azEp.overview || azEp.summary || null,
+              runtime: azEp.runtime || azEp.length || null,
+            };
+          }
+        }
+        return jsonResponse(
+          {
+            malId,
+            recovered: azFallbackRecovered,
+            fetchedSeasons: 0,
+            pendingSeasons: 0,
+          },
+          200,
+          { 'Cache-Control': 'no-store' }
+        );
       }
 
       const nonZeroSeasons = (tvInfo.seasons ?? [])
@@ -4942,19 +4972,25 @@ async function handleApiRequestInner(
             seasonNumber: tmdbEp.season_number,
             nextEpisodeNumber: tmdbEp.episode_number + 1,
           };
-          const thumb = buildTmdbStillUrl(tmdbEp.still_path);
-          if (thumb) {
-            const cleanName =
-              tmdbEp.name && !/^Episode\s+\d+$/i.test(tmdbEp.name.trim())
-                ? tmdbEp.name.trim()
-                : null;
-            recovered[String(malEpNum)] = {
-              title: cleanName,
-              thumbnail: thumb,
-              overview: tmdbEp.overview?.trim() || null,
-              runtime: tmdbEp.runtime ?? null,
-            };
-          }
+        }
+
+        const thumb =
+          buildTmdbStillUrl(tmdbEp?.still_path) ||
+          (typeof azEp?.image === 'string' && azEp.image.startsWith('https://')
+            ? azEp.image
+            : null);
+
+        if (thumb) {
+          const cleanName =
+            tmdbEp?.name && !/^Episode\s+\d+$/i.test(tmdbEp.name.trim())
+              ? tmdbEp.name.trim()
+              : azTitle;
+          recovered[String(malEpNum)] = {
+            title: cleanName,
+            thumbnail: thumb,
+            overview: tmdbEp?.overview?.trim() || azEp?.overview || azEp?.summary || null,
+            runtime: tmdbEp?.runtime ?? azEp?.runtime ?? azEp?.length ?? null,
+          };
         }
       }
 
