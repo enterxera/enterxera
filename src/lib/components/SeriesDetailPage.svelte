@@ -735,7 +735,7 @@
   {#if loading && !detail}
     <AnimeSkeletonScreen variant="detail" label="Loading anime series dossier..." />
   {:else if errorMsg}
-    <div class="mx-auto flex min-h-[70dvh] max-w-2xl flex-col items-center justify-center px-4 pt-28 text-center sm:px-6">
+    <div class="mx-auto flex min-h-[70dvh] max-w-2xl flex-col items-center justify-center px-4 pt-24 text-center sm:px-6 sm:pt-28">
       <div class="w-full rounded-3xl border border-sky-300/20 bg-[#08132B]/94 p-6 md:bg-[#08132B]/75 md:backdrop-blur-2xl sm:p-10">
         <p class="font-display text-2xl font-bold text-white">Unable to Load Series</p>
         <p class="mt-2 text-sm text-slate-300/75">{errorMsg}</p>
@@ -753,7 +753,7 @@
     <!-- 1. CRUNCHYROLL FULL-BLEED CINEMATIC HERO STAGE -->
     <section class="relative w-full overflow-hidden bg-[#040814]">
       {#if showTrailer && detail.trailer?.site === 'youtube'}
-        <div class="mx-auto max-w-[1440px] px-4 pt-28 pb-10 sm:px-6 sm:pt-24 lg:px-10 lg:pt-28">
+        <div class="mx-auto max-w-[1440px] px-4 pt-24 pb-10 sm:px-6 sm:pt-24 lg:px-10 lg:pt-28">
           <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
             <button
               type="button"
@@ -819,7 +819,7 @@
             class="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#040814] via-[#040814]/35 to-[#040814]/65"
           ></div>
 
-          <div class="relative z-10 mx-auto max-w-[1440px] px-4 pt-28 pb-10 sm:px-6 sm:pt-24 sm:pb-12 lg:px-10 lg:pt-28 lg:pb-14">
+          <div class="relative z-10 mx-auto max-w-[1440px] px-4 pt-24 pb-10 sm:px-6 sm:pt-24 sm:pb-12 lg:px-10 lg:pt-28 lg:pb-14">
             <!-- Top Breadcrumb & Back Control -->
             <div class="flex flex-wrap items-center justify-between gap-4">
               <div class="flex items-center gap-3">

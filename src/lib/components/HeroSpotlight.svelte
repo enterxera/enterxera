@@ -151,7 +151,7 @@
       {/key}
 
       <div
-        class="relative z-10 mx-auto flex min-h-[470px] max-w-[1440px] flex-col justify-end px-4 pt-28 pb-8 sm:min-h-[580px] sm:px-6 sm:pt-32 sm:pb-10 lg:min-h-[680px] lg:px-10 lg:pb-14"
+        class="relative z-10 mx-auto flex min-h-[470px] max-w-[1440px] flex-col justify-end px-4 pt-24 pb-8 sm:min-h-[580px] sm:px-6 sm:pt-32 sm:pb-10 lg:min-h-[680px] lg:px-10 lg:pb-14"
       >
         <div class="flex flex-col justify-between gap-7 sm:gap-10 lg:flex-row lg:items-end">
           {#key currentWork.id}

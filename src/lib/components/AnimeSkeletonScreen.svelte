@@ -45,7 +45,7 @@
 
   {#if variant === 'hero'}
     <div
-      class="relative flex min-h-[470px] w-full items-end overflow-hidden bg-[#060E20] px-4 pt-28 pb-8 sm:min-h-[580px] sm:px-6 sm:pt-32 sm:pb-10 lg:min-h-[680px] lg:px-10 lg:pb-14"
+      class="relative flex min-h-[470px] w-full items-end overflow-hidden bg-[#060E20] px-4 pt-24 pb-8 sm:min-h-[580px] sm:px-6 sm:pt-32 sm:pb-10 lg:min-h-[680px] lg:px-10 lg:pb-14"
     >
       <div
         class="pointer-events-none absolute inset-0 opacity-65"
@@ -240,7 +240,7 @@
     </div>
   {:else if variant === 'detail'}
     <div
-      class="relative min-h-[540px] overflow-hidden bg-[#060E20] pt-28 pb-14 sm:pt-24 lg:min-h-[560px] lg:pt-28 lg:pb-16"
+      class="relative min-h-[540px] overflow-hidden bg-[#060E20] pt-24 pb-14 sm:pt-24 lg:min-h-[560px] lg:pt-28 lg:pb-16"
     >
       <div
         class="pointer-events-none absolute inset-0"

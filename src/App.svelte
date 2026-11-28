@@ -588,7 +588,7 @@
 
     <main class="flex-1">
       {#if apiError}
-        <div class="mt-[102px] flex flex-wrap items-center justify-center gap-3 bg-[#0B1730] px-4 py-2.5 text-center text-xs text-white md:mt-16 md:px-6">
+        <div class="mt-20 flex flex-wrap items-center justify-center gap-3 bg-[#0B1730] px-4 py-2.5 text-center text-xs text-white md:mt-16 md:px-6">
           <span>Connection error: {apiError}</span>
           <button
             type="button"
@@ -727,11 +727,11 @@
           onToggleWatchlist={toggleWatchlist}
         />
       {:else if activeView === 'releases'}
-        <div class="pt-[102px] md:pt-14">
+        <div class="pt-20 md:pt-14">
           <NewReleasesSection onSelectAnimeId={openAnimeDetail} />
         </div>
       {:else if activeView === 'browse'}
-        <div class="pt-[102px] md:pt-14">
+        <div class="pt-20 md:pt-14">
           <CatalogSection
             initialWorks={trending}
             externalGenre={footerGenre}
@@ -742,7 +742,7 @@
           />
         </div>
       {:else if activeView === 'calendar'}
-        <div class="pt-[102px] md:pt-14">
+        <div class="pt-20 md:pt-14">
           <SeasonalMatrix
             items={calendarItems}
             loading={loadingSchedule}
@@ -756,7 +756,7 @@
           />
         </div>
       {:else if activeView === 'studios'}
-        <div class="pt-[102px] md:pt-16">
+        <div class="pt-20 md:pt-16">
           <StudioChronicles
             {studios}
             loading={loadingStudios}
@@ -770,7 +770,7 @@
           />
         </div>
       {:else if activeView === 'about' || activeView === 'privacy' || activeView === 'terms' || activeView === 'dmca' || activeView === 'contact'}
-        <div class="pt-[102px] md:pt-16">
+        <div class="pt-20 md:pt-16">
           <PolicyPages
             view={activeView}
             onNavigateView={(view) => navigateToView(view)}
