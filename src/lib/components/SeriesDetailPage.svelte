@@ -1715,19 +1715,43 @@
         {/if}
 
         {#if isPaginatedEpisodes && episodeRangeBatches.length > 1}
-          <div class="no-scrollbar mt-5 flex items-center gap-2 overflow-x-auto pb-1">
-            {#each episodeRangeBatches as batch (batch.pageIdx)}
-              <button
-                type="button"
-                onclick={() => (episodePage = batch.pageIdx)}
-                class="shrink-0 rounded-xl px-3.5 py-2 font-mono text-[11px] font-bold tracking-wide whitespace-nowrap tabular-nums transition-colors {safeEpisodePage ===
-                batch.pageIdx
-                  ? 'bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white shadow-[0_6px_18px_rgba(14,165,233,0.35)]'
-                  : 'bg-[#0D1E42]/80 text-slate-300 hover:bg-[#163066] hover:text-white'}"
-              >
-                {batch.label}
-              </button>
-            {/each}
+          <div class="mt-5 flex items-center gap-2">
+            <button
+              type="button"
+              onclick={() => (episodePage = Math.max(0, safeEpisodePage - 1))}
+              disabled={safeEpisodePage <= 0}
+              class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-sky-300/15 bg-[#0D1E42]/90 text-slate-200 shadow-sm transition-colors hover:border-cyan-300/45 hover:bg-[#163066] hover:text-white disabled:pointer-events-none disabled:opacity-30"
+              title="Previous Episode Range"
+            >
+              <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
+              </svg>
+            </button>
+            <div class="no-scrollbar flex flex-1 items-center gap-2 overflow-x-auto pb-1">
+              {#each episodeRangeBatches as batch (batch.pageIdx)}
+                <button
+                  type="button"
+                  onclick={() => (episodePage = batch.pageIdx)}
+                  class="shrink-0 rounded-xl px-3.5 py-2 font-mono text-[11px] font-bold tracking-wide whitespace-nowrap tabular-nums transition-colors {safeEpisodePage ===
+                  batch.pageIdx
+                    ? 'bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white shadow-[0_6px_18px_rgba(14,165,233,0.35)]'
+                    : 'bg-[#0D1E42]/80 text-slate-300 hover:bg-[#163066] hover:text-white'}"
+                >
+                  {batch.label}
+                </button>
+              {/each}
+            </div>
+            <button
+              type="button"
+              onclick={() => (episodePage = Math.min(episodeRangeBatches.length - 1, safeEpisodePage + 1))}
+              disabled={safeEpisodePage >= episodeRangeBatches.length - 1}
+              class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-sky-300/15 bg-[#0D1E42]/90 text-slate-200 shadow-sm transition-colors hover:border-cyan-300/45 hover:bg-[#163066] hover:text-white disabled:pointer-events-none disabled:opacity-30"
+              title="Next Episode Range"
+            >
+              <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+              </svg>
+            </button>
           </div>
         {/if}
 
