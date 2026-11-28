@@ -2319,6 +2319,158 @@ export async function persistAnimePageSnapshot(input: {
   return savePromise;
 }
 
+const STILL_BACKFILL_COOLDOWN_MS = 4 * 60 * 60 * 1000;
+const inflightStillBackfills = new Map<number, Promise<AnimeDetail | null>>();
+
+function parseSnapshotEpisodeNumber(title: string, fallbackIndex: number): number {
+  const match = title.match(/^Episode\s+(\d+)/i);
+  if (match) {
+    const parsed = Number(match[1]);
+    if (Number.isInteger(parsed) && parsed > 0) return parsed;
+  }
+  return fallbackIndex + 1;
+}
+
+function findMissingAiredEpisodeNumbers(detail: AnimeDetail): number[] {
+  const missing: number[] = [];
+  const seen = new Set<number>();
+  const episodes = detail.streamingEpisodes ?? [];
+  for (let i = 0; i < episodes.length; i++) {
+    const ep = episodes[i];
+    if (!ep || ep.isUpcoming || ep.thumbnail) continue;
+    const epNum = parseSnapshotEpisodeNumber(ep.title, i);
+    if (!seen.has(epNum)) {
+      seen.add(epNum);
+      missing.push(epNum);
+    }
+  }
+  return missing;
+}
+
+async function backfillMissingEpisodeStills(
+  malId: number,
+  detail: AnimeDetail
+): Promise<AnimeDetail | null> {
+  if (typeof window === 'undefined') return null;
+  if (detail.format === 'MOVIE') return null;
+
+  const initialMissing = findMissingAiredEpisodeNumbers(detail);
+  if (initialMissing.length === 0) return null;
+
+  const cooldownKey = `stills_backfill_v1:${malId}`;
+  const recentCheck = readSwrCache<{ checkedAt: number }>(
+    cooldownKey,
+    STILL_BACKFILL_COOLDOWN_MS
+  );
+  if (recentCheck) return null;
+
+  const existingInflight = inflightStillBackfills.get(malId);
+  if (existingInflight) return existingInflight;
+
+  const startMonth =
+    detail.season === 'WINTER'
+      ? 1
+      : detail.season === 'SPRING'
+        ? 4
+        : detail.season === 'SUMMER'
+          ? 7
+          : detail.season === 'FALL'
+            ? 10
+            : null;
+
+  const task = (async (): Promise<AnimeDetail | null> => {
+    let workingEpisodes = [...(detail.streamingEpisodes ?? [])];
+    let totalRecovered = 0;
+
+    for (let pass = 0; pass < 2; pass++) {
+      const remainingMissing = findMissingAiredEpisodeNumbers({
+        ...detail,
+        streamingEpisodes: workingEpisodes,
+      });
+      if (remainingMissing.length === 0) break;
+
+      interface MissingStillsResponse {
+        recovered?: Record<
+          string,
+          {
+            title?: string | null;
+            thumbnail: string | null;
+            overview?: string | null;
+            runtime?: number | null;
+          }
+        >;
+        pendingSeasons?: number;
+      }
+      let resData: MissingStillsResponse | null = null;
+
+      try {
+        const res = await fetch('/api/enrich/missing-stills', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: AbortSignal.timeout(getAdaptiveTimeoutMs(22000)),
+          body: JSON.stringify({
+            id: malId,
+            anilistId: detail.anilistId ?? null,
+            title: detail.title,
+            romajiTitle: detail.romajiTitle,
+            format: detail.format,
+            seasonYear: detail.seasonYear,
+            startMonth,
+            missingEpisodes: remainingMissing.slice(0, 1500),
+          }),
+        });
+        if (!res.ok) break;
+        resData = (await res.json()) as MissingStillsResponse;
+      } catch {
+        break;
+      }
+
+      const recoveredMap = resData?.recovered ?? {};
+      let passRecovered = 0;
+
+      workingEpisodes = workingEpisodes.map((ep, idx) => {
+        if (ep.thumbnail) return ep;
+        const epNum = parseSnapshotEpisodeNumber(ep.title, idx);
+        const patch = recoveredMap[String(epNum)];
+        if (!patch?.thumbnail) return ep;
+        passRecovered += 1;
+        const isGenericTitle =
+          /^Episode\s+\d+(?:\s*[-–:]\s*Episode\s+\d+)?$/i.test(ep.title.trim());
+        return {
+          ...ep,
+          title:
+            isGenericTitle && patch.title ? `Episode ${epNum} - ${patch.title}` : ep.title,
+          thumbnail: patch.thumbnail,
+          overview: ep.overview || patch.overview || null,
+          runtime: ep.runtime ?? patch.runtime ?? null,
+        };
+      });
+
+      totalRecovered += passRecovered;
+      if (passRecovered === 0 || (resData?.pendingSeasons ?? 0) <= 0) {
+        break;
+      }
+    }
+
+    writeSwrCache(cooldownKey, { checkedAt: Date.now() });
+
+    if (totalRecovered === 0) return null;
+
+    const upgraded: AnimeDetail = {
+      ...detail,
+      streamingEpisodes: workingEpisodes,
+    };
+    setClientCached(`browser_detail_mal_v4:${malId}`, upgraded);
+    writeSwrCache(`mal_detail_swr_v1:${malId}`, upgraded);
+    return upgraded;
+  })().finally(() => {
+    inflightStillBackfills.delete(malId);
+  });
+
+  inflightStillBackfills.set(malId, task);
+  return task;
+}
+
 export async function loadSeriesDossierWithSnapshot(
   malId: number,
   callbacks: {
@@ -2340,54 +2492,81 @@ export async function loadSeriesDossierWithSnapshot(
       callbacks.onWatchOrder(snapshot.watchOrder, { fromSnapshot: true });
     }
 
+    let activeSnapshot = snapshot;
+
     if (!shouldCheckSnapshotFreshness(snapshot)) {
       callbacks.onDetail(snapshot.detail, { fromSnapshot: true, isFinal: true });
-      return;
-    }
-
-    // Background freshness / upgrade check for airing, upcoming, incomplete, or periodic updates
-    const [liveDetailRes, liveWoRes] = await Promise.allSettled([
-      fetchAnimeDetailFromBrowser(malId, undefined, { bypassCache: true }),
-      fetchWatchOrderFromBrowser(malId, { bypassCache: true }),
-    ]);
-    if (isCancelled()) return;
-
-    const liveDetail =
-      liveDetailRes.status === 'fulfilled' ? liveDetailRes.value : snapshot.detail;
-    const liveWo =
-      liveWoRes.status === 'fulfilled' ? liveWoRes.value : snapshot.watchOrder;
-
-    if (!snapshot.watchOrder && liveWoRes.status === 'rejected') {
-      callbacks.onWatchOrderError?.(liveWoRes.reason);
-    }
-
-    const liveSnapshot = buildAnimeSnapshot({
-      malId,
-      detail: liveDetail,
-      watchOrder: liveWo,
-      seasonEpisodes: snapshot.seasonEpisodes,
-      isComplete: Boolean(liveWo),
-      createdAt: snapshot.createdAt,
-    });
-    const merged = mergeAnimeSnapshots(snapshot, liveSnapshot);
-    const diff = shouldUpgradeSnapshot(snapshot, merged);
-
-    if (diff.shouldSave) {
-      callbacks.onSnapshot?.(merged);
-      callbacks.onDetail(merged.detail, { fromSnapshot: false, isFinal: true });
-      if (merged.watchOrder) {
-        callbacks.onWatchOrder(merged.watchOrder, { fromSnapshot: false });
-      }
-      void persistAnimePageSnapshot({
-        malId,
-        detail: merged.detail,
-        watchOrder: merged.watchOrder,
-        seasonEpisodes: merged.seasonEpisodes,
-        existingSnapshot: snapshot,
-        isComplete: merged.isComplete,
-      });
     } else {
-      callbacks.onDetail(snapshot.detail, { fromSnapshot: true, isFinal: true });
+      // Background freshness / upgrade check for airing, upcoming, incomplete, or periodic updates
+      const [liveDetailRes, liveWoRes] = await Promise.allSettled([
+        fetchAnimeDetailFromBrowser(malId, undefined, { bypassCache: true }),
+        fetchWatchOrderFromBrowser(malId, { bypassCache: true }),
+      ]);
+      if (isCancelled()) return;
+
+      const liveDetail =
+        liveDetailRes.status === 'fulfilled' ? liveDetailRes.value : snapshot.detail;
+      const liveWo =
+        liveWoRes.status === 'fulfilled' ? liveWoRes.value : snapshot.watchOrder;
+
+      if (!snapshot.watchOrder && liveWoRes.status === 'rejected') {
+        callbacks.onWatchOrderError?.(liveWoRes.reason);
+      }
+
+      const liveSnapshot = buildAnimeSnapshot({
+        malId,
+        detail: liveDetail,
+        watchOrder: liveWo,
+        seasonEpisodes: snapshot.seasonEpisodes,
+        isComplete: Boolean(liveWo),
+        createdAt: snapshot.createdAt,
+      });
+      const merged = mergeAnimeSnapshots(snapshot, liveSnapshot);
+      const diff = shouldUpgradeSnapshot(snapshot, merged);
+
+      if (diff.shouldSave) {
+        activeSnapshot = merged;
+        callbacks.onSnapshot?.(merged);
+        callbacks.onDetail(merged.detail, { fromSnapshot: false, isFinal: true });
+        if (merged.watchOrder) {
+          callbacks.onWatchOrder(merged.watchOrder, { fromSnapshot: false });
+        }
+        void persistAnimePageSnapshot({
+          malId,
+          detail: merged.detail,
+          watchOrder: merged.watchOrder,
+          seasonEpisodes: merged.seasonEpisodes,
+          existingSnapshot: snapshot,
+          isComplete: merged.isComplete,
+        });
+      } else {
+        callbacks.onDetail(snapshot.detail, { fromSnapshot: true, isFinal: true });
+      }
+    }
+
+    // Targeted still-backfill pass if multi-season series still has aired episodes missing TMDB stills
+    if (!isCancelled() && findMissingAiredEpisodeNumbers(activeSnapshot.detail).length > 0) {
+      const upgradedDetail = await backfillMissingEpisodeStills(malId, activeSnapshot.detail);
+      if (!isCancelled() && upgradedDetail) {
+        const upgradedSnap = buildAnimeSnapshot({
+          malId,
+          detail: upgradedDetail,
+          watchOrder: activeSnapshot.watchOrder,
+          seasonEpisodes: activeSnapshot.seasonEpisodes,
+          isComplete: activeSnapshot.isComplete,
+          createdAt: activeSnapshot.createdAt,
+        });
+        callbacks.onSnapshot?.(upgradedSnap);
+        callbacks.onDetail(upgradedDetail, { fromSnapshot: false, isFinal: true });
+        void persistAnimePageSnapshot({
+          malId,
+          detail: upgradedDetail,
+          watchOrder: upgradedSnap.watchOrder,
+          seasonEpisodes: upgradedSnap.seasonEpisodes,
+          existingSnapshot: activeSnapshot,
+          isComplete: upgradedSnap.isComplete,
+        });
+      }
     }
     return;
   }
@@ -2395,23 +2574,28 @@ export async function loadSeriesDossierWithSnapshot(
   // Brand-new anime: run full live fetch concurrently, render progressively, then persist complete snapshot
   let resolvedDetail: AnimeDetail | null = null;
   let resolvedWatchOrder: WatchOrderResponse | null = null;
+  let lastAssembledSnapshot: AnimePageSnapshot | null = null;
   let detailSettled = false;
   let woSettled = false;
 
   const tryPersistComplete = () => {
     if (!detailSettled || !woSettled || !resolvedDetail) return;
+    const prevSnapshot = lastAssembledSnapshot;
     const assembled = buildAnimeSnapshot({
       malId,
       detail: resolvedDetail,
       watchOrder: resolvedWatchOrder,
       seasonEpisodes: {},
       isComplete: Boolean(resolvedWatchOrder),
+      createdAt: prevSnapshot?.createdAt,
     });
+    lastAssembledSnapshot = assembled;
     callbacks.onSnapshot?.(assembled);
     void persistAnimePageSnapshot({
       malId,
       detail: resolvedDetail,
       watchOrder: resolvedWatchOrder,
+      existingSnapshot: prevSnapshot,
       isComplete: Boolean(resolvedWatchOrder),
     });
   };
@@ -2421,13 +2605,22 @@ export async function loadSeriesDossierWithSnapshot(
       callbacks.onDetail(progressiveData, { fromSnapshot: false, isFinal: false });
     }
   })
-    .then((finalDetail) => {
+    .then(async (finalDetail) => {
       resolvedDetail = finalDetail;
       detailSettled = true;
       if (!isCancelled()) {
         callbacks.onDetail(finalDetail, { fromSnapshot: false, isFinal: true });
       }
       tryPersistComplete();
+
+      if (!isCancelled() && findMissingAiredEpisodeNumbers(finalDetail).length > 0) {
+        const upgradedDetail = await backfillMissingEpisodeStills(malId, finalDetail);
+        if (!isCancelled() && upgradedDetail) {
+          resolvedDetail = upgradedDetail;
+          callbacks.onDetail(upgradedDetail, { fromSnapshot: false, isFinal: true });
+          tryPersistComplete();
+        }
+      }
     });
 
   const watchOrderPromise = fetchWatchOrderFromBrowser(malId)

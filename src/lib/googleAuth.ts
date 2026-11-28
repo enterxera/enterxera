@@ -48,6 +48,7 @@ const STORAGE_USER_KEY = 'enterxera_google_auth_user_v1';
 
 let runtimeClientId = '';
 let configuredClientId = '';
+let idInitializedClientId = '';
 let tokenClient: GoogleTokenClient | null = null;
 let stateListener: ((user: GoogleAuthUser | null) => void) | null = null;
 let lastAccessToken: string | null = null;
@@ -66,6 +67,7 @@ function getSyncGoogleClientId(): string {
 export function setRuntimeGoogleClientId(clientId: string | null | undefined): void {
   const clean = (clientId ?? '').trim();
   if (!clean) return;
+  if (runtimeClientId === clean && configuredClientId === clean) return;
   runtimeClientId = clean;
   if (typeof window !== 'undefined' && (window.google?.accounts?.id || window.google?.accounts?.oauth2)) {
     setupGoogleClients(clean);
@@ -173,7 +175,8 @@ function setupGoogleClients(clientId: string) {
     configuredClientId = clientId;
   }
 
-  if (window.google?.accounts?.id) {
+  if (window.google?.accounts?.id && idInitializedClientId !== clientId) {
+    idInitializedClientId = clientId;
     window.google.accounts.id.initialize({
       client_id: clientId,
       callback: (res) => {

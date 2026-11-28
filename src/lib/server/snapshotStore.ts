@@ -266,7 +266,7 @@ async function readGithubSnapshotViaApi(
     }
 
     if (meta.download_url && /^https:\/\/raw\.githubusercontent\.com\//i.test(meta.download_url)) {
-      const rawRes = await fetch(meta.download_url, { signal: AbortSignal.timeout(5000) });
+      const rawRes = await fetch(meta.download_url, { signal: AbortSignal.timeout(9000) });
       if (rawRes.ok) {
         return { sha, snapshot: sanitizeSnapshotPayload(await rawRes.json()) };
       }

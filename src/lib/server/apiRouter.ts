@@ -449,10 +449,13 @@ interface TmdbImageAsset {
   vote_count: number;
 }
 
-async function fetchTmdbJson<T>(apiPath: string, env: ApiEnv): Promise<T | null> {
+async function fetchTmdbJsonWithStatus<T>(
+  apiPath: string,
+  env: ApiEnv
+): Promise<{ data: T | null; failed: boolean }> {
   const token = env.TMDB_READ_ACCESS_TOKEN?.trim();
   const apiKey = env.TMDB_API_KEY?.trim();
-  if (!token && !apiKey) return null;
+  if (!token && !apiKey) return { data: null, failed: false };
 
   const url = new URL(`https://api.themoviedb.org/3${apiPath}`);
   const headers: Record<string, string> = { Accept: 'application/json' };
@@ -463,16 +466,42 @@ async function fetchTmdbJson<T>(apiPath: string, env: ApiEnv): Promise<T | null>
     url.searchParams.set('api_key', apiKey);
   }
 
-  try {
-    const res = await fetch(url.toString(), {
-      headers,
-      signal: AbortSignal.timeout(6500),
-    });
-    if (!res.ok) return null;
-    return (await res.json()) as T;
-  } catch {
-    return null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(url.toString(), {
+        headers,
+        signal: AbortSignal.timeout(7000),
+      });
+      if (res.status === 404) {
+        return { data: null, failed: false };
+      }
+      if ((res.status === 429 || res.status >= 500) && attempt === 0) {
+        const retrySec = Number(res.headers.get('Retry-After') || 0);
+        const delayMs =
+          Number.isFinite(retrySec) && retrySec > 0
+            ? Math.min(1200, Math.max(250, retrySec * 1000))
+            : 380;
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        continue;
+      }
+      if (!res.ok) {
+        return { data: null, failed: true };
+      }
+      return { data: (await res.json()) as T, failed: false };
+    } catch {
+      if (attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        continue;
+      }
+      return { data: null, failed: true };
+    }
   }
+  return { data: null, failed: true };
+}
+
+async function fetchTmdbJson<T>(apiPath: string, env: ApiEnv): Promise<T | null> {
+  const { data } = await fetchTmdbJsonWithStatus<T>(apiPath, env);
+  return data;
 }
 
 interface TmdbSearchCandidate {
@@ -1132,30 +1161,108 @@ function getCurrentMalSeasonInfo(now = new Date()): {
   return { year, season };
 }
 
+async function fetchTmdbSeasonEpisodesWithStatus(
+  tmdbId: number,
+  seasonNumber: number,
+  env: ApiEnv,
+  waitUntil?: WaitUntilFn
+): Promise<{ eps: TmdbEpisodeItem[]; failed: boolean; fromCache: boolean }> {
+  const cacheKey = `tmdb_season_eps_v2:${tmdbId}:s${seasonNumber}`;
+  const cached = getCached<TmdbEpisodeItem[]>(cacheKey);
+  if (cached) return { eps: cached, failed: false, fromCache: true };
+
+  const edgeCached = await getEdgeCachedJson<TmdbEpisodeItem[]>(cacheKey);
+  if (edgeCached && edgeCached.length > 0) {
+    return {
+      eps: setCached(cacheKey, edgeCached, ANIZIP_TTL_MS),
+      failed: false,
+      fromCache: true,
+    };
+  }
+
+  const { data: seasonData, failed } = await fetchTmdbJsonWithStatus<{
+    episodes?: TmdbEpisodeItem[];
+  }>(`/tv/${tmdbId}/season/${seasonNumber}?language=en-US`, env);
+
+  if (failed) {
+    // Do not poison cache with [] on transient TMDB / subrequest failures
+    return { eps: [], failed: true, fromCache: false };
+  }
+
+  const eps = Array.isArray(seasonData?.episodes) ? seasonData.episodes : [];
+  if (eps.length > 0) {
+    await setEdgeCachedJson(cacheKey, eps, 6 * 60 * 60, waitUntil);
+  }
+  return {
+    eps: setCached(cacheKey, eps, eps.length > 0 ? ANIZIP_TTL_MS : 10 * 60 * 1000),
+    failed: false,
+    fromCache: false,
+  };
+}
+
 async function fetchTmdbSeasonEpisodes(
   tmdbId: number,
   seasonNumber: number,
   env: ApiEnv,
   waitUntil?: WaitUntilFn
 ): Promise<TmdbEpisodeItem[]> {
-  const cacheKey = `tmdb_season_eps_v2:${tmdbId}:s${seasonNumber}`;
-  const cached = getCached<TmdbEpisodeItem[]>(cacheKey);
-  if (cached) return cached;
+  const { eps } = await fetchTmdbSeasonEpisodesWithStatus(tmdbId, seasonNumber, env, waitUntil);
+  return eps;
+}
 
-  const edgeCached = await getEdgeCachedJson<TmdbEpisodeItem[]>(cacheKey);
-  if (edgeCached && edgeCached.length > 0) {
-    return setCached(cacheKey, edgeCached, ANIZIP_TTL_MS);
+async function fetchTmdbSeasonsInBatches(
+  tmdbId: number,
+  seasonsList: number[],
+  env: ApiEnv,
+  waitUntil?: WaitUntilFn,
+  maxUncachedFetches = 18,
+  batchSize = 5
+): Promise<{
+  seasonsMap: Map<number, TmdbEpisodeItem[]>;
+  failedCount: number;
+  skippedCount: number;
+  uncachedFetched: number;
+}> {
+  const seasonsMap = new Map<number, TmdbEpisodeItem[]>();
+  let failedCount = 0;
+  let skippedCount = 0;
+  let uncachedFetched = 0;
+
+  const remainingToFetch: number[] = [];
+  for (const sNum of seasonsList) {
+    const memHit = getCached<TmdbEpisodeItem[]>(`tmdb_season_eps_v2:${tmdbId}:s${sNum}`);
+    if (memHit) {
+      seasonsMap.set(sNum, memHit);
+    } else {
+      remainingToFetch.push(sNum);
+    }
   }
 
-  const seasonData = await fetchTmdbJson<{ episodes?: TmdbEpisodeItem[] }>(
-    `/tv/${tmdbId}/season/${seasonNumber}?language=en-US`,
-    env
-  );
-  const eps = Array.isArray(seasonData?.episodes) ? seasonData.episodes : [];
-  if (eps.length > 0) {
-    await setEdgeCachedJson(cacheKey, eps, 6 * 60 * 60, waitUntil);
+  for (let i = 0; i < remainingToFetch.length; i += batchSize) {
+    if (uncachedFetched >= maxUncachedFetches) {
+      skippedCount += remainingToFetch.length - i;
+      break;
+    }
+    const slice = remainingToFetch.slice(i, i + batchSize);
+    const results = await Promise.all(
+      slice.map(async (sNum) => ({
+        sNum,
+        res: await fetchTmdbSeasonEpisodesWithStatus(tmdbId, sNum, env, waitUntil),
+      }))
+    );
+    for (const { sNum, res } of results) {
+      if (!res.fromCache) {
+        uncachedFetched += 1;
+      }
+      if (res.failed) {
+        failedCount += 1;
+      } else {
+        seasonsMap.set(sNum, res.eps);
+      }
+    }
   }
-  return setCached(cacheKey, eps, eps.length > 0 ? ANIZIP_TTL_MS : 10 * 60 * 1000);
+
+  return { seasonsMap, failedCount, skippedCount, uncachedFetched };
 }
 
 async function fetchTmdbTvDetails(
@@ -1817,6 +1924,7 @@ async function fetchAniZipEnrichment(
     heroBackdrop = proxySlowArtUrl(heroBackdrop);
     heroPoster = proxySlowArtUrl(heroPoster);
 
+    let tmdbSeasonIncomplete = false;
     const episodes: AniZipEnrichment['episodes'] = [];
     if (includeEpisodes) {
       const malUrl = `https://myanimelist.net/anime/${malId}`;
@@ -1955,15 +2063,18 @@ async function fetchAniZipEnrichment(
               formatHint
             );
 
-            const fetchedSeasons = await Promise.all(
-              seasonsList.map(async (sNum) => ({
-                sNum,
-                eps: await fetchTmdbSeasonEpisodes(resolvedTmdbId, sNum, env, waitUntil),
-              }))
+            const batchRes = await fetchTmdbSeasonsInBatches(
+              resolvedTmdbId,
+              seasonsList,
+              env,
+              waitUntil,
+              18,
+              5
             );
-            const tmdbSeasonsMap = new Map<number, TmdbEpisodeItem[]>(
-              fetchedSeasons.map((x) => [x.sNum, x.eps])
-            );
+            if (batchRes.failedCount > 0 || batchRes.skippedCount > 0) {
+              tmdbSeasonIncomplete = true;
+            }
+            const tmdbSeasonsMap = batchRes.seasonsMap;
 
             if (azEntries.length > 0) {
               let lastMatchedSeq: { seasonNumber: number; nextEpisodeNumber: number } | null = null;
@@ -2152,11 +2263,12 @@ async function fetchAniZipEnrichment(
       episodes,
     };
     const isSolidResult =
-      episodes.some((e) => Boolean(e.thumbnail)) ||
-      Boolean(heroBackdrop) ||
-      Boolean(titleLogo) ||
-      (!failedTransiently && episodes.length > 0);
-    const ttlMs = isSolidResult ? ANIZIP_TTL_MS : 2 * 60 * 1000;
+      !tmdbSeasonIncomplete &&
+      (episodes.some((e) => Boolean(e.thumbnail)) ||
+        Boolean(heroBackdrop) ||
+        Boolean(titleLogo) ||
+        (!failedTransiently && episodes.length > 0));
+    const ttlMs = isSolidResult ? ANIZIP_TTL_MS : 3 * 60 * 1000;
     if (isSolidResult) {
       await setEdgeCachedJson(cacheKey, resultPayload, 6 * 60 * 60, waitUntil);
     }
@@ -4379,10 +4491,23 @@ async function handleApiRequestInner(
         streamingProviders,
         streamingEpisodes,
       };
-      setCached(detailCacheKey, payload, 2 * 60 * 60 * 1000);
-      await setEdgeCachedJson(detailCacheKey, payload, 2 * 60 * 60, waitUntil);
+      const airedMissingCount = streamingEpisodes.filter(
+        (ep) => !ep.isUpcoming && !ep.thumbnail
+      ).length;
+      const isPartialTmdb =
+        hasTmdbCreds &&
+        streamingEpisodes.length > 0 &&
+        airedMissingCount > Math.max(8, Math.floor(streamingEpisodes.length * 0.2));
+      setCached(detailCacheKey, payload, isPartialTmdb ? 3 * 60 * 1000 : 2 * 60 * 60 * 1000);
+      if (!isPartialTmdb) {
+        await setEdgeCachedJson(detailCacheKey, payload, 2 * 60 * 60, waitUntil);
+      }
 
-      return jsonResponse(payload, 200, edgeCacheHeaders(600, 7200, 1800));
+      return jsonResponse(
+        payload,
+        200,
+        isPartialTmdb ? edgeCacheHeaders(60, 180, 120) : edgeCacheHeaders(600, 7200, 1800)
+      );
     } catch (err) {
       return jsonResponse(
         { error: err instanceof Error ? err.message : 'Failed to enrich series detail' },
@@ -4586,6 +4711,266 @@ async function handleApiRequestInner(
       return jsonResponse({ enrichments });
     } catch {
       return jsonResponse({ error: 'Invalid release episode enrichment payload' }, 400);
+    }
+  }
+
+  // POST /api/enrich/missing-stills (Targeted TMDB episode-still backfill for multi-season series)
+  if (pathname === '/api/enrich/missing-stills' && request.method === 'POST') {
+    try {
+      const body = (await request.json()) as {
+        id: number;
+        anilistId?: number | null;
+        title?: string;
+        romajiTitle?: string | null;
+        format?: string;
+        seasonYear?: number | null;
+        startMonth?: number | null;
+        startDate?: string | null;
+        missingEpisodes?: number[];
+      };
+
+      const malId = Number(body.id);
+      if (!Number.isInteger(malId) || malId <= 0) {
+        return jsonResponse({ error: 'Invalid MAL ID' }, 400, { 'Cache-Control': 'no-store' });
+      }
+
+      const hasTmdbCreds = Boolean(
+        env.TMDB_READ_ACCESS_TOKEN?.trim() || env.TMDB_API_KEY?.trim()
+      );
+      const missingNums = [
+        ...new Set(
+          (Array.isArray(body.missingEpisodes) ? body.missingEpisodes : [])
+            .map((n) => Math.trunc(Number(n)))
+            .filter((n) => Number.isInteger(n) && n >= 1 && n <= 3000)
+        ),
+      ]
+        .sort((a, b) => a - b)
+        .slice(0, 1500);
+
+      if (!hasTmdbCreds || missingNums.length === 0) {
+        return jsonResponse(
+          { malId, recovered: {}, fetchedSeasons: 0, pendingSeasons: 0 },
+          200,
+          { 'Cache-Control': 'no-store' }
+        );
+      }
+
+      const formatHint = body.format ?? 'TV';
+      const isSequel = isSeasonSequelOrPart(body.title, body.romajiTitle);
+      const [{ data: azData }, mergedMapping] = await Promise.all([
+        fetchAniZipRaw(malId, body.anilistId ?? null),
+        lookupMergedTmdbMapping(malId, body.anilistId ?? null),
+      ]);
+
+      const mergedTarget = resolveMergedTmdbTarget(mergedMapping, formatHint);
+      const imdbId = mergedMapping?.imdbId ?? azData?.mappings?.imdb_id ?? null;
+      const primaryTmdbId = mergedTarget?.tmdbId ?? azData?.mappings?.themoviedb_id ?? null;
+      const mediaType: 'tv' | 'movie' =
+        mergedTarget?.mediaType ?? (formatHint === 'MOVIE' ? 'movie' : 'tv');
+
+      if (mediaType === 'movie') {
+        return jsonResponse(
+          { malId, recovered: {}, fetchedSeasons: 0, pendingSeasons: 0 },
+          200,
+          { 'Cache-Control': 'no-store' }
+        );
+      }
+
+      const resolvedTmdbId = await resolveTmdbId(
+        env,
+        primaryTmdbId,
+        mediaType,
+        body.title,
+        imdbId,
+        body.romajiTitle ?? null,
+        false,
+        body.seasonYear ?? null,
+        isSequel,
+        waitUntil
+      );
+      if (resolvedTmdbId <= 0) {
+        return jsonResponse(
+          { malId, recovered: {}, fetchedSeasons: 0, pendingSeasons: 0 },
+          200,
+          { 'Cache-Control': 'no-store' }
+        );
+      }
+
+      const tvInfo = await fetchTmdbTvDetails(resolvedTmdbId, env, waitUntil);
+      if (!tvInfo) {
+        return jsonResponse(
+          { malId, recovered: {}, fetchedSeasons: 0, pendingSeasons: 0 },
+          200,
+          { 'Cache-Control': 'no-store' }
+        );
+      }
+
+      const missingSet = new Set(missingNums);
+      const azEntries = azData?.episodes
+        ? Object.entries(azData.episodes)
+            .filter(([key, ep]) => /^\d+$/.test(key) && Boolean(ep))
+            .sort((a, b) => Number(a[0]) - Number(b[0]))
+        : [];
+      const azByMalEp = new Map<number, (typeof azEntries)[number][1]>();
+      const missingAzEntries: typeof azEntries = [];
+      for (const entry of azEntries) {
+        const epNum = Number(entry[0]);
+        azByMalEp.set(epNum, entry[1]);
+        if (missingSet.has(epNum)) {
+          missingAzEntries.push(entry);
+        }
+      }
+
+      const nonZeroSeasons = (tvInfo.seasons ?? [])
+        .filter((s) => s.season_number > 0 && (s.episode_count ?? 0) > 0)
+        .sort((a, b) => a.season_number - b.season_number);
+      const validSet = new Set(
+        (tvInfo.seasons ?? [])
+          .filter((s) => s.season_number >= 0 && (s.episode_count ?? 0) > 0)
+          .map((s) => s.season_number)
+      );
+
+      const candidateSeasons = new Set<number>();
+      const DAY_MS = 24 * 60 * 60 * 1000;
+
+      // Build active date intervals for each TMDB season and pick only seasons overlapping missing episodes
+      const datedSeasons = nonZeroSeasons
+        .map((s) => ({ sNum: s.season_number, startMs: parseDateMs(s.air_date) }))
+        .filter((x): x is { sNum: number; startMs: number } => x.startMs !== null);
+
+      for (const [, azEp] of missingAzEntries) {
+        const epMs = parseDateMs(azEp.airDate);
+        if (epMs !== null && datedSeasons.length > 0) {
+          for (let i = 0; i < datedSeasons.length; i++) {
+            const cur = datedSeasons[i];
+            const nextStart = i + 1 < datedSeasons.length ? datedSeasons[i + 1].startMs : Infinity;
+            if (epMs >= cur.startMs - 30 * DAY_MS && epMs <= nextStart + 30 * DAY_MS) {
+              candidateSeasons.add(cur.sNum);
+            }
+          }
+        }
+        if (typeof azEp.seasonNumber === 'number' && validSet.has(azEp.seasonNumber)) {
+          candidateSeasons.add(azEp.seasonNumber);
+        }
+      }
+
+      if (candidateSeasons.size === 0) {
+        const inferredSeason = inferTmdbSeasonFromDate(
+          tvInfo,
+          body.seasonYear ?? null,
+          body.startMonth ?? null,
+          body.title,
+          body.romajiTitle ?? null
+        );
+        const fallback = selectCandidateTmdbSeasons(
+          tvInfo,
+          missingAzEntries.length > 0 ? missingAzEntries : azEntries,
+          inferredSeason,
+          body.seasonYear ?? null,
+          body.startMonth ?? null,
+          formatHint
+        );
+        for (const sNum of fallback.seasonsList) {
+          candidateSeasons.add(sNum);
+        }
+      }
+
+      const seasonList = [...candidateSeasons].sort((a, b) => a - b);
+      const batchRes = await fetchTmdbSeasonsInBatches(
+        resolvedTmdbId,
+        seasonList,
+        env,
+        waitUntil,
+        18,
+        5
+      );
+      const tmdbSeasonsMap = batchRes.seasonsMap;
+      const singleSeasonOnly = nonZeroSeasons.length === 1;
+      const preferredMergedSeason = mergedTarget?.tmdbSeason ?? null;
+      const hasValidMergedSeason =
+        preferredMergedSeason !== null &&
+        preferredMergedSeason >= 0 &&
+        validSet.has(preferredMergedSeason);
+      const inferredSeason = hasValidMergedSeason
+        ? preferredMergedSeason!
+        : inferTmdbSeasonFromDate(
+            tvInfo,
+            body.seasonYear ?? null,
+            body.startMonth ?? null,
+            body.title,
+            body.romajiTitle ?? null
+          );
+      const derivedSeriesStartDate =
+        body.startDate ??
+        (body.seasonYear
+          ? `${body.seasonYear}-${String(body.startMonth ?? 1).padStart(2, '0')}-01`
+          : null);
+
+      const recovered: Record<
+        string,
+        { title?: string | null; thumbnail: string | null; overview?: string | null; runtime?: number | null }
+      > = {};
+      let lastMatchedSeq: { seasonNumber: number; nextEpisodeNumber: number } | null = null;
+
+      for (const malEpNum of missingNums) {
+        const azEp = azByMalEp.get(malEpNum);
+        const sHint = hasValidMergedSeason
+          ? preferredMergedSeason!
+          : typeof azEp?.seasonNumber === 'number' && azEp.seasonNumber >= 0
+            ? azEp.seasonNumber
+            : inferredSeason;
+        const eHint = azEp?.episodeNumber && azEp.episodeNumber > 0 ? azEp.episodeNumber : malEpNum;
+        const azTitle = azEp?.title?.en || azEp?.title?.['x-jat'] || azEp?.title?.ja || null;
+
+        const tmdbEp = matchTmdbEpisodeEntry(tmdbSeasonsMap, {
+          seasonHint: sHint,
+          episodeHint: eHint,
+          malEpNum,
+          absHint: azEp?.absoluteEpisodeNumber ?? null,
+          airDateHint: azEp?.airDate ?? null,
+          titleHint: azTitle,
+          inferredSeason,
+          singleSeasonOnly,
+          sequenceHint: lastMatchedSeq,
+          seriesStartDateHint: derivedSeriesStartDate,
+          isSequel,
+        });
+
+        if (tmdbEp) {
+          lastMatchedSeq = {
+            seasonNumber: tmdbEp.season_number,
+            nextEpisodeNumber: tmdbEp.episode_number + 1,
+          };
+          const thumb = buildTmdbStillUrl(tmdbEp.still_path);
+          if (thumb) {
+            const cleanName =
+              tmdbEp.name && !/^Episode\s+\d+$/i.test(tmdbEp.name.trim())
+                ? tmdbEp.name.trim()
+                : null;
+            recovered[String(malEpNum)] = {
+              title: cleanName,
+              thumbnail: thumb,
+              overview: tmdbEp.overview?.trim() || null,
+              runtime: tmdbEp.runtime ?? null,
+            };
+          }
+        }
+      }
+
+      return jsonResponse(
+        {
+          malId,
+          recovered,
+          fetchedSeasons: batchRes.uncachedFetched,
+          pendingSeasons: batchRes.skippedCount + batchRes.failedCount,
+        },
+        200,
+        { 'Cache-Control': 'no-store' }
+      );
+    } catch {
+      return jsonResponse({ error: 'Failed to backfill missing episode stills' }, 502, {
+        'Cache-Control': 'no-store',
+      });
     }
   }
 
@@ -4880,7 +5265,7 @@ async function handleApiRequestInner(
     }
 
     const contentLenHeader = Number(request.headers.get('content-length') || 0);
-    if (contentLenHeader > 1_500_000) {
+    if (contentLenHeader > 5_000_000) {
       return jsonResponse(
         { ok: false, saved: false, updated: false, reason: 'invalid', error: 'Payload too large' },
         413,
@@ -4898,7 +5283,7 @@ async function handleApiRequestInner(
         { 'Cache-Control': 'no-store' }
       );
     }
-    if (!rawText || rawText.length > 1_500_000) {
+    if (!rawText || rawText.length > 5_000_000) {
       return jsonResponse(
         { ok: false, saved: false, updated: false, reason: 'invalid', error: 'Payload exceeds size limit' },
         413,

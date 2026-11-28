@@ -235,7 +235,7 @@ function sanitizeStreamingProviders(raw: unknown): StreamingProviderItem[] {
 function sanitizeStreamingEpisodes(raw: unknown, fallbackUrl: string): StreamingEpisodeItem[] {
   if (!Array.isArray(raw)) return [];
   const out: StreamingEpisodeItem[] = [];
-  for (const item of raw.slice(0, 1500)) {
+  for (const item of raw.slice(0, 3000)) {
     if (!item || typeof item !== 'object') continue;
     const ep = item as Record<string, unknown>;
     const title = stripControlChars(ep.title, 300);
@@ -505,7 +505,7 @@ function sanitizeSeasonEpisodesMap(
 ): Record<string, SeasonEpisodesResponse> {
   if (!raw || typeof raw !== 'object') return {};
   const out: Record<string, SeasonEpisodesResponse> = {};
-  const entries = Object.entries(raw as Record<string, unknown>).slice(0, 24);
+  const entries = Object.entries(raw as Record<string, unknown>).slice(0, 36);
   for (const [key, val] of entries) {
     if (!/^\d{1,8}$/.test(key) || !val || typeof val !== 'object') continue;
     const s = val as Record<string, unknown>;
