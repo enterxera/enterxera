@@ -1158,6 +1158,152 @@ async function fetchPublicMalStats(
   return stats;
 }
 
+interface JikanThemesAndSourcePayload {
+  themeSongs: { openings: string[]; endings: string[] };
+  sourceMaterial: {
+    source: string | null;
+    title: string | null;
+    format: string | null;
+    status: string | null;
+    volumes: number | null;
+    chapters: number | null;
+    malId: number | null;
+  } | null;
+}
+
+async function fetchJikanThemesAndSource(
+  malId: number,
+  skipMangaLookup: boolean,
+  waitUntil?: (p: Promise<unknown>) => void
+): Promise<JikanThemesAndSourcePayload> {
+  const cacheKey = `jikan_themes_src_v1:${malId}:${skipMangaLookup ? 'themes' : 'full'}`;
+  const mem = getCached<JikanThemesAndSourcePayload>(cacheKey);
+  if (mem) return mem;
+
+  const edge = await getEdgeCachedJson<JikanThemesAndSourcePayload>(cacheKey);
+  if (edge) {
+    setCached(cacheKey, edge, 6 * 60 * 60 * 1000);
+    return edge;
+  }
+
+  let openings: string[] = [];
+  let endings: string[] = [];
+  let sourceMaterial: JikanThemesAndSourcePayload['sourceMaterial'] = null;
+  let fetchedAnimeOk = false;
+
+  try {
+    const res = await fetch(`https://api.jikan.moe/v4/anime/${malId}/full`, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(3500),
+    });
+    if (res.ok) {
+      fetchedAnimeOk = true;
+      const json = (await res.json()) as {
+        data?: {
+          source?: string | null;
+          theme?: {
+            openings?: string[];
+            endings?: string[];
+          };
+          relations?: Array<{
+            relation?: string;
+            entry?: Array<{
+              mal_id?: number;
+              type?: string;
+              name?: string;
+            }>;
+          }>;
+        };
+      };
+      const d = json.data;
+      if (d?.theme) {
+        const cleanThemes = (arr: unknown): string[] =>
+          Array.isArray(arr)
+            ? arr
+                .map((s) => (typeof s === 'string' ? s.trim() : ''))
+                .filter((s) => s.length > 0 && !/^none$/i.test(s))
+                .slice(0, 30)
+            : [];
+        openings = cleanThemes(d.theme.openings);
+        endings = cleanThemes(d.theme.endings);
+      }
+
+      const adaptationRel = (d?.relations ?? []).find(
+        (rel) =>
+          rel.relation &&
+          /^(adaptation|source)$/i.test(rel.relation.trim()) &&
+          Array.isArray(rel.entry) &&
+          rel.entry.some((e) => e.type === 'manga' && Number(e.mal_id) > 0)
+      );
+      const mangaEntry = adaptationRel?.entry?.find(
+        (e) => e.type === 'manga' && Number(e.mal_id) > 0
+      );
+
+      if (mangaEntry?.mal_id) {
+        const mangaId = Number(mangaEntry.mal_id);
+        sourceMaterial = {
+          source: d?.source ? d.source.toUpperCase().replace(/\s+/g, '_') : null,
+          title: mangaEntry.name?.trim() || null,
+          format: null,
+          status: null,
+          volumes: null,
+          chapters: null,
+          malId: mangaId,
+        };
+
+        if (!skipMangaLookup) {
+          try {
+            const mangaRes = await fetch(`https://api.jikan.moe/v4/manga/${mangaId}`, {
+              headers: { Accept: 'application/json' },
+              signal: AbortSignal.timeout(2600),
+            });
+            if (mangaRes.ok) {
+              const mJson = (await mangaRes.json()) as {
+                data?: {
+                  title?: string | null;
+                  title_english?: string | null;
+                  type?: string | null;
+                  status?: string | null;
+                  volumes?: number | null;
+                  chapters?: number | null;
+                };
+              };
+              const md = mJson.data;
+              if (md) {
+                sourceMaterial = {
+                  source: sourceMaterial.source,
+                  title: md.title_english?.trim() || md.title?.trim() || sourceMaterial.title,
+                  format: md.type?.trim() || null,
+                  status: md.status?.trim() || null,
+                  volumes: typeof md.volumes === 'number' && md.volumes > 0 ? md.volumes : null,
+                  chapters: typeof md.chapters === 'number' && md.chapters > 0 ? md.chapters : null,
+                  malId: mangaId,
+                };
+              }
+            }
+          } catch {
+            // Non-fatal: still keep manga malId and title
+          }
+        }
+      }
+    }
+  } catch {
+    // Non-fatal fallback
+  }
+
+  const result: JikanThemesAndSourcePayload = {
+    themeSongs: { openings, endings },
+    sourceMaterial,
+  };
+
+  const ttlMs = fetchedAnimeOk ? 12 * 60 * 60 * 1000 : 5 * 60 * 1000;
+  setCached(cacheKey, result, ttlMs);
+  if (fetchedAnimeOk) {
+    await setEdgeCachedJson(cacheKey, result, 12 * 60 * 60, waitUntil);
+  }
+  return result;
+}
+
 function getCurrentMalSeasonInfo(now = new Date()): {
   year: number;
   season: 'winter' | 'spring' | 'summer' | 'fall';
@@ -4450,6 +4596,7 @@ async function handleApiRequestInner(
           site: string;
         }>;
         externalLinks?: RawExternalLink[];
+        hasSourceCounts?: boolean;
       };
 
       const malId = Number(body.id);
@@ -4460,7 +4607,7 @@ async function handleApiRequestInner(
       const hasTmdbCreds = Boolean(
         env.TMDB_READ_ACCESS_TOKEN?.trim() || env.TMDB_API_KEY?.trim()
       );
-      const detailCacheKey = `enrich_detail_v4:${malId}:${hasTmdbCreds ? 'tmdb' : 'std'}:${body.status ?? ''}:${body.episodes ?? 0}:${body.airedEpisodes ?? 0}:${body.nextAiringEpisode?.episode ?? 0}:${body.streamingEpisodes?.length ?? 0}:${body.externalLinks?.length ?? 0}`;
+      const detailCacheKey = `enrich_detail_v5:${malId}:${hasTmdbCreds ? 'tmdb' : 'std'}:${body.status ?? ''}:${body.episodes ?? 0}:${body.airedEpisodes ?? 0}:${body.nextAiringEpisode?.episode ?? 0}:${body.streamingEpisodes?.length ?? 0}:${body.externalLinks?.length ?? 0}`;
       const memDetail = getCached<Record<string, unknown>>(detailCacheKey);
       if (memDetail) {
         return jsonResponse(memDetail, 200, edgeCacheHeaders(600, 7200, 1800));
@@ -4471,7 +4618,7 @@ async function handleApiRequestInner(
         return jsonResponse(edgeDetail, 200, edgeCacheHeaders(600, 7200, 1800));
       }
 
-      const [enrichment, streamingProviders, awards] = await Promise.all([
+      const [enrichment, streamingProviders, awards, jikanExtra] = await Promise.all([
         fetchAniZipEnrichment(
           env,
           malId,
@@ -4499,6 +4646,7 @@ async function handleApiRequestInner(
           },
           waitUntil
         ),
+        fetchJikanThemesAndSource(malId, Boolean(body.hasSourceCounts), waitUntil),
       ]);
 
       const resolvedEpisodes = resolveAccurateEpisodes(
@@ -4543,6 +4691,8 @@ async function handleApiRequestInner(
         streamingProviders,
         streamingEpisodes,
         awards,
+        themeSongs: jikanExtra.themeSongs,
+        sourceMaterial: jikanExtra.sourceMaterial,
       };
       const airedMissingCount = streamingEpisodes.filter(
         (ep) => !ep.isUpcoming && !ep.thumbnail

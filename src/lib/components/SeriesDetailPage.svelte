@@ -88,6 +88,7 @@
   let showTrailer = $state(false);
   let showReferenceBlurb = $state(false);
   let showAllNominations = $state(false);
+  let showAllThemes = $state(false);
   const EPISODE_PAGE_SIZE = 48;
   let episodeSortAsc = $state(true);
   let showAllEpisodes = $state(false);
@@ -171,6 +172,7 @@
     showTrailer = false;
     showReferenceBlurb = false;
     showAllNominations = false;
+    showAllThemes = false;
     showAllEpisodes = false;
     episodePage = 0;
     statusMenuOpen = false;
@@ -296,6 +298,64 @@
     }
     return d.seasonYear ? String(d.seasonYear) : 'Ongoing Index';
   }
+
+  function formatSourceType(raw?: string | null): string {
+    if (!raw) return 'Original';
+    return raw
+      .replace(/_/g, ' ')
+      .toLowerCase()
+      .replace(/\b\w/g, (ch) => ch.toUpperCase());
+  }
+
+  function parseThemeSongEntry(raw: string, fallbackIndex: number): {
+    indexLabel: string;
+    title: string;
+    artist: string | null;
+    episodesNote: string | null;
+  } {
+    let text = raw.trim();
+    let indexNum = fallbackIndex + 1;
+
+    const numPrefix = text.match(/^(?:S\d+\s+)?#?(\d+)\s*:\s*(.+)$/i);
+    if (numPrefix) {
+      indexNum = Number(numPrefix[1]) || indexNum;
+      text = numPrefix[2].trim();
+    }
+
+    let episodesNote: string | null = null;
+    const epMatch = text.match(/\((eps?[^)]+)\)\s*$/i);
+    if (epMatch) {
+      episodesNote = epMatch[1].trim();
+      text = text.slice(0, epMatch.index).trim();
+    }
+
+    let title = text;
+    let artist: string | null = null;
+    const quotedByMatch = text.match(/^"([^"]+)"\s+by\s+(.+)$/i);
+    if (quotedByMatch) {
+      title = quotedByMatch[1].trim();
+      artist = quotedByMatch[2].trim();
+    } else {
+      const byMatch = text.match(/^(.+?)\s+by\s+(.+)$/i);
+      if (byMatch) {
+        title = byMatch[1].replace(/^"|"$/g, '').trim();
+        artist = byMatch[2].trim();
+      } else {
+        title = title.replace(/^"|"$/g, '').trim();
+      }
+    }
+
+    return {
+      indexLabel: String(indexNum).padStart(2, '0'),
+      title,
+      artist,
+      episodesNote,
+    };
+  }
+
+  let openingThemes = $derived(detail?.themeSongs?.openings ?? []);
+  let endingThemes = $derived(detail?.themeSongs?.endings ?? []);
+  let hasThemeSongs = $derived(openingThemes.length > 0 || endingThemes.length > 0);
 
   function scrollToEpisodes() {
     const el = document.getElementById('detail-episodes');
@@ -739,6 +799,9 @@
     const tabs: Array<{ id: string; label: string }> = [
       { id: 'detail-overview', label: 'Overview' },
     ];
+    if (hasThemeSongs) {
+      tabs.push({ id: 'detail-themes', label: 'Theme Songs' });
+    }
     if (loadingWatchOrder || watchOrder) {
       tabs.push({ id: 'detail-watch-order', label: 'Watch Order' });
     }
@@ -1615,8 +1678,49 @@
               </div>
               <div>
                 <dt class="text-xs text-slate-400">Source Material</dt>
-                <dd class="mt-1 font-semibold text-white">
-                  {detail.source ? detail.source.replace(/_/g, ' ') : 'Original'}
+                <dd class="mt-1">
+                  <div class="font-semibold text-white">
+                    {formatSourceType(detail.sourceMaterial?.source ?? detail.source)}
+                  </div>
+                  {#if detail.sourceMaterial && (detail.sourceMaterial.volumes || detail.sourceMaterial.chapters || detail.sourceMaterial.title)}
+                    <div class="mt-1 space-y-0.5 text-xs text-slate-300/80">
+                      {#if detail.sourceMaterial.title}
+                        <div class="truncate">
+                          {#if detail.sourceMaterial.malId}
+                            <a
+                              href={`https://myanimelist.net/manga/${detail.sourceMaterial.malId}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              class="inline-flex max-w-full items-center gap-1 text-[#38BDF8] transition-colors hover:text-white"
+                              title={detail.sourceMaterial.title}
+                            >
+                              <span class="truncate">{detail.sourceMaterial.title}</span>
+                              <ExternalLink class="h-3 w-3 shrink-0" />
+                            </a>
+                          {:else}
+                            <span title={detail.sourceMaterial.title}>{detail.sourceMaterial.title}</span>
+                          {/if}
+                        </div>
+                      {/if}
+                      {#if detail.sourceMaterial.volumes || detail.sourceMaterial.chapters || detail.sourceMaterial.status}
+                        <div class="font-mono text-[11px] text-slate-400 tabular-nums">
+                          {[
+                            detail.sourceMaterial.volumes
+                              ? `${detail.sourceMaterial.volumes} ${detail.sourceMaterial.volumes === 1 ? 'Vol' : 'Vols'}`
+                              : null,
+                            detail.sourceMaterial.chapters
+                              ? `${detail.sourceMaterial.chapters} ${detail.sourceMaterial.chapters === 1 ? 'Ch' : 'Chs'}`
+                              : null,
+                            detail.sourceMaterial.status
+                              ? formatSourceType(detail.sourceMaterial.status)
+                              : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </div>
+                      {/if}
+                    </div>
+                  {/if}
                 </dd>
               </div>
               <div>
@@ -1627,6 +1731,130 @@
               </div>
             </dl>
           </div>
+
+          <!-- Opening & Ending Theme Songs -->
+          {#if hasThemeSongs}
+            {@const visibleOpenings = showAllThemes ? openingThemes : openingThemes.slice(0, 5)}
+            {@const visibleEndings = showAllThemes ? endingThemes : endingThemes.slice(0, 5)}
+            {@const hasMoreThemes = openingThemes.length > 5 || endingThemes.length > 5}
+            <div
+              id="detail-themes"
+              class="scroll-mt-36 rounded-3xl border border-sky-300/15 bg-[#08132B]/90 p-5 md:bg-[#08132B]/60 md:backdrop-blur-2xl sm:p-7"
+            >
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 class="font-display text-base font-bold text-white sm:text-lg">
+                    Theme Songs
+                  </h3>
+                  <p class="mt-0.5 font-mono text-xs text-slate-400 tabular-nums">
+                    {[
+                      openingThemes.length > 0
+                        ? `${openingThemes.length} ${openingThemes.length === 1 ? 'Opening' : 'Openings'}`
+                        : null,
+                      endingThemes.length > 0
+                        ? `${endingThemes.length} ${endingThemes.length === 1 ? 'Ending' : 'Endings'}`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </p>
+                </div>
+
+                {#if hasMoreThemes}
+                  <button
+                    type="button"
+                    onclick={() => (showAllThemes = !showAllThemes)}
+                    class="inline-flex items-center gap-1.5 rounded-xl border border-sky-300/20 bg-[#050D22]/85 px-3.5 py-2 text-xs font-semibold text-[#38BDF8] transition-colors hover:border-[#38BDF8]/50 hover:text-white"
+                  >
+                    <span>
+                      {showAllThemes
+                        ? 'Show Fewer'
+                        : `Show All (${openingThemes.length + endingThemes.length})`}
+                    </span>
+                    {#if showAllThemes}
+                      <ChevronUp class="h-3.5 w-3.5" />
+                    {:else}
+                      <ChevronDown class="h-3.5 w-3.5" />
+                    {/if}
+                  </button>
+                {/if}
+              </div>
+
+              <div
+                class="mt-5 grid grid-cols-1 gap-6 {openingThemes.length > 0 && endingThemes.length > 0
+                  ? 'md:grid-cols-2'
+                  : ''}"
+              >
+                {#if openingThemes.length > 0}
+                  <div>
+                    <div class="pb-2 text-xs font-semibold tracking-wide text-[#38BDF8]">
+                      Opening Themes
+                    </div>
+                    <ol class="divide-y divide-sky-300/10 border-t border-sky-300/15">
+                      {#each visibleOpenings as rawTrack, idx (`op-${idx}-${rawTrack}`)}
+                        {@const track = parseThemeSongEntry(rawTrack, idx)}
+                        <li class="flex items-baseline gap-3 py-2.5">
+                          <span class="w-6 shrink-0 font-mono text-xs font-semibold text-[#22D3EE] tabular-nums">
+                            {track.indexLabel}
+                          </span>
+                          <div class="min-w-0 flex-1">
+                            <div class="text-sm font-medium text-white">{track.title}</div>
+                            {#if track.artist || track.episodesNote}
+                              <div class="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-400">
+                                {#if track.artist}
+                                  <span>{track.artist}</span>
+                                {/if}
+                                {#if track.artist && track.episodesNote}
+                                  <span aria-hidden="true">·</span>
+                                {/if}
+                                {#if track.episodesNote}
+                                  <span class="font-mono text-[11px] tabular-nums">{track.episodesNote}</span>
+                                {/if}
+                              </div>
+                            {/if}
+                          </div>
+                        </li>
+                      {/each}
+                    </ol>
+                  </div>
+                {/if}
+
+                {#if endingThemes.length > 0}
+                  <div>
+                    <div class="pb-2 text-xs font-semibold tracking-wide text-[#38BDF8]">
+                      Ending Themes
+                    </div>
+                    <ol class="divide-y divide-sky-300/10 border-t border-sky-300/15">
+                      {#each visibleEndings as rawTrack, idx (`ed-${idx}-${rawTrack}`)}
+                        {@const track = parseThemeSongEntry(rawTrack, idx)}
+                        <li class="flex items-baseline gap-3 py-2.5">
+                          <span class="w-6 shrink-0 font-mono text-xs font-semibold text-[#22D3EE] tabular-nums">
+                            {track.indexLabel}
+                          </span>
+                          <div class="min-w-0 flex-1">
+                            <div class="text-sm font-medium text-white">{track.title}</div>
+                            {#if track.artist || track.episodesNote}
+                              <div class="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-400">
+                                {#if track.artist}
+                                  <span>{track.artist}</span>
+                                {/if}
+                                {#if track.artist && track.episodesNote}
+                                  <span aria-hidden="true">·</span>
+                                {/if}
+                                {#if track.episodesNote}
+                                  <span class="font-mono text-[11px] tabular-nums">{track.episodesNote}</span>
+                                {/if}
+                              </div>
+                            {/if}
+                          </div>
+                        </li>
+                      {/each}
+                    </ol>
+                  </div>
+                {/if}
+              </div>
+            </div>
+          {/if}
 
           <!-- Official Awards & Recognition Breakdown -->
           {#if groupedAwards.length > 0}

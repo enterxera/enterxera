@@ -184,6 +184,16 @@ export interface AnimeDetail extends AnimeSummary {
   streamingProviders?: StreamingProviderItem[];
   recommendations: AnimeSummary[];
   editorialSynopsis?: EditorialSynopsis;
+  themeSongs?: { openings: string[]; endings: string[] } | null;
+  sourceMaterial?: {
+    source: string | null;
+    title?: string | null;
+    format?: string | null;
+    status?: string | null;
+    volumes: number | null;
+    chapters: number | null;
+    malId?: number | null;
+  } | null;
 }
 
 export interface WatchOrderStep {

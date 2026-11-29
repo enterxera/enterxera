@@ -20,6 +20,8 @@ export interface SnapshotCompleteness {
   hasBackdrop: boolean;
   hasWatchOrder: boolean;
   watchOrderStepsCount: number;
+  hasThemeSongs: boolean;
+  hasSourceMaterial: boolean;
   seasonKeys: string[];
 }
 
@@ -325,6 +327,37 @@ function sanitizeDetail(raw: unknown, malId: number): AnimeDetail | null {
         }
       : null;
 
+  const themeSongsRaw = r.themeSongs as Record<string, unknown> | null | undefined;
+  const themeSongs =
+    themeSongsRaw && typeof themeSongsRaw === 'object'
+      ? {
+          openings: sanitizeStringArray(themeSongsRaw.openings, 30, 200),
+          endings: sanitizeStringArray(themeSongsRaw.endings, 30, 200),
+        }
+      : null;
+
+  const sourceMatRaw = r.sourceMaterial as Record<string, unknown> | null | undefined;
+  const sourceMaterial =
+    sourceMatRaw && typeof sourceMatRaw === 'object'
+      ? {
+          source: stripControlChars(sourceMatRaw.source, 60) || base.source,
+          title: stripControlChars(sourceMatRaw.title, 260) || null,
+          format: stripControlChars(sourceMatRaw.format, 40) || null,
+          status: stripControlChars(sourceMatRaw.status, 40) || null,
+          volumes: finiteNumberOrNull(sourceMatRaw.volumes, 0, 10000),
+          chapters: finiteNumberOrNull(sourceMatRaw.chapters, 0, 50000),
+          malId: finiteNumberOrNull(sourceMatRaw.malId, 1, 10_000_000),
+        }
+      : {
+          source: base.source,
+          title: null,
+          format: null,
+          status: null,
+          volumes: finiteNumberOrNull(r.volumes, 0, 10000),
+          chapters: finiteNumberOrNull(r.chapters, 0, 50000),
+          malId: null,
+        };
+
   const staff = Array.isArray(r.staff)
     ? r.staff
         .slice(0, 30)
@@ -417,6 +450,8 @@ function sanitizeDetail(raw: unknown, malId: number): AnimeDetail | null {
     streamingEpisodes: sanitizeStreamingEpisodes(r.streamingEpisodes, base.siteUrl),
     streamingProviders: sanitizeStreamingProviders(r.streamingProviders),
     recommendations,
+    themeSongs,
+    sourceMaterial,
     ...(awards !== undefined ? { awards } : {}),
     ...(editorialSynopsis ? { editorialSynopsis } : {}),
   };
@@ -588,6 +623,15 @@ export function computeSnapshotCompleteness(input: {
     hasBackdrop: Boolean(input.detail.bannerImage),
     hasWatchOrder: Boolean(input.watchOrder),
     watchOrderStepsCount,
+    hasThemeSongs: Boolean(
+      (input.detail.themeSongs?.openings?.length ?? 0) > 0 ||
+        (input.detail.themeSongs?.endings?.length ?? 0) > 0
+    ),
+    hasSourceMaterial: Boolean(
+      input.detail.sourceMaterial?.volumes ||
+        input.detail.sourceMaterial?.chapters ||
+        input.detail.sourceMaterial?.source
+    ),
     seasonKeys: Object.keys(input.seasonEpisodes).sort(),
   };
 }
@@ -807,6 +851,29 @@ export function mergeAnimeSnapshots(
         : existing.detail.recommendations,
     streamingProviders: mergedProviders,
     streamingEpisodes: mergedEpisodes,
+    themeSongs: (() => {
+      const prevThemes = existing.detail.themeSongs;
+      const nextThemes = incoming.detail.themeSongs;
+      const prevCount = (prevThemes?.openings?.length ?? 0) + (prevThemes?.endings?.length ?? 0);
+      const nextCount = (nextThemes?.openings?.length ?? 0) + (nextThemes?.endings?.length ?? 0);
+      if (nextCount > 0) return nextThemes!;
+      if (prevCount > 0) return prevThemes!;
+      return nextThemes ?? prevThemes ?? null;
+    })(),
+    sourceMaterial: (() => {
+      const prevSrc = existing.detail.sourceMaterial;
+      const nextSrc = incoming.detail.sourceMaterial;
+      if (!prevSrc && !nextSrc) return null;
+      return {
+        source: nextSrc?.source || prevSrc?.source || incoming.detail.source || null,
+        title: nextSrc?.title || prevSrc?.title || null,
+        format: nextSrc?.format || prevSrc?.format || null,
+        status: nextSrc?.status || prevSrc?.status || null,
+        volumes: nextSrc?.volumes ?? prevSrc?.volumes ?? null,
+        chapters: nextSrc?.chapters ?? prevSrc?.chapters ?? null,
+        malId: nextSrc?.malId ?? prevSrc?.malId ?? null,
+      };
+    })(),
     ...(mergedAwards !== undefined ? { awards: mergedAwards } : {}),
   };
 
@@ -894,16 +961,19 @@ export function shouldCheckSnapshotFreshness(
     return ageMs >= UPCOMING_RECHECK_INTERVAL_MS;
   }
 
-  // Missing watchOrder, backdrop, logo, awards field, or stills for episodes -> recheck periodically to pick up daily anime_merged.json / TMDB / awards updates
+  // Missing watchOrder, backdrop, logo, awards field, themeSongs, sourceMaterial, or stills for episodes -> recheck periodically to pick up daily updates
+  const missingThemeOrSource =
+    snapshot.detail.themeSongs === undefined || snapshot.detail.sourceMaterial === undefined;
   const missingCoreEnrichment =
     !snapshot.isComplete ||
     !snapshot.completeness.hasWatchOrder ||
     !snapshot.completeness.hasBackdrop ||
     !Array.isArray(snapshot.detail.awards) ||
+    missingThemeOrSource ||
     (snapshot.completeness.episodeCount > 0 && snapshot.completeness.episodeStillsCount === 0);
 
   if (missingCoreEnrichment) {
-    if (!Array.isArray(snapshot.detail.awards)) {
+    if (!Array.isArray(snapshot.detail.awards) || missingThemeOrSource) {
       return true;
     }
     return ageMs >= INCOMPLETE_RECHECK_INTERVAL_MS;

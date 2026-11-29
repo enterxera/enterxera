@@ -1406,7 +1406,10 @@ export async function fetchAnimeDetailFromBrowser(
                   romaji
                 }
                 format
+                status
                 episodes
+                chapters
+                volumes
                 coverImage {
                   large
                 }
@@ -1473,7 +1476,10 @@ export async function fetchAnimeDetailFromBrowser(
             isAdult: boolean;
             title: { english: string | null; romaji: string };
             format: string | null;
+            status?: string | null;
             episodes: number | null;
+            chapters?: number | null;
+            volumes?: number | null;
             coverImage?: { large: string | null };
           };
         }>;
@@ -1625,6 +1631,49 @@ export async function fetchAnimeDetailFromBrowser(
       base.title
     );
 
+    const mangaEdges = (m?.relations?.edges ?? []).filter(
+      (edge) =>
+        edge.node.type === 'MANGA' &&
+        !edge.node.isAdult &&
+        (edge.relationType === 'SOURCE' || edge.relationType === 'ADAPTATION')
+    );
+    const preferredSourceEdge =
+      mangaEdges.find((e) => e.relationType === 'SOURCE') ?? mangaEdges[0] ?? null;
+
+    const initialSourceMaterial: AnimeDetail['sourceMaterial'] = preferredSourceEdge
+      ? {
+          source: base.source ?? null,
+          title:
+            preferredSourceEdge.node.title.english ||
+            preferredSourceEdge.node.title.romaji ||
+            null,
+          format: preferredSourceEdge.node.format ?? null,
+          status: preferredSourceEdge.node.status ?? null,
+          volumes:
+            typeof preferredSourceEdge.node.volumes === 'number' &&
+            preferredSourceEdge.node.volumes > 0
+              ? preferredSourceEdge.node.volumes
+              : null,
+          chapters:
+            typeof preferredSourceEdge.node.chapters === 'number' &&
+            preferredSourceEdge.node.chapters > 0
+              ? preferredSourceEdge.node.chapters
+              : null,
+          malId:
+            preferredSourceEdge.node.idMal && preferredSourceEdge.node.idMal > 0
+              ? preferredSourceEdge.node.idMal
+              : null,
+        }
+      : {
+          source: base.source ?? null,
+          title: null,
+          format: null,
+          status: null,
+          volumes: null,
+          chapters: null,
+          malId: null,
+        };
+
     const detail: AnimeDetail = {
       ...base,
       titleLogo: null,
@@ -1658,6 +1707,7 @@ export async function fetchAnimeDetailFromBrowser(
       streamingEpisodes: baseStreamingLinks,
       streamingProviders: baselineProviders,
       recommendations: [...recsMap.values()].slice(0, 12),
+      sourceMaterial: initialSourceMaterial,
     };
 
     detail.editorialSynopsis = buildEditorialSynopsis(detail);
@@ -1672,6 +1722,8 @@ export async function fetchAnimeDetailFromBrowser(
             bannerSrcSet: swrCached.bannerSrcSet ?? detail.bannerSrcSet,
             heroPoster: swrCached.heroPoster || detail.heroPoster,
             awards: swrCached.awards ?? detail.awards,
+            themeSongs: swrCached.themeSongs ?? detail.themeSongs,
+            sourceMaterial: swrCached.sourceMaterial ?? detail.sourceMaterial,
             streamingProviders:
               (swrCached.streamingProviders?.length ?? 0) > 0
                 ? swrCached.streamingProviders
@@ -1700,8 +1752,11 @@ export async function fetchAnimeDetailFromBrowser(
       ...(m?.synonyms ?? []),
       ...(malNode?.alternative_titles?.synonyms ?? []),
     ].filter((s): s is string => typeof s === 'string' && s.trim().length > 0);
+    const hasSourceCounts = Boolean(
+      initialSourceMaterial.volumes || initialSourceMaterial.chapters
+    );
 
-    // Enrich with 100% TMDB episode stills, clearlogos, backdrops, awards & streaming providers keyed by MAL ID
+    // Enrich with 100% TMDB episode stills, clearlogos, backdrops, awards, theme songs, source manga counts & streaming providers keyed by MAL ID
     try {
       const res = await fetch('/api/enrich/detail', {
         method: 'POST',
@@ -1724,6 +1779,7 @@ export async function fetchAnimeDetailFromBrowser(
           nextAiringEpisode: base.nextAiringEpisode ?? null,
           streamingEpisodes: baseStreamingLinks,
           externalLinks: m?.externalLinks ?? [],
+          hasSourceCounts,
         }),
       });
       if (res.ok) {
@@ -1735,11 +1791,59 @@ export async function fetchAnimeDetailFromBrowser(
           streamingProviders: StreamingProviderItem[];
           streamingEpisodes: StreamingEpisodeItem[];
           awards?: AnimeAwardItem[];
+          themeSongs?: { openings: string[]; endings: string[] } | null;
+          sourceMaterial?: AnimeDetail['sourceMaterial'];
         };
         const resolvedProviders =
           enriched.streamingProviders.length > 0
             ? enriched.streamingProviders
             : detail.streamingProviders ?? [];
+        const resolvedThemes = (() => {
+          const eThemes = enriched.themeSongs;
+          const cThemes = swrCached?.themeSongs;
+          const eCount = (eThemes?.openings?.length ?? 0) + (eThemes?.endings?.length ?? 0);
+          const cCount = (cThemes?.openings?.length ?? 0) + (cThemes?.endings?.length ?? 0);
+          if (eCount > 0) return eThemes!;
+          if (cCount > 0) return cThemes!;
+          return eThemes ?? { openings: [], endings: [] };
+        })();
+        const resolvedSourceMaterial: AnimeDetail['sourceMaterial'] = {
+          source:
+            initialSourceMaterial.source ||
+            enriched.sourceMaterial?.source ||
+            swrCached?.sourceMaterial?.source ||
+            null,
+          title:
+            initialSourceMaterial.title ||
+            enriched.sourceMaterial?.title ||
+            swrCached?.sourceMaterial?.title ||
+            null,
+          format:
+            initialSourceMaterial.format ||
+            enriched.sourceMaterial?.format ||
+            swrCached?.sourceMaterial?.format ||
+            null,
+          status:
+            initialSourceMaterial.status ||
+            enriched.sourceMaterial?.status ||
+            swrCached?.sourceMaterial?.status ||
+            null,
+          volumes:
+            initialSourceMaterial.volumes ??
+            enriched.sourceMaterial?.volumes ??
+            swrCached?.sourceMaterial?.volumes ??
+            null,
+          chapters:
+            initialSourceMaterial.chapters ??
+            enriched.sourceMaterial?.chapters ??
+            swrCached?.sourceMaterial?.chapters ??
+            null,
+          malId:
+            initialSourceMaterial.malId ??
+            enriched.sourceMaterial?.malId ??
+            swrCached?.sourceMaterial?.malId ??
+            null,
+        };
         const merged: AnimeDetail = {
           ...detail,
           titleLogo: enriched.titleLogo ?? null,
@@ -1753,6 +1857,8 @@ export async function fetchAnimeDetailFromBrowser(
             detail.title
           ),
           awards: Array.isArray(enriched.awards) ? enriched.awards : detail.awards ?? [],
+          themeSongs: resolvedThemes,
+          sourceMaterial: resolvedSourceMaterial,
         };
         setClientCached(cacheKey, merged);
         writeSwrCache(swrKey, merged);
