@@ -8,6 +8,10 @@ import type {
   AnimeSummary,
   CalendarAirType,
   CatalogPageResponse,
+  CharacterDetail,
+  CharacterLoreEnrichment,
+  CharacterMediaAppearance,
+  CharacterVoiceActorEntry,
   GlobalSearchResponse,
   GlobalSearchSuggestion,
   HomeFeedResponse,
@@ -1368,7 +1372,7 @@ export async function fetchAnimeDetailFromBrowser(
               }
             }
           }
-          characters(perPage: 12, sort: ROLE) {
+          characters(perPage: 18, sort: ROLE) {
             edges {
               role
               node {
@@ -2768,6 +2772,405 @@ export async function loadSeriesDossierWithSnapshot(
 
   await Promise.all([detailPromise, watchOrderPromise]);
 }
+
+export async function fetchCharacterDetailFromBrowser(
+  characterId: number,
+  options?: { bypassCache?: boolean }
+): Promise<CharacterDetail> {
+  if (!Number.isInteger(characterId) || characterId <= 0) {
+    throw new Error('Invalid character ID');
+  }
+
+  const bypassCache = Boolean(options?.bypassCache);
+  const cacheKey = `browser_character_v1:${characterId}`;
+  const swrKey = `character_v1:${characterId}`;
+
+  if (!bypassCache) {
+    const cached = getClientCached<CharacterDetail>(cacheKey);
+    if (cached) return cached;
+  }
+
+  const reqKey = bypassCache ? `${cacheKey}:fresh` : cacheKey;
+  const existing = inflightRequests.get(reqKey);
+  if (existing) return existing as Promise<CharacterDetail>;
+
+  const swrCached = bypassCache ? null : readSwrCache<CharacterDetail>(swrKey, 12 * 60 * 60 * 1000);
+
+  const promise = (async (): Promise<CharacterDetail> => {
+    const query = `
+      query CharacterDossier($id: Int!) {
+        Character(id: $id) {
+          id
+          name {
+            full
+            native
+            alternative
+            alternativeSpoiler
+          }
+          image {
+            large
+            medium
+          }
+          description(asHtml: false)
+          gender
+          dateOfBirth {
+            year
+            month
+            day
+          }
+          age
+          bloodType
+          favourites
+          siteUrl
+          media(sort: [POPULARITY_DESC, START_DATE_DESC], page: 1, perPage: 30) {
+            edges {
+              characterRole
+              voiceActors(sort: [LANGUAGE, RELEVANCE]) {
+                id
+                name {
+                  full
+                  native
+                }
+                languageV2
+                image {
+                  large
+                  medium
+                }
+                siteUrl
+              }
+              node {
+                id
+                idMal
+                type
+                isAdult
+                title {
+                  english
+                  romaji
+                  native
+                }
+                format
+                status
+                seasonYear
+                averageScore
+                popularity
+                coverImage {
+                  extraLarge
+                  large
+                  color
+                }
+                siteUrl
+              }
+            }
+          }
+        }
+      }
+    `;
+
+    interface RawCharacterResponse {
+      Character: {
+        id: number;
+        name: {
+          full: string;
+          native: string | null;
+          alternative?: Array<string | null> | null;
+          alternativeSpoiler?: Array<string | null> | null;
+        };
+        image?: {
+          large?: string | null;
+          medium?: string | null;
+        } | null;
+        description?: string | null;
+        gender?: string | null;
+        dateOfBirth?: {
+          year?: number | null;
+          month?: number | null;
+          day?: number | null;
+        } | null;
+        age?: string | null;
+        bloodType?: string | null;
+        favourites?: number | null;
+        siteUrl?: string | null;
+        media?: {
+          edges?: Array<{
+            characterRole?: string | null;
+            voiceActors?: Array<{
+              id: number;
+              name?: {
+                full?: string | null;
+                native?: string | null;
+              } | null;
+              languageV2?: string | null;
+              image?: {
+                large?: string | null;
+                medium?: string | null;
+              } | null;
+              siteUrl?: string | null;
+            } | null> | null;
+            node?: {
+              id: number;
+              idMal?: number | null;
+              type?: 'ANIME' | 'MANGA' | string;
+              isAdult?: boolean | null;
+              title?: {
+                english?: string | null;
+                romaji?: string | null;
+                native?: string | null;
+              } | null;
+              format?: string | null;
+              status?: string | null;
+              seasonYear?: number | null;
+              averageScore?: number | null;
+              popularity?: number | null;
+              coverImage?: {
+                extraLarge?: string | null;
+                large?: string | null;
+                color?: string | null;
+              } | null;
+              siteUrl?: string | null;
+            } | null;
+          } | null> | null;
+        } | null;
+      } | null;
+    }
+
+    const [aniRes, aniToMalMap] = await Promise.all([
+      queryAniListBrowser<RawCharacterResponse>(query, { id: characterId }).catch((err) => {
+        if (swrCached) return { Character: null, __fallback: true as const };
+        throw err;
+      }),
+      getClixAniToMalMap().catch(() => ({} as Record<string, number>)),
+    ]);
+
+    const ch = aniRes.Character;
+    if (!ch) {
+      if (swrCached) return swrCached;
+      throw new Error('Character not found');
+    }
+
+    const animeAppearances: CharacterMediaAppearance[] = [];
+    const mangaAppearances: CharacterMediaAppearance[] = [];
+    const seenMediaIds = new Set<number>();
+
+    interface VaAccum {
+      id: number;
+      name: string;
+      nativeName: string | null;
+      language: string;
+      image: string | null;
+      siteUrl: string | null;
+      mediaTitles: Set<string>;
+    }
+    const voiceActorMap = new Map<string, VaAccum>();
+
+    for (const edge of ch.media?.edges ?? []) {
+      const node = edge?.node;
+      if (!node || node.isAdult || seenMediaIds.has(node.id)) continue;
+      if (node.type !== 'ANIME' && node.type !== 'MANGA') continue;
+      seenMediaIds.add(node.id);
+
+      const title =
+        node.title?.english?.trim() ||
+        node.title?.romaji?.trim() ||
+        node.title?.native?.trim() ||
+        'Untitled';
+      const romajiTitle = node.title?.romaji?.trim() || title;
+      const malId =
+        typeof node.idMal === 'number' && node.idMal > 0
+          ? node.idMal
+          : node.type === 'ANIME'
+            ? aniToMalMap[String(node.id)] ?? null
+            : null;
+
+      const edgeVas: CharacterMediaAppearance['voiceActors'] = [];
+      for (const va of edge?.voiceActors ?? []) {
+        if (!va || !va.id || !va.name?.full) continue;
+        const language = (va.languageV2 || 'Japanese').trim();
+        const vaImage = va.image?.large || va.image?.medium || null;
+        const vaEntry = {
+          id: va.id,
+          name: va.name.full.trim(),
+          nativeName: va.name.native?.trim() || null,
+          language,
+          image: vaImage,
+          siteUrl: va.siteUrl || null,
+        };
+        edgeVas.push(vaEntry);
+
+        const vaKey = `${va.id}:${language.toLowerCase()}`;
+        const existingVa = voiceActorMap.get(vaKey);
+        if (existingVa) {
+          existingVa.mediaTitles.add(title);
+          if (!existingVa.image && vaImage) existingVa.image = vaImage;
+        } else {
+          voiceActorMap.set(vaKey, {
+            ...vaEntry,
+            mediaTitles: new Set([title]),
+          });
+        }
+      }
+
+      const appearance: CharacterMediaAppearance = {
+        id: malId ?? node.id,
+        anilistId: node.id,
+        malId,
+        type: node.type,
+        title,
+        romajiTitle,
+        nativeTitle: node.title?.native?.trim() || null,
+        format: node.format ?? null,
+        status: node.status ?? null,
+        seasonYear: typeof node.seasonYear === 'number' ? node.seasonYear : null,
+        averageScore: typeof node.averageScore === 'number' ? node.averageScore : null,
+        coverImage: node.coverImage?.extraLarge || node.coverImage?.large || null,
+        coverColor: node.coverImage?.color ?? null,
+        characterRole: edge?.characterRole ? edge.characterRole.replace(/_/g, ' ') : null,
+        popularity: typeof node.popularity === 'number' ? node.popularity : 0,
+        siteUrl: node.siteUrl || `https://anilist.co/${node.type.toLowerCase()}/${node.id}`,
+        voiceActors: edgeVas,
+      };
+
+      if (node.type === 'ANIME') {
+        animeAppearances.push(appearance);
+      } else {
+        mangaAppearances.push(appearance);
+      }
+    }
+
+    const roleRank = (role: string | null) =>
+      role === 'MAIN' ? 0 : role === 'SUPPORTING' ? 1 : 2;
+
+    animeAppearances.sort(
+      (a, b) => roleRank(a.characterRole) - roleRank(b.characterRole) || b.popularity - a.popularity
+    );
+    mangaAppearances.sort(
+      (a, b) => roleRank(a.characterRole) - roleRank(b.characterRole) || b.popularity - a.popularity
+    );
+
+    const langPriority = (lang: string) => {
+      const l = lang.toLowerCase();
+      if (l === 'japanese') return 0;
+      if (l === 'english') return 1;
+      if (l === 'korean') return 2;
+      if (l === 'spanish') return 3;
+      return 4;
+    };
+
+    const voiceActors: CharacterVoiceActorEntry[] = [...voiceActorMap.values()]
+      .map((va) => ({
+        id: va.id,
+        name: va.name,
+        nativeName: va.nativeName,
+        language: va.language,
+        image: va.image,
+        siteUrl: va.siteUrl,
+        mediaTitles: [...va.mediaTitles],
+      }))
+      .sort(
+        (a, b) =>
+          langPriority(a.language) - langPriority(b.language) ||
+          b.mediaTitles.length - a.mediaTitles.length ||
+          a.name.localeCompare(b.name)
+      );
+
+    const flagshipMedia =
+      animeAppearances.find((item) => item.malId !== null) ??
+      animeAppearances[0] ??
+      mangaAppearances[0] ??
+      null;
+
+    const dob = ch.dateOfBirth;
+    const hasDob =
+      dob && (typeof dob.year === 'number' || typeof dob.month === 'number' || typeof dob.day === 'number');
+
+    const detail: CharacterDetail = {
+      id: ch.id,
+      name: ch.name.full.trim(),
+      nativeName: ch.name.native?.trim() || null,
+      alternativeNames: (ch.name.alternative ?? [])
+        .map((n) => (n ?? '').trim())
+        .filter((n) => n.length > 0),
+      spoilerAliases: (ch.name.alternativeSpoiler ?? [])
+        .map((n) => (n ?? '').trim())
+        .filter((n) => n.length > 0),
+      image: ch.image?.large || ch.image?.medium || null,
+      imageMedium: ch.image?.medium || ch.image?.large || null,
+      description: ch.description?.trim() || '',
+      gender: ch.gender?.trim() || null,
+      age: ch.age?.trim() || null,
+      bloodType: ch.bloodType?.trim() || null,
+      dateOfBirth: hasDob
+        ? {
+            year: typeof dob?.year === 'number' ? dob.year : null,
+            month: typeof dob?.month === 'number' ? dob.month : null,
+            day: typeof dob?.day === 'number' ? dob.day : null,
+          }
+        : null,
+      favourites: typeof ch.favourites === 'number' ? ch.favourites : 0,
+      siteUrl: ch.siteUrl || `https://anilist.co/character/${ch.id}`,
+      animeAppearances,
+      mangaAppearances,
+      voiceActors,
+      flagshipMedia,
+    };
+
+    setClientCached(cacheKey, detail);
+    writeSwrCache(swrKey, detail);
+    return detail;
+  })();
+
+  inflightRequests.set(reqKey, promise);
+  try {
+    return await promise;
+  } finally {
+    inflightRequests.delete(reqKey);
+  }
+}
+
+export async function fetchCharacterLoreEnrichment(
+  characterId: number,
+  hints?: { name?: string; series?: string }
+): Promise<CharacterLoreEnrichment | null> {
+  if (!Number.isInteger(characterId) || characterId <= 0) return null;
+
+  const cacheKey = `browser_char_lore_v1:${characterId}`;
+  const swrKey = `char_lore_v1:${characterId}`;
+  const cached = getClientCached<CharacterLoreEnrichment>(cacheKey);
+  if (cached) return cached;
+
+  const existing = inflightRequests.get(cacheKey);
+  if (existing) return existing as Promise<CharacterLoreEnrichment | null>;
+
+  const swrCached = readSwrCache<CharacterLoreEnrichment>(swrKey, 24 * 60 * 60 * 1000);
+
+  const promise = (async (): Promise<CharacterLoreEnrichment | null> => {
+    try {
+      const qs = new URLSearchParams();
+      if (hints?.name) qs.set('name', hints.name);
+      if (hints?.series) qs.set('series', hints.series);
+      const queryStr = qs.toString();
+      const res = await fetch(
+        `/api/character/${characterId}/lore${queryStr ? `?${queryStr}` : ''}`,
+        { signal: AbortSignal.timeout(getAdaptiveTimeoutMs(8000)) }
+      );
+      if (!res.ok) return swrCached;
+      const data = (await res.json()) as CharacterLoreEnrichment;
+      setClientCached(cacheKey, data, 60 * 60 * 1000);
+      writeSwrCache(swrKey, data);
+      return data;
+    } catch {
+      return swrCached;
+    }
+  })();
+
+  inflightRequests.set(cacheKey, promise);
+  try {
+    return await promise;
+  } finally {
+    inflightRequests.delete(cacheKey);
+  }
+}
+
+
 
 
 

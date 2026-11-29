@@ -80,3 +80,12 @@ export interface AnimePageSeo {
   image: string | null;
   path: string;
 }
+
+export interface CharacterPageSeo {
+  characterId: number;
+  title: string;
+  description: string;
+  image: string | null;
+  path: string;
+}
+

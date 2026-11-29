@@ -4,6 +4,7 @@
   import AnimeCardShelf from './lib/components/AnimeCardShelf.svelte';
   import BrandLogo from './lib/components/BrandLogo.svelte';
   import CatalogSection from './lib/components/CatalogSection.svelte';
+  import CharacterDetailPage from './lib/components/CharacterDetailPage.svelte';
   import CookieConsentBanner from './lib/components/CookieConsentBanner.svelte';
   import HeroSpotlight from './lib/components/HeroSpotlight.svelte';
   import Navbar from './lib/components/Navbar.svelte';
@@ -28,10 +29,12 @@
     resolveMalIdByTitle,
   } from './lib/anilistClient';
   import { getClixAniToMalMap } from './lib/clixIndex';
+  import { stripCharacterBioForSeo } from './lib/shared/characterMarkup';
   import {
     DEFAULT_OG_IMAGE,
     VIEW_SEO,
     type AnimePageSeo,
+    type CharacterPageSeo,
   } from './lib/shared/seo';
   import type {
     AniListStudioItem,
@@ -40,6 +43,7 @@
     AnimeSummary,
     AppView,
     CalendarAirType,
+    CharacterDetail,
     WatchStatus,
     WatchlistEntry,
   } from './types/anilist';
@@ -48,6 +52,8 @@
     initialView?: AppView;
     initialAnimeId?: number | null;
     initialAnimeSeo?: AnimePageSeo | null;
+    initialCharacterId?: number | null;
+    initialCharacterSeo?: CharacterPageSeo | null;
     siteOrigin?: string;
   }
 
@@ -55,6 +61,8 @@
     initialView = 'home',
     initialAnimeId = null,
     initialAnimeSeo = null,
+    initialCharacterId = null,
+    initialCharacterSeo = null,
     siteOrigin = 'https://enterxera.xyz',
   }: Props = $props();
 
@@ -99,6 +107,8 @@
 
   let selectedAnimeId = $state<number | null>(untrack(() => initialAnimeId));
   let activeAnimeDetailSeo = $state<AnimePageSeo | null>(untrack(() => initialAnimeSeo));
+  let selectedCharacterId = $state<number | null>(untrack(() => initialCharacterId));
+  let activeCharacterSeo = $state<CharacterPageSeo | null>(untrack(() => initialCharacterSeo));
   let watchlistOpen = $state(false);
   let footerGenre = $state<string | null>(null);
   let globalSearchQuery = $state<string | null>(null);
@@ -106,6 +116,7 @@
   let homeInitialized = false;
   let studiosInitialized = false;
   let calendarInitialized = false;
+  let hasInternalNavigation = false;
 
   function readAnimeIdFromUrl(): number | null {
     if (typeof window === 'undefined') return initialAnimeId;
@@ -115,6 +126,19 @@
       if (Number.isInteger(parsed) && parsed > 0) return parsed;
     }
     const raw = new URLSearchParams(window.location.search).get('anime');
+    if (!raw) return null;
+    const parsed = Number(raw);
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+  }
+
+  function readCharacterIdFromUrl(): number | null {
+    if (typeof window === 'undefined') return initialCharacterId;
+    const pathMatch = window.location.pathname.match(/^\/character\/(\d+)\/?$/);
+    if (pathMatch) {
+      const parsed = Number(pathMatch[1]);
+      if (Number.isInteger(parsed) && parsed > 0) return parsed;
+    }
+    const raw = new URLSearchParams(window.location.search).get('character');
     if (!raw) return null;
     const parsed = Number(raw);
     return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
@@ -130,24 +154,37 @@
     return raw && VALID_VIEWS.includes(raw) ? raw : 'home';
   }
 
-  function buildPathForState(view: AppView, animeId: number | null): string {
+  function buildPathForState(
+    view: AppView,
+    animeId: number | null,
+    characterId: number | null = null
+  ): string {
+    if (characterId !== null) return `/character/${characterId}`;
     if (animeId !== null) return `/anime/${animeId}`;
     return view === 'home' ? '/' : `/${view}`;
   }
 
-  function syncUrl(view: AppView, animeId: number | null, replace = false) {
+  function syncUrl(
+    view: AppView,
+    animeId: number | null,
+    characterId: number | null = null,
+    replace = false
+  ) {
     if (typeof window === 'undefined') return;
-    const nextPath = buildPathForState(view, animeId);
+    const nextPath = buildPathForState(view, animeId, characterId);
     if (window.location.pathname !== nextPath || window.location.search) {
       if (replace) {
-        window.history.replaceState({ view, animeId }, '', nextPath);
+        window.history.replaceState({ view, animeId, characterId }, '', nextPath);
       } else {
-        window.history.pushState({ view, animeId }, '', nextPath);
+        hasInternalNavigation = true;
+        window.history.pushState({ view, animeId, characterId }, '', nextPath);
       }
     }
   }
 
   function openAnimeDetail(id: number) {
+    selectedCharacterId = null;
+    activeCharacterSeo = null;
     selectedAnimeId = id;
     if (activeAnimeDetailSeo?.animeId !== id) {
       const known =
@@ -164,7 +201,18 @@
           }
         : null;
     }
-    syncUrl(activeView, id);
+    syncUrl(activeView, id, null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function openCharacterDetail(characterId: number) {
+    selectedAnimeId = null;
+    activeAnimeDetailSeo = null;
+    selectedCharacterId = characterId;
+    if (activeCharacterSeo?.characterId !== characterId) {
+      activeCharacterSeo = null;
+    }
+    syncUrl(activeView, null, characterId);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
@@ -182,20 +230,51 @@
     };
   }
 
+  function handleCharacterLoaded(detail: CharacterDetail) {
+    const seriesName = detail.flagshipMedia?.title;
+    activeCharacterSeo = {
+      characterId: detail.id,
+      title: seriesName
+        ? `${detail.name} (${seriesName}) — Character Profile | EnterXEra Anime`
+        : `${detail.name} — Character Profile & Voice Actors | EnterXEra Anime`,
+      description: stripCharacterBioForSeo(detail.description, detail.name),
+      image: detail.image || detail.imageMedium || null,
+      path: `/character/${detail.id}`,
+    };
+  }
+
   function closeAnimeDetail() {
     selectedAnimeId = null;
     activeAnimeDetailSeo = null;
-    syncUrl(activeView, null);
+    syncUrl(activeView, null, null);
+    ensureViewDataLoaded(activeView, null, null);
+  }
+
+  function closeCharacterDetail() {
+    if (hasInternalNavigation && typeof window !== 'undefined') {
+      window.history.back();
+      return;
+    }
+    selectedCharacterId = null;
+    activeCharacterSeo = null;
+    syncUrl(activeView, null, null);
+    ensureViewDataLoaded(activeView, null, null);
   }
 
   async function navigateToView(view: AppView, sectionId?: string) {
-    const viewChanged = activeView !== view || selectedAnimeId !== null;
+    const viewChanged =
+      activeView !== view || selectedAnimeId !== null || selectedCharacterId !== null;
     activeView = view;
     if (selectedAnimeId !== null) {
       selectedAnimeId = null;
+      activeAnimeDetailSeo = null;
     }
-    syncUrl(view, null);
-    ensureViewDataLoaded(view);
+    if (selectedCharacterId !== null) {
+      selectedCharacterId = null;
+      activeCharacterSeo = null;
+    }
+    syncUrl(view, null, null);
+    ensureViewDataLoaded(view, null, null);
     await tick();
 
     if (sectionId) {
@@ -335,8 +414,12 @@
     }
   }
 
-  function ensureViewDataLoaded(view: AppView, animeId: number | null = null) {
-    if (animeId !== null) return;
+  function ensureViewDataLoaded(
+    view: AppView,
+    animeId: number | null = null,
+    characterId: number | null = null
+  ) {
+    if (animeId !== null || characterId !== null) return;
     if (view === 'home' || view === 'browse') {
       void loadHomeLiveData();
     } else if (view === 'calendar') {
@@ -398,24 +481,31 @@
 
       const urlView = readViewFromUrl();
       const urlAnimeId = readAnimeIdFromUrl();
+      const urlCharacterId = readCharacterIdFromUrl();
       activeView = urlView;
-      selectedAnimeId = urlAnimeId;
+      selectedAnimeId = urlCharacterId !== null ? null : urlAnimeId;
+      selectedCharacterId = urlCharacterId;
       if (window.location.search) {
-        syncUrl(urlView, urlAnimeId, true);
+        syncUrl(urlView, selectedAnimeId, urlCharacterId, true);
       }
 
-      ensureViewDataLoaded(urlView, urlAnimeId);
+      ensureViewDataLoaded(urlView, selectedAnimeId, urlCharacterId);
     });
 
     const handlePopState = () => {
       const nextView = readViewFromUrl();
-      const nextAnimeId = readAnimeIdFromUrl();
+      const nextCharacterId = readCharacterIdFromUrl();
+      const nextAnimeId = nextCharacterId !== null ? null : readAnimeIdFromUrl();
       activeView = nextView;
       selectedAnimeId = nextAnimeId;
+      selectedCharacterId = nextCharacterId;
       if (selectedAnimeId === null) {
         activeAnimeDetailSeo = null;
       }
-      ensureViewDataLoaded(nextView, nextAnimeId);
+      if (selectedCharacterId === null) {
+        activeCharacterSeo = null;
+      }
+      ensureViewDataLoaded(nextView, nextAnimeId, nextCharacterId);
     };
     window.addEventListener('popstate', handlePopState);
 
@@ -528,6 +618,24 @@
       typeof window !== 'undefined' ? window.location.origin : siteOrigin
     ).replace(/\/+$/, '');
 
+    if (selectedCharacterId !== null) {
+      if (activeCharacterSeo && activeCharacterSeo.characterId === selectedCharacterId) {
+        return {
+          title: activeCharacterSeo.title,
+          description: activeCharacterSeo.description,
+          canonical: `${origin}${activeCharacterSeo.path}`,
+          image: activeCharacterSeo.image || `${origin}${DEFAULT_OG_IMAGE}`,
+        };
+      }
+      return {
+        title: `Character #${selectedCharacterId} — Profile & Voice Actors | EnterXEra Anime`,
+        description:
+          'Explore anime character biography, voice actors (seiyuu & dub), and series appearances on EnterXEra Anime.',
+        canonical: `${origin}/character/${selectedCharacterId}`,
+        image: `${origin}${DEFAULT_OG_IMAGE}`,
+      };
+    }
+
     if (selectedAnimeId !== null) {
       if (activeAnimeDetailSeo && activeAnimeDetailSeo.animeId === selectedAnimeId) {
         return {
@@ -580,7 +688,7 @@
   <div class="relative z-10 flex min-h-screen flex-col">
     <Navbar
       {activeView}
-      solidBackground={selectedAnimeId !== null}
+      solidBackground={selectedAnimeId !== null || selectedCharacterId !== null}
       watchlistCount={watchlist.length}
       onOpenWatchlist={() => (watchlistOpen = true)}
       onNavigateView={(view) => navigateToView(view)}
@@ -602,13 +710,22 @@
         </div>
       {/if}
 
-      {#if selectedAnimeId !== null}
+      {#if selectedCharacterId !== null}
+        <CharacterDetailPage
+          characterId={selectedCharacterId}
+          onBack={closeCharacterDetail}
+          onSelectAnimeId={openAnimeDetail}
+          onSelectCharacterId={openCharacterDetail}
+          onCharacterLoaded={handleCharacterLoaded}
+        />
+      {:else if selectedAnimeId !== null}
         <SeriesDetailPage
           animeId={selectedAnimeId}
           watchStatus={getWatchStatus(selectedAnimeId)}
           {watchlistIds}
           onBack={closeAnimeDetail}
           onSelectAnimeId={openAnimeDetail}
+          onSelectCharacterId={openCharacterDetail}
           onDetailLoaded={handleDetailLoaded}
           onSetWatchStatus={setWatchStatusForWork}
           onToggleWatchlist={toggleWatchlist}

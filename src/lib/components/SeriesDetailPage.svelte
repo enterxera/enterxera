@@ -65,6 +65,7 @@
     watchlistIds: Set<number>;
     onBack: () => void;
     onSelectAnimeId: (id: number) => void;
+    onSelectCharacterId?: (characterId: number) => void;
     onDetailLoaded?: (detail: AnimeDetail) => void;
     onSetWatchStatus: (work: AnimeSummary, status: WatchStatus | null) => void;
     onToggleWatchlist: (work: AnimeSummary) => void;
@@ -76,6 +77,7 @@
     watchlistIds,
     onBack,
     onSelectAnimeId,
+    onSelectCharacterId,
     onDetailLoaded,
     onSetWatchStatus,
     onToggleWatchlist,
@@ -2885,7 +2887,16 @@
         {#if activeSubTab === 'cast'}
           <div class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
             {#each detail.characters as ch (ch.characterId)}
-              <div class="flex items-center justify-between gap-3 rounded-2xl border border-sky-300/15 bg-[#09152E]/85 p-3.5 transition-colors hover:border-cyan-300/40">
+              <a
+                href={`/character/${ch.characterId}`}
+                onclick={(e) => {
+                  if (!onSelectCharacterId) return;
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  onSelectCharacterId(ch.characterId);
+                }}
+                class="group flex items-center justify-between gap-3 rounded-2xl border border-sky-300/15 bg-[#09152E]/85 p-3.5 transition-colors hover:border-cyan-300/45 hover:bg-[#0D1E42]"
+              >
                 <div class="flex items-center gap-3 min-w-0">
                   {#if ch.characterImage}
                     <img
@@ -2894,11 +2905,17 @@
                       loading="lazy"
                       decoding="async"
                       referrerpolicy="no-referrer"
-                      class="h-14 w-11 shrink-0 rounded-xl object-cover"
+                      class="h-14 w-11 shrink-0 rounded-xl object-cover object-top transition-transform duration-200 group-hover:scale-105"
                     />
+                  {:else}
+                    <div class="flex h-14 w-11 shrink-0 items-center justify-center rounded-xl border border-sky-300/15 bg-[#0D1E42] text-xs font-bold text-[#38BDF8]">
+                      {ch.characterName.slice(0, 1)}
+                    </div>
                   {/if}
                   <div class="min-w-0">
-                    <div class="truncate text-sm font-bold text-white">{ch.characterName}</div>
+                    <div class="truncate text-sm font-bold text-white transition-colors group-hover:text-[#38BDF8]">
+                      {ch.characterName}
+                    </div>
                     <div class="mt-0.5 text-[11px] font-medium text-slate-400">{ch.role}</div>
                   </div>
                 </div>
@@ -2922,12 +2939,12 @@
                         loading="lazy"
                         decoding="async"
                         referrerpolicy="no-referrer"
-                        class="h-12 w-10 shrink-0 rounded-xl object-cover"
+                        class="h-12 w-10 shrink-0 rounded-xl object-cover object-top"
                       />
                     {/if}
                   </div>
                 {/if}
-              </div>
+              </a>
             {/each}
           </div>
         {:else if activeSubTab === 'staff'}

@@ -3,6 +3,7 @@ import type {
   AnimeScheduleCalendarResponse,
   AnimeSummary,
   CalendarAirType,
+  CharacterLoreEnrichment,
   GlobalSearchResponse,
   GlobalSearchSuggestion,
   NewReleaseItem,
@@ -3166,6 +3167,301 @@ async function resolveStudioLogoPngUrl(
   }
 }
 
+interface RawWikidataClaim {
+  mainsnak?: {
+    datavalue?: {
+      type?: string;
+      value?:
+        | string
+        | { id?: string; amount?: string; unit?: string };
+    };
+  };
+}
+
+interface RawWikidataEntity {
+  claims?: Record<string, RawWikidataClaim[]>;
+  sitelinks?: {
+    enwiki?: { title?: string };
+  };
+}
+
+function emptyCharacterLore(characterId: number): CharacterLoreEnrichment {
+  return {
+    characterId,
+    qid: null,
+    malCharacterId: null,
+    abilities: [],
+    occupations: [],
+    affiliations: [],
+    ranks: [],
+    clans: [],
+    creators: [],
+    mentors: [],
+    students: [],
+    eyeColor: null,
+    hairColor: null,
+    height: null,
+    weight: null,
+    universe: null,
+    wikipediaTitle: null,
+  };
+}
+
+function normalizeCharacterTraitLabel(raw: string, stripWord?: string): string {
+  let text = raw.trim();
+  if (stripWord) {
+    text = text.replace(new RegExp(`\\s+${stripWord}$`, 'i'), '').trim();
+  }
+  if (!text) return '';
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+function formatWikidataQuantity(
+  claim: RawWikidataClaim | undefined,
+  kind: 'height' | 'weight'
+): string | null {
+  const val = claim?.mainsnak?.datavalue?.value;
+  if (!val || typeof val === 'string' || !val.amount) return null;
+  const num = Number(val.amount);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  const unitQid = val.unit ? val.unit.split('/').pop() : '';
+
+  if (kind === 'height') {
+    if (unitQid === 'Q11573') {
+      const cm = Math.round(num * 100);
+      return `${cm} cm`;
+    }
+    if (unitQid === 'Q174728') {
+      return `${Math.round(num)} cm`;
+    }
+    return `${num}`;
+  }
+
+  if (unitQid === 'Q11570') {
+    return `${Math.round(num * 10) / 10} kg`;
+  }
+  return `${Math.round(num * 10) / 10}`;
+}
+
+async function resolveCharacterLoreFromWikidata(
+  characterId: number,
+  hints: { name?: string; series?: string },
+  _waitUntil?: (p: Promise<unknown>) => void
+): Promise<CharacterLoreEnrichment> {
+  const result = emptyCharacterLore(characterId);
+  const headers = {
+    'User-Agent': WIKI_USER_AGENT,
+    Accept: 'application/json',
+  };
+
+  let qid: string | null = null;
+
+  try {
+    const sparql = `SELECT ?item WHERE { ?item wdt:P11736 "${characterId}" . } LIMIT 1`;
+    const spRes = await fetch(
+      `https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(sparql)}`,
+      {
+        headers: {
+          ...headers,
+          Accept: 'application/sparql-results+json',
+        },
+        signal: AbortSignal.timeout(4000),
+      }
+    );
+    if (spRes.ok) {
+      const spJson = (await spRes.json()) as {
+        results?: { bindings?: Array<{ item?: { value?: string } }> };
+      };
+      const uri = spJson.results?.bindings?.[0]?.item?.value;
+      if (uri) {
+        const parsedQid = uri.split('/').pop();
+        if (parsedQid && /^Q\d+$/.test(parsedQid)) {
+          qid = parsedQid;
+        }
+      }
+    }
+  } catch {
+    // Fall back to Wikipedia lookup if SPARQL is unavailable or slow
+  }
+
+  // Fallback via English Wikipedia when Wikidata doesn't have P11736 linked yet
+  if (!qid && hints.name) {
+    try {
+      const searchTerms = hints.series
+        ? `"${hints.name}" ${hints.series}`
+        : `${hints.name} anime character`;
+      const wpRes = await fetch(
+        `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(searchTerms)}&srlimit=2&format=json`,
+        { headers, signal: AbortSignal.timeout(2500) }
+      );
+      if (wpRes.ok) {
+        const wpJson = (await wpRes.json()) as {
+          query?: { search?: Array<{ title: string; snippet?: string }> };
+        };
+        const hitTitle = wpJson.query?.search?.[0]?.title;
+        if (hitTitle) {
+          const ppRes = await fetch(
+            `https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(hitTitle)}&prop=pageprops&redirects=1&format=json`,
+            { headers, signal: AbortSignal.timeout(2500) }
+          );
+          if (ppRes.ok) {
+            const ppJson = (await ppRes.json()) as {
+              query?: { pages?: Record<string, { pageprops?: { wikibase_item?: string } }> };
+            };
+            const candidateQid = Object.values(ppJson.query?.pages ?? {})[0]?.pageprops?.wikibase_item;
+            if (candidateQid && /^Q\d+$/.test(candidateQid)) {
+              qid = candidateQid;
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore fallback lookup errors
+    }
+  }
+
+  if (!qid) return result;
+
+  try {
+    const wdRes = await fetch(
+      `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(qid)}&props=claims|sitelinks&format=json`,
+      { headers, signal: AbortSignal.timeout(4000) }
+    );
+    if (!wdRes.ok) return result;
+    const wdJson = (await wdRes.json()) as { entities?: Record<string, RawWikidataEntity> };
+    const ent = wdJson.entities?.[qid];
+    const claims = ent?.claims;
+    if (!claims) return result;
+
+    // Verify if matched via fallback that this entity is a fictional character or has narrative universe
+    const instanceIds = (claims.P31 ?? [])
+      .map((c) => {
+        const v = c.mainsnak?.datavalue?.value;
+        return typeof v === 'object' && v?.id ? v.id : null;
+      })
+      .filter((x): x is string => Boolean(x));
+
+    const hasFictionalClass =
+      Boolean(claims.P11736?.length) ||
+      Boolean(claims.P4085?.length) ||
+      Boolean(claims.P1080?.length) ||
+      Boolean(claims.P2563?.length) ||
+      instanceIds.some((id) =>
+        ['Q95074', 'Q15632617', 'Q80447738', 'Q3658341', 'Q15773317', 'Q21070598', 'Q4271324'].includes(id)
+      );
+
+    if (!hasFictionalClass) {
+      return result;
+    }
+
+    result.qid = qid;
+    result.wikipediaTitle = ent?.sitelinks?.enwiki?.title ?? null;
+
+    const malRaw = claims.P4085?.[0]?.mainsnak?.datavalue?.value;
+    if (typeof malRaw === 'string' && /^\d+$/.test(malRaw.trim())) {
+      result.malCharacterId = Number(malRaw.trim());
+    }
+
+    result.height = formatWikidataQuantity(claims.P2048?.[0], 'height');
+    result.weight = formatWikidataQuantity(claims.P2067?.[0], 'weight');
+
+    const getIds = (prop: string, limit = 20): string[] => {
+      const ids: string[] = [];
+      for (const c of claims[prop] ?? []) {
+        const v = c.mainsnak?.datavalue?.value;
+        if (typeof v === 'object' && v?.id) {
+          ids.push(v.id);
+          if (ids.length >= limit) break;
+        }
+      }
+      return ids;
+    };
+
+    const abilityIds = getIds('P2563', 40);
+    const occIds = getIds('P106', 10);
+    const affIds = getIds('P463', 14);
+    const rankIds = [...getIds('P410', 6), ...getIds('P39', 6)];
+    const clanIds = getIds('P53', 6);
+    const creatorIds = getIds('P170', 6);
+    const mentorIds = getIds('P1066', 8);
+    const studentIds = getIds('P802', 8);
+    const eyeIds = getIds('P1340', 2);
+    const hairIds = getIds('P1884', 2);
+    const universeIds = getIds('P1080', 2);
+
+    const allLabelIds = [
+      ...new Set([
+        ...abilityIds,
+        ...occIds,
+        ...affIds,
+        ...rankIds,
+        ...clanIds,
+        ...creatorIds,
+        ...mentorIds,
+        ...studentIds,
+        ...eyeIds,
+        ...hairIds,
+        ...universeIds,
+      ]),
+    ];
+
+    const labels = new Map<string, string>();
+    for (let i = 0; i < allLabelIds.length; i += 50) {
+      const batch = allLabelIds.slice(i, i + 50);
+      if (batch.length === 0) continue;
+      const lblRes = await fetch(
+        `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(batch.join('|'))}&props=labels&languages=en&format=json`,
+        { headers, signal: AbortSignal.timeout(3500) }
+      );
+      if (!lblRes.ok) continue;
+      const lblJson = (await lblRes.json()) as {
+        entities?: Record<string, { labels?: { en?: { value?: string } } }>;
+      };
+      for (const [eid, eobj] of Object.entries(lblJson.entities ?? {})) {
+        const val = eobj.labels?.en?.value?.trim();
+        if (val) labels.set(eid, val);
+      }
+    }
+
+    const resolveList = (ids: string[], maxLen = 20): string[] => {
+      const seen = new Set<string>();
+      const out: string[] = [];
+      for (const id of ids) {
+        const label = labels.get(id);
+        if (!label) continue;
+        const clean = label.trim();
+        if (!clean || seen.has(clean.toLowerCase())) continue;
+        seen.add(clean.toLowerCase());
+        out.push(clean);
+        if (out.length >= maxLen) break;
+      }
+      return out;
+    };
+
+    const rawAbilities = resolveList(abilityIds, 40)
+      .filter((a) => !/\((?:Ultimate Ninja|video game|game)\)/i.test(a) && a.toLowerCase() !== 'fart');
+    // Sort shorter/iconic ability names first while preserving meaningful order
+    result.abilities = rawAbilities.sort((a, b) => a.length - b.length).slice(0, 32);
+    result.occupations = resolveList(occIds, 8).map((s) => normalizeCharacterTraitLabel(s));
+    result.affiliations = resolveList(affIds, 12);
+    result.ranks = resolveList(rankIds, 8).map((s) => normalizeCharacterTraitLabel(s));
+    result.clans = resolveList(clanIds, 6);
+    result.creators = resolveList(creatorIds, 4);
+    result.mentors = resolveList(mentorIds, 6);
+    result.students = resolveList(studentIds, 8);
+
+    const eyeRaw = resolveList(eyeIds, 1)[0];
+    const hairRaw = resolveList(hairIds, 1)[0];
+    result.eyeColor = eyeRaw ? normalizeCharacterTraitLabel(eyeRaw, 'eyes?') : null;
+    result.hairColor = hairRaw ? normalizeCharacterTraitLabel(hairRaw, 'hair') : null;
+    result.universe = resolveList(universeIds, 1)[0] ?? null;
+
+    return result;
+  } catch {
+    return result;
+  }
+}
+
 const ANIMESCHEDULE_BASE = 'https://animeschedule.net/api/v3';
 const ANIMESCHEDULE_IMG_BASE = 'https://img.animeschedule.net/production/assets/public/img';
 const inflightCalendarRequests = new Map<CalendarAirType, Promise<AnimeScheduleCalendarResponse>>();
@@ -5534,6 +5830,42 @@ async function handleApiRequestInner(
     } catch {
       return new Response(null, { status: 502 });
     }
+  }
+
+  // /api/character/:id/lore
+  const characterLoreMatch = pathname.match(/^\/api\/character\/(\d+)\/lore$/);
+  if (characterLoreMatch && request.method === 'GET') {
+    const characterId = Number(characterLoreMatch[1]);
+    if (!Number.isInteger(characterId) || characterId <= 0) {
+      return jsonResponse({ error: 'Invalid character id' }, 400);
+    }
+
+    const nameHint = (params.get('name') ?? '').trim();
+    const seriesHint = (params.get('series') ?? '').trim();
+    const cacheKey = `char_lore_v1:${characterId}`;
+    const memHit = getCached<CharacterLoreEnrichment>(cacheKey);
+    if (memHit) {
+      return jsonResponse(memHit, 200, edgeCacheHeaders(86400, 604800, 86400));
+    }
+
+    const edgeHit = await getEdgeCachedJson<CharacterLoreEnrichment>(cacheKey);
+    if (edgeHit) {
+      setCached(cacheKey, edgeHit, 6 * 60 * 60 * 1000);
+      return jsonResponse(edgeHit, 200, edgeCacheHeaders(86400, 604800, 86400));
+    }
+
+    const lore = await resolveCharacterLoreFromWikidata(
+      characterId,
+      { name: nameHint, series: seriesHint },
+      waitUntil
+    );
+
+    const ttlMs = lore.qid ? 24 * 60 * 60 * 1000 : 30 * 60 * 1000;
+    const ttlSec = lore.qid ? 86400 : 1800;
+    setCached(cacheKey, lore, ttlMs);
+    await setEdgeCachedJson(cacheKey, lore, ttlSec, waitUntil);
+
+    return jsonResponse(lore, 200, edgeCacheHeaders(ttlSec, 86400, ttlSec));
   }
 
   // Manual community catalog, Wikidata lookup, and submission moderation routes are disabled.

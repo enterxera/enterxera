@@ -541,5 +541,88 @@ export interface WikidataLookupItem {
   wikimediaImage: string;
 }
 
+export interface CharacterVoiceActorEntry {
+  id: number;
+  name: string;
+  nativeName: string | null;
+  language: string;
+  image: string | null;
+  siteUrl: string | null;
+  mediaTitles: string[];
+}
+
+export interface CharacterMediaAppearance {
+  id: number;
+  anilistId: number;
+  malId: number | null;
+  type: 'ANIME' | 'MANGA';
+  title: string;
+  romajiTitle: string;
+  nativeTitle: string | null;
+  format: string | null;
+  status: string | null;
+  seasonYear: number | null;
+  averageScore: number | null;
+  coverImage: string | null;
+  coverColor: string | null;
+  characterRole: string | null;
+  popularity: number;
+  siteUrl: string;
+  voiceActors: Array<{
+    id: number;
+    name: string;
+    nativeName: string | null;
+    language: string;
+    image: string | null;
+    siteUrl: string | null;
+  }>;
+}
+
+export interface CharacterDetail {
+  id: number;
+  name: string;
+  nativeName: string | null;
+  alternativeNames: string[];
+  spoilerAliases: string[];
+  image: string | null;
+  imageMedium: string | null;
+  description: string;
+  gender: string | null;
+  age: string | null;
+  bloodType: string | null;
+  dateOfBirth: {
+    year: number | null;
+    month: number | null;
+    day: number | null;
+  } | null;
+  favourites: number;
+  siteUrl: string;
+  animeAppearances: CharacterMediaAppearance[];
+  mangaAppearances: CharacterMediaAppearance[];
+  voiceActors: CharacterVoiceActorEntry[];
+  flagshipMedia: CharacterMediaAppearance | null;
+}
+
+export interface CharacterLoreEnrichment {
+  characterId: number;
+  qid: string | null;
+  malCharacterId: number | null;
+  abilities: string[];
+  occupations: string[];
+  affiliations: string[];
+  ranks: string[];
+  clans: string[];
+  creators: string[];
+  mentors: string[];
+  students: string[];
+  eyeColor: string | null;
+  hairColor: string | null;
+  height: string | null;
+  weight: string | null;
+  universe: string | null;
+  wikipediaTitle: string | null;
+}
+
+
 
 
