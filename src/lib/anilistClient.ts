@@ -61,6 +61,16 @@ import {
   type SnapshotPublicConfig,
   type SnapshotSaveResult,
 } from './shared/animeSnapshot';
+import {
+  buildCharacterSnapshot,
+  buildPublicCharacterSnapshotUrl,
+  mergeCharacterSnapshots,
+  sanitizeCharacterSnapshotPayload,
+  shouldCheckCharacterSnapshotFreshness,
+  shouldUpgradeCharacterSnapshot,
+  type CharacterPageSnapshot,
+  type CharacterSnapshotSaveResult,
+} from './shared/characterSnapshot';
 
 interface CacheEntry<T> {
   expiresAt: number;
@@ -3169,6 +3179,235 @@ export async function fetchCharacterLoreEnrichment(
     inflightRequests.delete(cacheKey);
   }
 }
+
+const CHARACTER_SNAPSHOT_SWR_PREFIX = 'character_page_snapshot_v1:';
+const lastSavedHashByCharacterId = new Map<number, string>();
+const inflightCharacterSnapshotSaves = new Map<
+  number,
+  Promise<CharacterSnapshotSaveResult | null>
+>();
+
+function seedCharacterCachesFromSnapshot(snapshot: CharacterPageSnapshot): void {
+  setClientCached(`browser_character_v1:${snapshot.characterId}`, snapshot.detail, 5 * 60 * 1000);
+  writeSwrCache(`character_v1:${snapshot.characterId}`, snapshot.detail);
+  if (snapshot.lore) {
+    setClientCached(`browser_char_lore_v1:${snapshot.characterId}`, snapshot.lore, 60 * 60 * 1000);
+    writeSwrCache(`char_lore_v1:${snapshot.characterId}`, snapshot.lore);
+  }
+}
+
+export async function fetchCharacterSnapshotFromBrowser(
+  characterId: number
+): Promise<CharacterPageSnapshot | null> {
+  if (!Number.isInteger(characterId) || characterId <= 0) return null;
+
+  const memKey = `browser_char_snapshot_v1:${characterId}`;
+  const memHit = getClientCached<CharacterPageSnapshot>(memKey);
+  if (memHit) return memHit;
+
+  const swrHit = readSwrCache<CharacterPageSnapshot>(
+    `${CHARACTER_SNAPSHOT_SWR_PREFIX}${characterId}`,
+    7 * 24 * 60 * 60 * 1000
+  );
+
+  const cfg = await getRuntimeSnapshotConfig();
+  const publicUrl = buildPublicCharacterSnapshotUrl(cfg, characterId);
+  const fetchUrl = publicUrl || `/api/character-snapshots/${characterId}`;
+
+  let remoteSnap: CharacterPageSnapshot | null = null;
+  try {
+    const res = await fetch(fetchUrl, {
+      signal: AbortSignal.timeout(getAdaptiveTimeoutMs(5000)),
+    });
+    if (res.ok) {
+      remoteSnap = sanitizeCharacterSnapshotPayload(await res.json());
+    }
+  } catch {
+    remoteSnap = null;
+  }
+
+  let chosen: CharacterPageSnapshot | null = remoteSnap;
+  if (swrHit) {
+    if (!remoteSnap) {
+      chosen = swrHit;
+    } else {
+      const swrUpdated = Date.parse(swrHit.updatedAt) || 0;
+      const remoteUpdated = Date.parse(remoteSnap.updatedAt) || 0;
+      if (swrUpdated > remoteUpdated) {
+        chosen = mergeCharacterSnapshots(remoteSnap, swrHit);
+      } else {
+        chosen = mergeCharacterSnapshots(swrHit, remoteSnap);
+      }
+    }
+  }
+
+  if (chosen) {
+    setClientCached(memKey, chosen, 5 * 60 * 1000);
+    writeSwrCache(`${CHARACTER_SNAPSHOT_SWR_PREFIX}${characterId}`, chosen);
+    seedCharacterCachesFromSnapshot(chosen);
+  }
+
+  return chosen;
+}
+
+export async function persistCharacterSnapshot(input: {
+  characterId: number;
+  detail: CharacterDetail;
+  lore: CharacterLoreEnrichment | null;
+  existingSnapshot?: CharacterPageSnapshot | null;
+  isComplete?: boolean;
+}): Promise<CharacterSnapshotSaveResult | null> {
+  if (typeof window === 'undefined') return null;
+  if (!Number.isInteger(input.characterId) || input.characterId <= 0) return null;
+
+  const rawCandidate = buildCharacterSnapshot({
+    characterId: input.characterId,
+    detail: input.detail,
+    lore: input.lore,
+    isComplete: input.isComplete ?? Boolean(input.lore),
+    createdAt: input.existingSnapshot?.createdAt,
+  });
+
+  const candidate = mergeCharacterSnapshots(input.existingSnapshot ?? null, rawCandidate);
+  const diff = shouldUpgradeCharacterSnapshot(input.existingSnapshot ?? null, candidate);
+  if (!diff.shouldSave) {
+    return null;
+  }
+
+  if (lastSavedHashByCharacterId.get(input.characterId) === candidate.contentHash) {
+    return null;
+  }
+
+  const inflight = inflightCharacterSnapshotSaves.get(input.characterId);
+  if (inflight) {
+    await inflight.catch(() => null);
+    if (lastSavedHashByCharacterId.get(input.characterId) === candidate.contentHash) {
+      return null;
+    }
+  }
+
+  setClientCached(`browser_char_snapshot_v1:${input.characterId}`, candidate, 5 * 60 * 1000);
+  writeSwrCache(`${CHARACTER_SNAPSHOT_SWR_PREFIX}${input.characterId}`, candidate);
+  seedCharacterCachesFromSnapshot(candidate);
+
+  const savePromise = fetch('/api/character-snapshots/save', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(getAdaptiveTimeoutMs(14000)),
+    body: JSON.stringify(candidate),
+  })
+    .then(async (res) => {
+      if (!res.ok) return null;
+      const result = (await res.json()) as CharacterSnapshotSaveResult;
+      if (result.ok) {
+        lastSavedHashByCharacterId.set(
+          input.characterId,
+          result.contentHash || candidate.contentHash
+        );
+      }
+      return result;
+    })
+    .catch(() => null)
+    .finally(() => {
+      inflightCharacterSnapshotSaves.delete(input.characterId);
+    });
+
+  inflightCharacterSnapshotSaves.set(input.characterId, savePromise);
+  return savePromise;
+}
+
+export async function loadCharacterDossierWithSnapshot(
+  characterId: number,
+  callbacks: {
+    onDetail: (detail: CharacterDetail, meta: { fromSnapshot: boolean; isFinal: boolean }) => void;
+    onLore: (lore: CharacterLoreEnrichment, meta: { fromSnapshot: boolean }) => void;
+    isCancelled?: () => boolean;
+    forceRefresh?: boolean;
+  }
+): Promise<void> {
+  const isCancelled = () => Boolean(callbacks.isCancelled?.());
+  const snapshot = callbacks.forceRefresh
+    ? null
+    : await fetchCharacterSnapshotFromBrowser(characterId).catch(() => null);
+  if (isCancelled()) return;
+
+  if (snapshot) {
+    callbacks.onDetail(snapshot.detail, { fromSnapshot: true, isFinal: false });
+    if (snapshot.lore) {
+      callbacks.onLore(snapshot.lore, { fromSnapshot: true });
+    }
+
+    if (!shouldCheckCharacterSnapshotFreshness(snapshot)) {
+      callbacks.onDetail(snapshot.detail, { fromSnapshot: true, isFinal: true });
+      return;
+    }
+
+    const liveDetail = await fetchCharacterDetailFromBrowser(characterId, {
+      bypassCache: true,
+    }).catch(() => snapshot.detail);
+    if (isCancelled()) return;
+
+    const liveLore = await fetchCharacterLoreEnrichment(characterId, {
+      name: liveDetail.name,
+      series: liveDetail.flagshipMedia?.title,
+    }).catch(() => snapshot.lore);
+    if (isCancelled()) return;
+
+    const liveSnapshot = buildCharacterSnapshot({
+      characterId,
+      detail: liveDetail,
+      lore: liveLore ?? snapshot.lore,
+      isComplete: Boolean(liveLore ?? snapshot.lore),
+      createdAt: snapshot.createdAt,
+    });
+    const merged = mergeCharacterSnapshots(snapshot, liveSnapshot);
+    const diff = shouldUpgradeCharacterSnapshot(snapshot, merged);
+
+    if (diff.shouldSave) {
+      callbacks.onDetail(merged.detail, { fromSnapshot: false, isFinal: true });
+      if (merged.lore) {
+        callbacks.onLore(merged.lore, { fromSnapshot: false });
+      }
+      void persistCharacterSnapshot({
+        characterId,
+        detail: merged.detail,
+        lore: merged.lore,
+        existingSnapshot: snapshot,
+        isComplete: merged.isComplete,
+      });
+    } else {
+      callbacks.onDetail(snapshot.detail, { fromSnapshot: true, isFinal: true });
+    }
+    return;
+  }
+
+  // Brand-new character: fetch live AniList character + Wikidata powers/lore, then persist snapshot
+  const liveDetail = await fetchCharacterDetailFromBrowser(characterId, {
+    bypassCache: Boolean(callbacks.forceRefresh),
+  });
+  if (isCancelled()) return;
+
+  callbacks.onDetail(liveDetail, { fromSnapshot: false, isFinal: false });
+
+  const liveLore = await fetchCharacterLoreEnrichment(characterId, {
+    name: liveDetail.name,
+    series: liveDetail.flagshipMedia?.title,
+  }).catch(() => null);
+  if (isCancelled()) return;
+
+  if (liveLore) {
+    callbacks.onLore(liveLore, { fromSnapshot: false });
+  }
+  callbacks.onDetail(liveDetail, { fromSnapshot: false, isFinal: true });
+
+  void persistCharacterSnapshot({
+    characterId,
+    detail: liveDetail,
+    lore: liveLore,
+    isComplete: Boolean(liveLore),
+  });
+}
+
 
 
 

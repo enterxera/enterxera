@@ -27,10 +27,7 @@
     Zap,
   } from 'lucide-svelte';
   import { lockBodyScroll, portal } from '../actions/portal';
-  import {
-    fetchCharacterDetailFromBrowser,
-    fetchCharacterLoreEnrichment,
-  } from '../anilistClient';
+  import { loadCharacterDossierWithSnapshot } from '../anilistClient';
   import {
     parseCharacterBio,
     type BioInlineToken,
@@ -146,7 +143,7 @@
     loading = true;
     errorMsg = null;
     lore = null;
-    loadingLore = false;
+    loadingLore = true;
     portraitLightboxOpen = false;
     revealAllSpoilers = false;
     revealedSpoilerIds = new Set();
@@ -158,36 +155,36 @@
     portraitFailed = false;
 
     try {
-      const data = await fetchCharacterDetailFromBrowser(id, { bypassCache });
-      if (token !== latestRequestId) return;
-      detail = data;
-      activeMediaTab =
-        data.animeAppearances.length > 0
-          ? 'ANIME'
-          : data.mangaAppearances.length > 0
-            ? 'MANGA'
-            : 'ANIME';
-      onCharacterLoaded?.(data);
-
-      // Non-blocking Wikidata/Wikipedia powers & traits enrichment
-      loadingLore = true;
-      void fetchCharacterLoreEnrichment(id, {
-        name: data.name,
-        series: data.flagshipMedia?.title,
-      })
-        .then((enriched) => {
+      await loadCharacterDossierWithSnapshot(id, {
+        forceRefresh: bypassCache,
+        isCancelled: () => token !== latestRequestId,
+        onDetail: (data, meta) => {
           if (token !== latestRequestId) return;
-          if (enriched) lore = enriched;
-        })
-        .finally(() => {
-          if (token === latestRequestId) loadingLore = false;
-        });
+          detail = data;
+          loading = false;
+          if (!meta.fromSnapshot || activeMediaTab !== 'MANGA') {
+            activeMediaTab =
+              data.animeAppearances.length > 0
+                ? 'ANIME'
+                : data.mangaAppearances.length > 0
+                  ? 'MANGA'
+                  : 'ANIME';
+          }
+          onCharacterLoaded?.(data);
+        },
+        onLore: (enriched) => {
+          if (token !== latestRequestId) return;
+          lore = enriched;
+          loadingLore = false;
+        },
+      });
     } catch (err) {
       if (token !== latestRequestId) return;
       errorMsg = err instanceof Error ? err.message : 'Unable to load character dossier.';
     } finally {
       if (token === latestRequestId) {
         loading = false;
+        loadingLore = false;
       }
     }
   }

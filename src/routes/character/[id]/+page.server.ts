@@ -1,6 +1,7 @@
 import { error } from '@sveltejs/kit';
 import { ANILIST_ENDPOINT } from '../../../lib/shared/anilistHelpers';
 import { stripCharacterBioForSeo } from '../../../lib/shared/characterMarkup';
+import { readCharacterSnapshotForServer } from '../../../lib/server/snapshotStore';
 import type { CharacterPageSeo } from '../../../lib/shared/seo';
 import type { PageServerLoad } from './$types';
 
@@ -58,55 +59,82 @@ export const load: PageServerLoad = async ({ params, url, platform }) => {
   let seo: CharacterPageSeo | null = null;
 
   try {
-    const res = await fetch(ANILIST_ENDPOINT, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
+    const snapHit = await readCharacterSnapshotForServer(
+      {
+        ...(platform?.env ?? {}),
+        DB: platform?.env?.DB ?? platform?.env?.enterxera_db,
       },
-      body: JSON.stringify({
-        query: CHARACTER_SEO_QUERY,
-        variables: { id: parsedCharacterId },
-      }),
-      signal: AbortSignal.timeout(2500),
-    });
-
-    if (res.ok) {
-      const json = (await res.json()) as {
-        data?: {
-          Character?: {
-            id: number;
-            name?: { full?: string | null; native?: string | null };
-            image?: { large?: string | null; medium?: string | null };
-            description?: string | null;
-            media?: {
-              nodes?: Array<{
-                isAdult?: boolean | null;
-                title?: { english?: string | null; romaji?: string | null };
-              }>;
-            };
-          } | null;
-        };
+      parsedCharacterId
+    );
+    if (snapHit?.snapshot?.detail?.name) {
+      const d = snapHit.snapshot.detail;
+      const seriesName = d.flagshipMedia?.title || null;
+      seo = {
+        characterId: parsedCharacterId,
+        title: seriesName
+          ? `${d.name} (${seriesName}) — Character Profile | EnterXEra Anime`
+          : `${d.name} — Character Profile & Voice Actors | EnterXEra Anime`,
+        description: stripCharacterBioForSeo(d.description, d.name),
+        image: d.image || d.imageMedium || null,
+        path: `/character/${parsedCharacterId}`,
       };
-
-      const ch = json.data?.Character;
-      if (ch?.name?.full) {
-        const topSeries = ch.media?.nodes?.find((m) => !m.isAdult);
-        const seriesName = topSeries?.title?.english || topSeries?.title?.romaji || null;
-        const charName = ch.name.full.trim();
-        seo = {
-          characterId: parsedCharacterId,
-          title: seriesName
-            ? `${charName} (${seriesName}) — Character Profile | EnterXEra Anime`
-            : `${charName} — Character Profile & Voice Actors | EnterXEra Anime`,
-          description: stripCharacterBioForSeo(ch.description, charName),
-          image: ch.image?.large || ch.image?.medium || null,
-          path: `/character/${parsedCharacterId}`,
-        };
-      }
     }
   } catch {
-    // Client renders full character dossier cleanly from AniList GraphQL
+    // Fall through to live AniList SEO lookup
+  }
+
+  if (!seo) {
+    try {
+      const res = await fetch(ANILIST_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          query: CHARACTER_SEO_QUERY,
+          variables: { id: parsedCharacterId },
+        }),
+        signal: AbortSignal.timeout(2500),
+      });
+
+      if (res.ok) {
+        const json = (await res.json()) as {
+          data?: {
+            Character?: {
+              id: number;
+              name?: { full?: string | null; native?: string | null };
+              image?: { large?: string | null; medium?: string | null };
+              description?: string | null;
+              media?: {
+                nodes?: Array<{
+                  isAdult?: boolean | null;
+                  title?: { english?: string | null; romaji?: string | null };
+                }>;
+              };
+            } | null;
+          };
+        };
+
+        const ch = json.data?.Character;
+        if (ch?.name?.full) {
+          const topSeries = ch.media?.nodes?.find((m) => !m.isAdult);
+          const seriesName = topSeries?.title?.english || topSeries?.title?.romaji || null;
+          const charName = ch.name.full.trim();
+          seo = {
+            characterId: parsedCharacterId,
+            title: seriesName
+              ? `${charName} (${seriesName}) — Character Profile | EnterXEra Anime`
+              : `${charName} — Character Profile & Voice Actors | EnterXEra Anime`,
+            description: stripCharacterBioForSeo(ch.description, charName),
+            image: ch.image?.large || ch.image?.medium || null,
+            path: `/character/${parsedCharacterId}`,
+          };
+        }
+      }
+    } catch {
+      // Client renders full character dossier cleanly from AniList GraphQL
+    }
   }
 
   if (seo && edgeCache) {

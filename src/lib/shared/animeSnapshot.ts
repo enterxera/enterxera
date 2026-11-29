@@ -43,6 +43,7 @@ export interface AnimePageSnapshot {
 export interface SnapshotPublicConfig {
   enabled: boolean;
   publicReadBaseUrl: string | null;
+  publicCharacterReadBaseUrl?: string | null;
   repo: string | null;
   branch: string;
   pathPrefix: string;

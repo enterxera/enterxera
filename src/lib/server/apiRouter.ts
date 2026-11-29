@@ -52,7 +52,9 @@ import {
 import {
   getSnapshotPublicConfig,
   getSnapshotServerStatus,
+  readCharacterSnapshotForServer,
   readSnapshotForServer,
+  saveCharacterSnapshotIfChanged,
   saveSnapshotIfChanged,
   type SnapshotEnv,
 } from './snapshotStore';
@@ -6013,6 +6015,107 @@ async function handleApiRequestInner(
     );
 
     const result = await saveSnapshotIfChanged(env, parsedBody);
+    return jsonResponse(
+      result,
+      result.ok ? 200 : 400,
+      { 'Cache-Control': 'no-store' }
+    );
+  }
+
+  // GET /api/character-snapshots/:characterId
+  const charSnapshotGetMatch = pathname.match(/^\/api\/character-snapshots\/(\d+)$/);
+  if (charSnapshotGetMatch && request.method === 'GET') {
+    const characterId = Number(charSnapshotGetMatch[1]);
+    if (!Number.isInteger(characterId) || characterId <= 0 || characterId > 50_000_000) {
+      return jsonResponse({ error: 'Invalid character ID' }, 400);
+    }
+    const found = await readCharacterSnapshotForServer(env, characterId);
+    if (!found) {
+      return jsonResponse({ error: 'Character snapshot not found' }, 404, {
+        'Cache-Control': 'no-store',
+      });
+    }
+    return jsonResponse(found.snapshot, 200, {
+      'X-Snapshot-Source': found.source,
+      'Cache-Control': found.snapshot.isComplete
+        ? 'public, max-age=300, stale-while-revalidate=600'
+        : 'public, max-age=60',
+    });
+  }
+
+  // POST /api/character-snapshots/save
+  if (pathname === '/api/character-snapshots/save' && request.method === 'POST') {
+    const clientIp = (
+      request.headers.get('cf-connecting-ip') ||
+      request.headers.get('x-forwarded-for')?.split(',')[0] ||
+      request.headers.get('x-real-ip') ||
+      'unknown'
+    ).trim();
+    const rateKey = `char_snapshot_save_rate:${clientIp}`;
+    const rate = getCached<{ count: number; resetAt: number }>(rateKey);
+    const nowMs = Date.now();
+    if (rate && rate.resetAt > nowMs && rate.count >= 40) {
+      return jsonResponse(
+        {
+          ok: false,
+          saved: false,
+          updated: false,
+          reason: 'rate-limited',
+          error: 'Character snapshot sync rate limit exceeded',
+        },
+        429,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
+    const contentLenHeader = Number(request.headers.get('content-length') || 0);
+    if (contentLenHeader > 3_000_000) {
+      return jsonResponse(
+        { ok: false, saved: false, updated: false, reason: 'invalid', error: 'Payload too large' },
+        413,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
+    let rawText: string;
+    try {
+      rawText = await request.text();
+    } catch {
+      return jsonResponse(
+        { ok: false, saved: false, updated: false, reason: 'invalid', error: 'Invalid request body' },
+        400,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+    if (!rawText || rawText.length > 3_000_000) {
+      return jsonResponse(
+        { ok: false, saved: false, updated: false, reason: 'invalid', error: 'Payload exceeds size limit' },
+        413,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
+    let parsedBody: unknown;
+    try {
+      parsedBody = JSON.parse(rawText);
+    } catch {
+      return jsonResponse(
+        { ok: false, saved: false, updated: false, reason: 'invalid', error: 'Malformed JSON body' },
+        400,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
+    setCached(
+      rateKey,
+      {
+        count: (rate && rate.resetAt > nowMs ? rate.count : 0) + 1,
+        resetAt: rate && rate.resetAt > nowMs ? rate.resetAt : nowMs + 10 * 60 * 1000,
+      },
+      10 * 60 * 1000
+    );
+
+    const result = await saveCharacterSnapshotIfChanged(env, parsedBody);
     return jsonResponse(
       result,
       result.ok ? 200 : 400,
