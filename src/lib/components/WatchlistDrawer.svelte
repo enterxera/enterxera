@@ -3,17 +3,18 @@
   import { fade, fly } from 'svelte/transition';
   import { lockBodyScroll, portal } from '../actions/portal';
   import { authStore } from '../stores/authStore.svelte';
-  import type { WatchStatus, WatchlistEntry } from '../../types/anilist';
+  import type { EpisodeWatchProgressEntry, WatchStatus, WatchlistEntry } from '../../types/anilist';
 
   interface Props {
     open: boolean;
     entries: WatchlistEntry[];
+    progressMap?: Record<string, EpisodeWatchProgressEntry>;
     onClose: () => void;
     onSelectAnimeId: (id: number) => void;
     onUpdateStatus: (id: number, status: WatchStatus | null) => void;
   }
 
-  let { open, entries, onClose, onSelectAnimeId, onUpdateStatus }: Props = $props();
+  let { open, entries, progressMap = {}, onClose, onSelectAnimeId, onUpdateStatus }: Props = $props();
 
   $effect(() => {
     if (open) {
@@ -115,6 +116,7 @@
         {:else}
           <ul class="divide-y divide-sky-300/10">
             {#each filteredEntries as item (item.id)}
+              {@const epProg = progressMap[String(item.id)]}
               <li class="py-4">
                 <div class="flex items-start gap-3">
                   <button
@@ -151,7 +153,20 @@
                       {#if item.averageScore}
                         · ★ {(item.averageScore / 20).toFixed(1)}
                       {/if}
+                      {#if epProg && epProg.watchedEpisodes.length > 0}
+                        · <span class="text-emerald-300">
+                          {epProg.watchedEpisodes.length}{epProg.totalEpisodes ? `/${epProg.totalEpisodes}` : ''} eps
+                        </span>
+                      {/if}
                     </div>
+                    {#if epProg && epProg.watchedEpisodes.length > 0 && epProg.totalEpisodes && epProg.totalEpisodes > 0}
+                      <div class="mt-1.5 h-1 w-full max-w-[180px] overflow-hidden rounded-full bg-sky-300/12">
+                        <div
+                          class="h-full rounded-full bg-gradient-to-r from-emerald-400 to-[#22D3EE]"
+                          style={`width: ${Math.min(100, Math.round((epProg.watchedEpisodes.length / epProg.totalEpisodes) * 100))}%`}
+                        ></div>
+                      </div>
+                    {/if}
                   </div>
 
                   <button

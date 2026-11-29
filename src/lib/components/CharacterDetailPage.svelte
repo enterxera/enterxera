@@ -14,6 +14,7 @@
     Film,
     Flame,
     Heart,
+    MapPin,
     Maximize2,
     Mic,
     Share2,
@@ -35,6 +36,7 @@
   } from '../shared/characterMarkup';
   import { watchImg } from '../utils/imgAction';
   import AnimeSkeletonScreen from './AnimeSkeletonScreen.svelte';
+  import MangaDossierModal from './MangaDossierModal.svelte';
   import type {
     CharacterDetail,
     CharacterLoreEnrichment,
@@ -74,6 +76,14 @@
   let showAllAppearances = $state(false);
   let showAllAbilities = $state(false);
   let portraitFailed = $state(false);
+  let selectedGalleryImage = $state<string | null>(null);
+  let mangaModalOpen = $state(false);
+  let selectedMangaTarget = $state<{
+    anilistId?: number | null;
+    malId?: number | null;
+    title?: string | null;
+    coverImage?: string | null;
+  } | null>(null);
 
   const MONTH_NAMES = [
     'January',
@@ -153,6 +163,9 @@
     showAllAppearances = false;
     showAllAbilities = false;
     portraitFailed = false;
+    selectedGalleryImage = null;
+    mangaModalOpen = false;
+    selectedMangaTarget = null;
 
     try {
       await loadCharacterDossierWithSnapshot(id, {
@@ -272,7 +285,8 @@
   let hasCombatOrPowerProfile = $derived(
     combatStats.length > 0 ||
       extraRankEntries.length > 0 ||
-      (lore?.abilities.length ?? 0) > 0
+      (lore?.abilities.length ?? 0) > 0 ||
+      (lore?.equipment.length ?? 0) > 0
   );
 
   let hasIdentityOrLineage = $derived(
@@ -280,7 +294,8 @@
       extraAffiliations.length > 0 ||
       (lore?.clans.length ?? 0) > 0 ||
       (lore?.mentors.length ?? 0) > 0 ||
-      (lore?.students.length ?? 0) > 0
+      (lore?.students.length ?? 0) > 0 ||
+      Boolean(lore?.originPlace)
   );
 
   interface VitalTile {
@@ -425,6 +440,16 @@
       if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
       e.preventDefault();
       onSelectAnimeId(item.malId);
+    } else if (item.type === 'MANGA' && (item.anilistId || item.malId)) {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+      e.preventDefault();
+      selectedMangaTarget = {
+        anilistId: item.anilistId,
+        malId: item.malId,
+        title: item.title,
+        coverImage: item.coverImage,
+      };
+      mangaModalOpen = true;
     }
   }
 
@@ -453,6 +478,26 @@
   let heroBackdropImage = $derived(
     detail?.flagshipMedia?.coverImage || detail?.image || null
   );
+
+  let galleryImages = $derived.by(() => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    const add = (url: string | null | undefined) => {
+      if (!url || !/^https?:\/\//i.test(url)) return;
+      const clean = url.trim();
+      if (!clean || seen.has(clean)) return;
+      seen.add(clean);
+      out.push(clean);
+    };
+    add(detail?.image);
+    for (const imgUrl of lore?.galleryImages ?? []) {
+      add(imgUrl);
+      if (out.length >= 8) break;
+    }
+    return out;
+  });
+
+  let activePortraitUrl = $derived(selectedGalleryImage || detail?.image || galleryImages[0] || null);
 </script>
 
 <div class="pb-16">
@@ -603,9 +648,9 @@
 
         <!-- Hero Identity Grid -->
         <div class="mt-8 flex flex-col gap-7 sm:mt-10 lg:flex-row lg:items-end lg:gap-10">
-          <!-- Character Portrait with Lightbox Zoom -->
+          <!-- Character Portrait & Official Gallery Switcher -->
           <div class="w-44 shrink-0 sm:w-52 lg:w-60">
-            {#if detail.image && !portraitFailed}
+            {#if activePortraitUrl && !portraitFailed}
               <button
                 type="button"
                 onclick={() => (portraitLightboxOpen = true)}
@@ -613,7 +658,7 @@
                 class="group relative block aspect-[3/4] w-full overflow-hidden rounded-2xl border border-sky-300/25 bg-[#09152E] shadow-[0_24px_60px_rgba(3,10,28,0.75)] transition-transform duration-200 hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
               >
                 <img
-                  src={detail.image}
+                  src={activePortraitUrl}
                   alt={detail.name}
                   use:watchImg
                   referrerpolicy="no-referrer"
@@ -623,7 +668,7 @@
                 <div
                   class="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-[#040814]/90 via-[#040814]/45 to-transparent px-3.5 pt-8 pb-3 text-[11px] font-semibold text-slate-200 opacity-90 transition-opacity group-hover:opacity-100"
                 >
-                  <span>Portrait</span>
+                  <span>{galleryImages.length > 1 ? `Gallery (${galleryImages.length})` : 'Portrait'}</span>
                   <span class="inline-flex items-center gap-1 text-[#38BDF8]">
                     <Maximize2 class="h-3.5 w-3.5" />
                     <span>Zoom</span>
@@ -636,6 +681,36 @@
                 <span class="mt-2 font-display text-sm font-bold text-slate-200">
                   {detail.name}
                 </span>
+              </div>
+            {/if}
+
+            {#if galleryImages.length > 1}
+              <div class="no-scrollbar mt-2.5 flex items-center gap-2 overflow-x-auto pb-1">
+                {#each galleryImages as imgUrl, idx (imgUrl)}
+                  {@const isSelected = activePortraitUrl === imgUrl}
+                  <button
+                    type="button"
+                    onclick={() => {
+                      selectedGalleryImage = imgUrl;
+                      portraitFailed = false;
+                    }}
+                    aria-label={`View portrait variant ${idx + 1} for ${detail.name}`}
+                    class={`h-12 w-9 shrink-0 overflow-hidden rounded-lg border transition-all ${
+                      isSelected
+                        ? 'border-[#38BDF8] ring-2 ring-[#38BDF8]/40'
+                        : 'border-sky-300/20 opacity-70 hover:border-sky-300/50 hover:opacity-100'
+                    }`}
+                  >
+                    <img
+                      src={imgUrl}
+                      alt=""
+                      loading="lazy"
+                      decoding="async"
+                      referrerpolicy="no-referrer"
+                      class="h-full w-full object-cover object-top"
+                    />
+                  </button>
+                {/each}
               </div>
             {/if}
           </div>
@@ -660,11 +735,15 @@
                   {lore.universe}
                 </span>
               {/if}
-              {#if detail.favourites > 0}
+              {#if detail.favourites > 0 || (lore?.malFavorites && lore.malFavorites > 0)}
                 <span class="text-sky-300/35" aria-hidden="true">·</span>
                 <span class="inline-flex items-center gap-1.5 font-mono text-slate-200 tabular-nums normal-case tracking-normal">
                   <Heart class="h-3.5 w-3.5 fill-rose-400/90 text-rose-400" />
-                  <span>{formatCompactNumber(detail.favourites)} favorites</span>
+                  <span>
+                    {detail.favourites > 0 ? `${formatCompactNumber(detail.favourites)} AniList` : ''}
+                    {detail.favourites > 0 && lore?.malFavorites ? ' · ' : ''}
+                    {lore?.malFavorites ? `${formatCompactNumber(lore.malFavorites)} MAL` : ''}
+                  </span>
                 </span>
               {/if}
             </div>
@@ -946,6 +1025,32 @@
                 </div>
               {/if}
 
+              <!-- 3b. Weapons, Gear & Artifacts (Wikidata P2283) -->
+              {#if lore && lore.equipment.length > 0}
+                <div class="rounded-3xl border border-sky-300/15 bg-[#08132B]/85 p-5 sm:p-6">
+                  <div class="flex flex-wrap items-center justify-between gap-2 border-b border-sky-300/12 pb-3.5">
+                    <div class="flex items-center gap-2">
+                      <Swords class="h-4 w-4 text-[#38BDF8]" />
+                      <h3 class="font-display text-sm font-extrabold tracking-wide text-white uppercase">
+                        Weapons, Gear & Artifacts
+                      </h3>
+                    </div>
+                    <span class="font-mono text-xs font-semibold text-slate-400 tabular-nums">
+                      {lore.equipment.length} Indexed
+                    </span>
+                  </div>
+
+                  <div class="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                    {#each lore.equipment as item (item)}
+                      <div class="flex items-center gap-2.5 rounded-xl border border-sky-300/12 bg-[#09152E]/90 px-3.5 py-2.5 text-xs font-semibold text-slate-100">
+                        <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-[#22D3EE]" aria-hidden="true"></span>
+                        <span class="truncate" title={item}>{item}</span>
+                      </div>
+                    {/each}
+                  </div>
+                </div>
+              {/if}
+
               <!-- 4. Affiliations, Lineage & Connections -->
               {#if hasIdentityOrLineage}
                 <div class="rounded-3xl border border-sky-300/15 bg-[#08132B]/80 p-5 sm:p-6">
@@ -1025,6 +1130,18 @@
                         </dt>
                         <dd class="font-medium text-slate-100 sm:col-span-8">
                           {lore.mentors.join(' · ')}
+                        </dd>
+                      </div>
+                    {/if}
+
+                    {#if lore?.originPlace}
+                      <div class="grid grid-cols-1 gap-1.5 py-3 sm:grid-cols-12 sm:gap-4">
+                        <dt class="inline-flex items-center gap-1.5 text-xs font-bold tracking-wider text-slate-400 uppercase sm:col-span-4">
+                          <MapPin class="h-3.5 w-3.5 text-[#38BDF8]" />
+                          <span>Origin / Homeland</span>
+                        </dt>
+                        <dd class="font-medium text-slate-100 sm:col-span-8">
+                          {lore.originPlace}
                         </dd>
                       </div>
                     {/if}
@@ -1226,7 +1343,7 @@
                     Series Appearances
                   </h2>
                   <p class="mt-0.5 text-xs text-slate-400">
-                    Click any anime entry to open its full EnterXEra episode & watch-order dossier
+                    Click any anime to open its episode &amp; watch-order dossier, or any manga entry for its source dossier
                   </p>
                 </div>
 
@@ -1267,8 +1384,9 @@
               <div class="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
                 {#each visibleMediaList as media (media.anilistId)}
                   {@const internalAnimeHref = media.type === 'ANIME' && media.malId ? `/anime/${media.malId}` : null}
+                  {@const hasMangaModal = media.type === 'MANGA' && Boolean(media.anilistId || media.malId)}
                   {@const cardHref = internalAnimeHref ?? (media.type === 'MANGA' && media.malId ? `https://myanimelist.net/manga/${media.malId}` : media.siteUrl)}
-                  {@const isExternal = internalAnimeHref === null}
+                  {@const isExternal = internalAnimeHref === null && !hasMangaModal}
                   {@const subline = formatMediaSubline(media)}
 
                   <a
@@ -1300,6 +1418,8 @@
                         </span>
                         {#if isExternal}
                           <ExternalLink class="h-3 w-3 shrink-0 text-slate-400 group-hover:text-[#38BDF8]" />
+                        {:else if hasMangaModal}
+                          <BookOpen class="h-3.5 w-3.5 shrink-0 text-slate-400 group-hover:text-[#38BDF8]" />
                         {:else}
                           <ChevronRight class="h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-[#38BDF8]" />
                         {/if}
@@ -1424,11 +1544,27 @@
                   </div>
                 {/if}
 
+                {#if lore?.originPlace}
+                  <div class="flex items-start justify-between gap-4 py-3">
+                    <dt class="text-slate-400">Origin</dt>
+                    <dd class="text-right font-semibold text-slate-100">{lore.originPlace}</dd>
+                  </div>
+                {/if}
+
                 {#if detail.favourites > 0}
                   <div class="flex items-start justify-between gap-4 py-3">
-                    <dt class="text-slate-400">Community Favorites</dt>
+                    <dt class="text-slate-400">AniList Favorites</dt>
                     <dd class="text-right font-mono font-bold text-[#38BDF8] tabular-nums">
                       {formatCompactNumber(detail.favourites)}
+                    </dd>
+                  </div>
+                {/if}
+
+                {#if lore?.malFavorites && lore.malFavorites > 0}
+                  <div class="flex items-start justify-between gap-4 py-3">
+                    <dt class="text-slate-400">MAL Favorites</dt>
+                    <dd class="text-right font-mono font-bold text-[#22D3EE] tabular-nums">
+                      {formatCompactNumber(lore.malFavorites)}
                     </dd>
                   </div>
                 {/if}
@@ -1544,14 +1680,14 @@
 </div>
 
 <!-- Portrait Lightbox Modal -->
-{#if portraitLightboxOpen && detail?.image}
+{#if portraitLightboxOpen && activePortraitUrl}
   <div
     use:portal
     use:lockBodyScroll
     transition:fade={{ duration: 150 }}
     role="dialog"
     aria-modal="true"
-    aria-label={`${detail.name} portrait preview`}
+    aria-label={`${detail?.name || 'Character'} portrait preview`}
     class="fixed inset-0 z-50 flex items-center justify-center bg-[#020612]/90 p-4 backdrop-blur-md"
   >
     <button
@@ -1574,17 +1710,53 @@
       </button>
 
       <img
-        src={detail.image}
-        alt={detail.name}
+        src={activePortraitUrl}
+        alt={detail?.name || 'Character portrait'}
         referrerpolicy="no-referrer"
-        class="max-h-[82vh] w-auto rounded-2xl object-contain"
+        class="mx-auto max-h-[74vh] w-auto rounded-2xl object-contain"
       />
-      <div class="px-3 pt-2.5 pb-1.5 text-center">
-        <div class="font-display text-sm font-bold text-white">{detail.name}</div>
-        {#if detail.nativeName}
+      {#if galleryImages.length > 1}
+        <div class="no-scrollbar mt-2 flex items-center justify-center gap-2 overflow-x-auto px-2 py-1">
+          {#each galleryImages as imgUrl, idx (imgUrl)}
+            {@const isSelected = activePortraitUrl === imgUrl}
+            <button
+              type="button"
+              onclick={() => {
+                selectedGalleryImage = imgUrl;
+                portraitFailed = false;
+              }}
+              aria-label={`Inspect gallery image ${idx + 1}`}
+              class={`h-12 w-9 shrink-0 overflow-hidden rounded-lg border transition-all ${
+                isSelected
+                  ? 'border-[#38BDF8] ring-2 ring-[#38BDF8]/40'
+                  : 'border-sky-300/20 opacity-70 hover:opacity-100'
+              }`}
+            >
+              <img
+                src={imgUrl}
+                alt=""
+                referrerpolicy="no-referrer"
+                class="h-full w-full object-cover object-top"
+              />
+            </button>
+          {/each}
+        </div>
+      {/if}
+      <div class="px-3 pt-2 pb-1.5 text-center">
+        <div class="font-display text-sm font-bold text-white">{detail?.name}</div>
+        {#if detail?.nativeName}
           <div class="text-xs text-slate-400">{detail.nativeName}</div>
         {/if}
       </div>
     </div>
   </div>
 {/if}
+
+<MangaDossierModal
+  open={mangaModalOpen}
+  anilistId={selectedMangaTarget?.anilistId ?? null}
+  malId={selectedMangaTarget?.malId ?? null}
+  initialTitle={selectedMangaTarget?.title ?? null}
+  initialCover={selectedMangaTarget?.coverImage ?? null}
+  onClose={() => (mangaModalOpen = false)}
+/>

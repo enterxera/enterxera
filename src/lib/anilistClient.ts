@@ -3,6 +3,7 @@ import type {
   AniListStudioItem,
   AnimeAwardItem,
   AnimeDetail,
+  AnimeExternalLinkItem,
   AnimeRelationItem,
   AnimeScheduleCalendarResponse,
   AnimeSummary,
@@ -15,6 +16,7 @@ import type {
   GlobalSearchResponse,
   GlobalSearchSuggestion,
   HomeFeedResponse,
+  MangaDetail,
   NewReleaseItem,
   NewReleasesResponse,
   SeasonEpisodesResponse,
@@ -1688,6 +1690,30 @@ export async function fetchAnimeDetailFromBrowser(
           malId: null,
         };
 
+    const baselineExternalLinks: AnimeExternalLinkItem[] = [];
+    const seenBaseUrls = new Set<string>();
+    for (const l of m?.externalLinks ?? []) {
+      const site = l.site?.trim();
+      const url = l.url?.trim();
+      if (!site || !url || !/^https?:\/\//i.test(url)) continue;
+      if ((l.type ?? '').toUpperCase() === 'STREAMING') continue;
+      const key = url.replace(/\/+$/, '').toLowerCase();
+      if (seenBaseUrls.has(key)) continue;
+      seenBaseUrls.add(key);
+      const low = site.toLowerCase();
+      const cat: AnimeExternalLinkItem['category'] =
+        low.includes('twitter') || low === 'x' || low.includes('youtube') || low.includes('instagram')
+          ? 'social'
+          : low.includes('official') || (l.type ?? '').toUpperCase() !== 'INFO'
+            ? 'official'
+            : 'info';
+      baselineExternalLinks.push({
+        site: site === 'Twitter' ? 'X (Twitter)' : site,
+        url,
+        category: cat,
+      });
+    }
+
     const detail: AnimeDetail = {
       ...base,
       titleLogo: null,
@@ -1721,6 +1747,11 @@ export async function fetchAnimeDetailFromBrowser(
       streamingEpisodes: baseStreamingLinks,
       streamingProviders: baselineProviders,
       recommendations: [...recsMap.values()].slice(0, 12),
+      ageRating: swrCached?.ageRating ?? null,
+      externalLinks:
+        (swrCached?.externalLinks?.length ?? 0) > 0
+          ? swrCached!.externalLinks
+          : baselineExternalLinks,
       sourceMaterial: initialSourceMaterial,
     };
 
@@ -1736,6 +1767,11 @@ export async function fetchAnimeDetailFromBrowser(
             bannerSrcSet: swrCached.bannerSrcSet ?? detail.bannerSrcSet,
             heroPoster: swrCached.heroPoster || detail.heroPoster,
             awards: swrCached.awards ?? detail.awards,
+            ageRating: swrCached.ageRating ?? detail.ageRating,
+            externalLinks:
+              (swrCached.externalLinks?.length ?? 0) > 0
+                ? swrCached.externalLinks
+                : detail.externalLinks,
             themeSongs: swrCached.themeSongs ?? detail.themeSongs,
             sourceMaterial: swrCached.sourceMaterial ?? detail.sourceMaterial,
             streamingProviders:
@@ -1805,6 +1841,8 @@ export async function fetchAnimeDetailFromBrowser(
           streamingProviders: StreamingProviderItem[];
           streamingEpisodes: StreamingEpisodeItem[];
           awards?: AnimeAwardItem[];
+          ageRating?: string | null;
+          externalLinks?: AnimeExternalLinkItem[];
           themeSongs?: { openings: string[]; endings: string[] } | null;
           sourceMaterial?: AnimeDetail['sourceMaterial'];
         };
@@ -1871,6 +1909,11 @@ export async function fetchAnimeDetailFromBrowser(
             detail.title
           ),
           awards: Array.isArray(enriched.awards) ? enriched.awards : detail.awards ?? [],
+          ageRating: enriched.ageRating ?? detail.ageRating ?? null,
+          externalLinks:
+            Array.isArray(enriched.externalLinks) && enriched.externalLinks.length > 0
+              ? enriched.externalLinks
+              : detail.externalLinks ?? [],
           themeSongs: resolvedThemes,
           sourceMaterial: resolvedSourceMaterial,
         };
@@ -3142,8 +3185,8 @@ export async function fetchCharacterLoreEnrichment(
 ): Promise<CharacterLoreEnrichment | null> {
   if (!Number.isInteger(characterId) || characterId <= 0) return null;
 
-  const cacheKey = `browser_char_lore_v1:${characterId}`;
-  const swrKey = `char_lore_v1:${characterId}`;
+  const cacheKey = `browser_char_lore_v2:${characterId}`;
+  const swrKey = `char_lore_v2:${characterId}`;
   const cached = getClientCached<CharacterLoreEnrichment>(cacheKey);
   if (cached) return cached;
 
@@ -3191,8 +3234,8 @@ function seedCharacterCachesFromSnapshot(snapshot: CharacterPageSnapshot): void 
   setClientCached(`browser_character_v1:${snapshot.characterId}`, snapshot.detail, 5 * 60 * 1000);
   writeSwrCache(`character_v1:${snapshot.characterId}`, snapshot.detail);
   if (snapshot.lore) {
-    setClientCached(`browser_char_lore_v1:${snapshot.characterId}`, snapshot.lore, 60 * 60 * 1000);
-    writeSwrCache(`char_lore_v1:${snapshot.characterId}`, snapshot.lore);
+    setClientCached(`browser_char_lore_v2:${snapshot.characterId}`, snapshot.lore, 60 * 60 * 1000);
+    writeSwrCache(`char_lore_v2:${snapshot.characterId}`, snapshot.lore);
   }
 }
 
@@ -3407,6 +3450,145 @@ export async function loadCharacterDossierWithSnapshot(
     isComplete: Boolean(liveLore),
   });
 }
+
+export async function fetchMangaDetailFromBrowser(options: {
+  anilistId?: number | null;
+  malId?: number | null;
+}): Promise<MangaDetail> {
+  const aniId = options.anilistId && options.anilistId > 0 ? Math.trunc(options.anilistId) : null;
+  const malId = options.malId && options.malId > 0 ? Math.trunc(options.malId) : null;
+  if (!aniId && !malId) {
+    throw new Error('Manga identifier is required.');
+  }
+
+  const cacheKey = `browser_manga_v1:${aniId ?? 0}:${malId ?? 0}`;
+  const cached = getClientCached<MangaDetail>(cacheKey);
+  if (cached) return cached;
+
+  const existing = inflightRequests.get(cacheKey);
+  if (existing) return existing as Promise<MangaDetail>;
+
+  const query = `
+    query MangaDetail($id: Int, $idMal: Int) {
+      Media(id: $id, idMal: $idMal, type: MANGA, isAdult: false) {
+        id
+        idMal
+        format
+        status
+        description(asHtml: false)
+        chapters
+        volumes
+        averageScore
+        popularity
+        favourites
+        genres
+        siteUrl
+        startDate { year }
+        endDate { year }
+        title {
+          english
+          romaji
+          native
+        }
+        coverImage {
+          extraLarge
+          large
+        }
+        bannerImage
+        staff(perPage: 8, sort: RELEVANCE) {
+          edges {
+            role
+            node {
+              name { full }
+            }
+          }
+        }
+      }
+    }
+  `;
+
+  interface RawMangaMedia {
+    id: number;
+    idMal?: number | null;
+    format?: string | null;
+    status?: string | null;
+    description?: string | null;
+    chapters?: number | null;
+    volumes?: number | null;
+    averageScore?: number | null;
+    popularity?: number | null;
+    favourites?: number | null;
+    genres?: string[] | null;
+    siteUrl?: string | null;
+    startDate?: { year?: number | null } | null;
+    endDate?: { year?: number | null } | null;
+    title: { english?: string | null; romaji: string; native?: string | null };
+    coverImage?: { extraLarge?: string | null; large?: string | null } | null;
+    bannerImage?: string | null;
+    staff?: {
+      edges?: Array<{ role?: string | null; node?: { name?: { full?: string | null } } }>;
+    } | null;
+  }
+
+  const promise = (async (): Promise<MangaDetail> => {
+    const data = await queryAniListBrowser<{ Media: RawMangaMedia | null }>(query, {
+      id: aniId ?? undefined,
+      idMal: aniId ? undefined : malId ?? undefined,
+    });
+    const m = data.Media;
+    if (!m) {
+      throw new Error('Manga record not found.');
+    }
+
+    const cleanDesc = (m.description || '')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/?[^>]+>/g, '')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+
+    const authors = (m.staff?.edges ?? [])
+      .map((e) => ({
+        name: e.node?.name?.full?.trim() || '',
+        role: e.role?.trim() || 'Creator',
+      }))
+      .filter((a) => a.name.length > 0)
+      .slice(0, 6);
+
+    const detail: MangaDetail = {
+      id: m.id,
+      idMal: m.idMal ?? null,
+      title: m.title.english?.trim() || m.title.romaji,
+      romajiTitle: m.title.romaji,
+      nativeTitle: m.title.native ?? null,
+      format: m.format ?? null,
+      status: m.status ?? null,
+      description: cleanDesc,
+      chapters: typeof m.chapters === 'number' && m.chapters > 0 ? m.chapters : null,
+      volumes: typeof m.volumes === 'number' && m.volumes > 0 ? m.volumes : null,
+      averageScore: typeof m.averageScore === 'number' && m.averageScore > 0 ? m.averageScore : null,
+      popularity: m.popularity ?? 0,
+      favourites: m.favourites ?? 0,
+      startYear: m.startDate?.year ?? null,
+      endYear: m.endDate?.year ?? null,
+      genres: (m.genres ?? []).slice(0, 8),
+      coverImage: m.coverImage?.extraLarge ?? m.coverImage?.large ?? null,
+      bannerImage: m.bannerImage ?? null,
+      authors,
+      siteUrl: m.siteUrl || `https://anilist.co/manga/${m.id}`,
+      malUrl: m.idMal ? `https://myanimelist.net/manga/${m.idMal}` : null,
+    };
+
+    return setClientCached(cacheKey, detail, 30 * 60 * 1000);
+  })();
+
+  inflightRequests.set(cacheKey, promise);
+  try {
+    return await promise;
+  } finally {
+    inflightRequests.delete(cacheKey);
+  }
+}
+
 
 
 

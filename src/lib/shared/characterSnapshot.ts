@@ -183,6 +183,20 @@ function sanitizeAppearanceList(raw: unknown): CharacterMediaAppearance[] {
   return out;
 }
 
+function sanitizeUrlList(raw: unknown, maxItems = 12): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    const clean = sanitizeUrlValue(item);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
 export function sanitizeCharacterLore(
   raw: unknown,
   fallbackCharacterId: number
@@ -193,12 +207,14 @@ export function sanitizeCharacterLore(
   const qidRaw = stripControlChars(r.qid, 32);
   const qid = /^Q\d+$/.test(qidRaw) ? qidRaw : null;
   const malCharacterId = finiteNumberOrNull(r.malCharacterId, 1, 10_000_000);
+  const malFavorites = finiteNumberOrNull(r.malFavorites, 0, 10_000_000);
 
   return {
     characterId: Math.trunc(charId),
     qid,
     malCharacterId: malCharacterId ? Math.trunc(malCharacterId) : null,
     abilities: sanitizeStringArray(r.abilities, 40, 140),
+    equipment: sanitizeStringArray(r.equipment, 16, 120),
     occupations: sanitizeStringArray(r.occupations, 15, 100),
     affiliations: sanitizeStringArray(r.affiliations, 20, 140),
     ranks: sanitizeStringArray(r.ranks, 15, 100),
@@ -210,8 +226,11 @@ export function sanitizeCharacterLore(
     hairColor: stripControlChars(r.hairColor, 60) || null,
     height: stripControlChars(r.height, 40) || null,
     weight: stripControlChars(r.weight, 40) || null,
+    originPlace: stripControlChars(r.originPlace, 120) || null,
     universe: stripControlChars(r.universe, 140) || null,
     wikipediaTitle: stripControlChars(r.wikipediaTitle, 200) || null,
+    malFavorites: malFavorites !== null ? Math.trunc(malFavorites) : null,
+    galleryImages: sanitizeUrlList(r.galleryImages, 10),
   };
 }
 
@@ -447,6 +466,7 @@ export function mergeCharacterSnapshots(
       qid: next.qid || prev.qid || null,
       malCharacterId: next.malCharacterId ?? prev.malCharacterId ?? null,
       abilities: mergeStringLists(next.abilities, prev.abilities, 40),
+      equipment: mergeStringLists(next.equipment ?? [], prev.equipment ?? [], 16),
       occupations: mergeStringLists(next.occupations, prev.occupations, 15),
       affiliations: mergeStringLists(next.affiliations, prev.affiliations, 20),
       ranks: mergeStringLists(next.ranks, prev.ranks, 15),
@@ -458,8 +478,14 @@ export function mergeCharacterSnapshots(
       hairColor: next.hairColor || prev.hairColor || null,
       height: next.height || prev.height || null,
       weight: next.weight || prev.weight || null,
+      originPlace: next.originPlace || prev.originPlace || null,
       universe: next.universe || prev.universe || null,
       wikipediaTitle: next.wikipediaTitle || prev.wikipediaTitle || null,
+      malFavorites:
+        next.malFavorites !== null && prev.malFavorites !== null
+          ? Math.max(next.malFavorites, prev.malFavorites)
+          : next.malFavorites ?? prev.malFavorites ?? null,
+      galleryImages: mergeStringLists(next.galleryImages ?? [], prev.galleryImages ?? [], 10),
     };
   }
 
@@ -521,6 +547,15 @@ export function shouldCheckCharacterSnapshotFreshness(
 
   if (!snapshot.isComplete || !snapshot.completeness.hasLore) {
     return ageMs >= CHARACTER_INCOMPLETE_RECHECK_INTERVAL_MS;
+  }
+
+  // Upgrade older v1 character snapshots once when equipment/galleryImages aren't indexed yet
+  if (
+    snapshot.lore &&
+    (!Array.isArray((snapshot.lore as unknown as Record<string, unknown>).equipment) ||
+      !Array.isArray((snapshot.lore as unknown as Record<string, unknown>).galleryImages))
+  ) {
+    return true;
   }
 
   return ageMs >= CHARACTER_COMPLETE_RECHECK_INTERVAL_MS;

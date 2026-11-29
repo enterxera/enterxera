@@ -19,6 +19,7 @@
     mergeLocalWatchlistToCloud,
     removeCloudWatchlistEntry,
     subscribeCloudWatchlist,
+    subscribeEpisodeProgress,
     upsertCloudWatchlistEntry,
   } from './lib/communityStore';
   import {
@@ -44,6 +45,7 @@
     AppView,
     CalendarAirType,
     CharacterDetail,
+    EpisodeWatchProgressEntry,
     WatchStatus,
     WatchlistEntry,
   } from './types/anilist';
@@ -113,6 +115,7 @@
   let footerGenre = $state<string | null>(null);
   let globalSearchQuery = $state<string | null>(null);
   let watchlist = $state<WatchlistEntry[]>([]);
+  let episodeProgressMap = $state<Record<string, EpisodeWatchProgressEntry>>({});
   let homeInitialized = false;
   let studiosInitialized = false;
   let calendarInitialized = false;
@@ -531,6 +534,12 @@
     return () => {
       unsub();
     };
+  });
+
+  $effect(() => {
+    return subscribeEpisodeProgress(authStore.user?.uid, (map) => {
+      episodeProgressMap = map;
+    });
   });
 
   let watchlistIds = $derived(new Set(watchlist.map((item) => item.id)));
@@ -1147,6 +1156,7 @@
   <WatchlistDrawer
     open={watchlistOpen}
     entries={watchlist}
+    progressMap={episodeProgressMap}
     onClose={() => (watchlistOpen = false)}
     onSelectAnimeId={openAnimeDetail}
     onUpdateStatus={updateWatchStatusById}

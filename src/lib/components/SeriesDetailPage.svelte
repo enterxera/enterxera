@@ -3,15 +3,19 @@
     ArrowLeft,
     ArrowUpDown,
     Award,
+    BookOpen,
     Bookmark,
     Check,
+    CheckCircle2,
     ChevronDown,
     ChevronLeft,
     ChevronRight,
     ChevronUp,
+    Circle,
     Clock,
     ExternalLink,
     Film,
+    Filter,
     Globe,
     HelpCircle,
     Layers,
@@ -46,14 +50,21 @@
   import AnimeReviewsSection from './AnimeReviewsSection.svelte';
   import CountdownClock from './CountdownClock.svelte';
   import MalBrandLogo from './MalBrandLogo.svelte';
+  import MangaDossierModal from './MangaDossierModal.svelte';
   import WatchOrderSection from './WatchOrderSection.svelte';
   import WhereToWatchSection from './WhereToWatchSection.svelte';
   import YouTubeRegionPlayer from './YouTubeRegionPlayer.svelte';
   import { authStore } from '../stores/authStore.svelte';
-  import { loadCloudSeriesNote, saveCloudSeriesNote } from '../communityStore';
+  import {
+    loadCloudSeriesNote,
+    saveCloudSeriesNote,
+    saveEpisodeWatchProgress,
+    subscribeEpisodeProgress,
+  } from '../communityStore';
   import type {
     AnimeDetail,
     AnimeSummary,
+    EpisodeWatchProgressEntry,
     SeasonEpisodesResponse,
     WatchOrderResponse,
     WatchStatus,
@@ -126,6 +137,19 @@
   let activeEmbedId = $state<string | null>(null);
   let activeEpisodeIndex = $state<number | null>(null);
   let currentSnapshot = $state<AnimePageSnapshot | null>(null);
+  let episodeFilter = $state<'all' | 'canon' | 'filler'>('all');
+  let episodeProgressMap = $state<Record<string, EpisodeWatchProgressEntry>>({});
+  let sourceMangaModalOpen = $state(false);
+  let sourceMangaTarget = $state<{
+    malId?: number | null;
+    title?: string | null;
+  } | null>(null);
+
+  $effect(() => {
+    return subscribeEpisodeProgress(authStore.user?.uid, (map) => {
+      episodeProgressMap = map;
+    });
+  });
 
   const NOTES_STORAGE_KEY = 'enterxera_series_notes_v1';
 
@@ -177,6 +201,9 @@
     showAllThemes = false;
     showAllEpisodes = false;
     episodePage = 0;
+    episodeFilter = 'all';
+    sourceMangaModalOpen = false;
+    sourceMangaTarget = null;
     statusMenuOpen = false;
     seasonMenuOpen = false;
     activeSection = 'detail-overview';
@@ -307,6 +334,14 @@
       .replace(/_/g, ' ')
       .toLowerCase()
       .replace(/\b\w/g, (ch) => ch.toUpperCase());
+  }
+
+  function formatShortAgeRating(raw?: string | null): string | null {
+    if (!raw) return null;
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    const prefix = trimmed.split(' - ')[0]?.trim();
+    return prefix || trimmed;
   }
 
   function parseThemeSongEntry(raw: string, fallbackIndex: number): {
@@ -593,6 +628,7 @@
     activeEpisodeIndex = null;
     showAllEpisodes = false;
     episodePage = 0;
+    episodeFilter = 'all';
     seasonEpisodesError = null;
 
     if (seasonId === detail.id) {
@@ -662,12 +698,44 @@
     return seasonEpisodesData?.episodes ?? [];
   });
 
-  let sortedStreamingEpisodes = $derived.by(() => {
-    const list = activeEpisodesList.map((ep, idx) => ({
+  let trackedSeasonAnimeId = $derived(activeEpisodeSeasonId || detail?.id || animeId);
+
+  let watchedEpisodeSet = $derived(
+    new Set(episodeProgressMap[String(trackedSeasonAnimeId)]?.watchedEpisodes ?? [])
+  );
+
+  let hasFillerMetadata = $derived(
+    activeEpisodesList.some((ep) => Boolean(ep.isFiller || ep.isRecap))
+  );
+
+  let canonEpisodeCount = $derived(
+    activeEpisodesList.filter((ep) => !ep.isFiller && !ep.isRecap).length
+  );
+
+  let fillerEpisodeCount = $derived(
+    activeEpisodesList.filter((ep) => Boolean(ep.isFiller || ep.isRecap)).length
+  );
+
+  let indexedStreamingEpisodes = $derived(
+    activeEpisodesList.map((ep, idx) => ({
       ...ep,
       epNum: idx + 1,
       originalIndex: idx,
-    }));
+    }))
+  );
+
+  let filteredStreamingEpisodes = $derived.by(() => {
+    if (episodeFilter === 'canon') {
+      return indexedStreamingEpisodes.filter((ep) => !ep.isFiller && !ep.isRecap);
+    }
+    if (episodeFilter === 'filler') {
+      return indexedStreamingEpisodes.filter((ep) => Boolean(ep.isFiller || ep.isRecap));
+    }
+    return indexedStreamingEpisodes;
+  });
+
+  let sortedStreamingEpisodes = $derived.by(() => {
+    const list = filteredStreamingEpisodes;
     if (episodeSortAsc) {
       return list;
     }
@@ -770,6 +838,54 @@
       ? detail?.duration ?? null
       : seasonEpisodesData?.duration ?? detail?.duration ?? null
   );
+
+  let totalEpisodeCountForProgress = $derived(
+    displayedSeasonTotal ?? (activeEpisodesList.length > 0 ? activeEpisodesList.length : null)
+  );
+  let watchedEpisodeCount = $derived(watchedEpisodeSet.size);
+  let watchedProgressPct = $derived(
+    totalEpisodeCountForProgress && totalEpisodeCountForProgress > 0
+      ? Math.min(100, Math.round((watchedEpisodeCount / totalEpisodeCountForProgress) * 100))
+      : 0
+  );
+
+  async function toggleEpisodeWatched(epNum: number, e?: MouseEvent) {
+    e?.stopPropagation();
+    e?.preventDefault();
+    if (!trackedSeasonAnimeId) return;
+    const next = new Set(watchedEpisodeSet);
+    if (e?.shiftKey && epNum > 1) {
+      for (let i = 1; i <= epNum; i++) {
+        next.add(i);
+      }
+    } else if (next.has(epNum)) {
+      next.delete(epNum);
+    } else {
+      next.add(epNum);
+    }
+    await saveEpisodeWatchProgress(
+      authStore.user?.uid,
+      trackedSeasonAnimeId,
+      [...next],
+      totalEpisodeCountForProgress
+    );
+  }
+
+  async function markWatchedUpTo(epNum: number, e?: MouseEvent) {
+    e?.stopPropagation();
+    e?.preventDefault();
+    if (!trackedSeasonAnimeId || epNum < 1) return;
+    const next = new Set(watchedEpisodeSet);
+    for (let i = 1; i <= epNum; i++) {
+      next.add(i);
+    }
+    await saveEpisodeWatchProgress(
+      authStore.user?.uid,
+      trackedSeasonAnimeId,
+      [...next],
+      totalEpisodeCountForProgress
+    );
+  }
 
   let titleParts = $derived(
     detail ? splitTitleSeasonPart(detail.title, detail.format, detail.romajiTitle) : null
@@ -1318,6 +1434,16 @@
                     </span>
                   {/if}
 
+                  {#if formatShortAgeRating(detail.ageRating)}
+                    <span class="text-slate-500" aria-hidden="true">·</span>
+                    <span
+                      title={detail.ageRating || undefined}
+                      class="rounded border border-sky-300/25 bg-[#09152E]/85 px-1.5 py-0.5 font-mono text-[11px] font-bold text-slate-100"
+                    >
+                      {formatShortAgeRating(detail.ageRating)}
+                    </span>
+                  {/if}
+
                   <span class="text-slate-500" aria-hidden="true">·</span>
                   <span class="text-xs font-medium text-slate-300/90">Japanese Audio</span>
 
@@ -1693,11 +1819,20 @@
                               href={`https://myanimelist.net/manga/${detail.sourceMaterial.malId}`}
                               target="_blank"
                               rel="noopener noreferrer"
-                              class="inline-flex max-w-full items-center gap-1 text-[#38BDF8] transition-colors hover:text-white"
-                              title={detail.sourceMaterial.title}
+                              onclick={(e) => {
+                                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                                e.preventDefault();
+                                sourceMangaTarget = {
+                                  malId: detail!.sourceMaterial!.malId,
+                                  title: detail!.sourceMaterial!.title,
+                                };
+                                sourceMangaModalOpen = true;
+                              }}
+                              class="inline-flex max-w-full items-center gap-1.5 text-[#38BDF8] transition-colors hover:text-white"
+                              title={`Inspect ${detail.sourceMaterial.title} dossier`}
                             >
+                              <BookOpen class="h-3 w-3 shrink-0" />
                               <span class="truncate">{detail.sourceMaterial.title}</span>
-                              <ExternalLink class="h-3 w-3 shrink-0" />
                             </a>
                           {:else}
                             <span title={detail.sourceMaterial.title}>{detail.sourceMaterial.title}</span>
@@ -1731,7 +1866,35 @@
                   {detail.status.replace(/_/g, ' ')}
                 </dd>
               </div>
+              {#if detail.ageRating}
+                <div>
+                  <dt class="text-xs text-slate-400">Age Rating</dt>
+                  <dd class="mt-1 font-semibold text-white">{detail.ageRating}</dd>
+                </div>
+              {/if}
             </dl>
+
+            {#if detail.externalLinks && detail.externalLinks.length > 0}
+              <div class="mt-6 border-t border-sky-300/15 pt-5">
+                <div class="flex items-center gap-2 text-xs font-bold tracking-wider text-slate-400 uppercase">
+                  <Globe class="h-3.5 w-3.5 text-[#38BDF8]" />
+                  <span>Official &amp; Reference Links</span>
+                </div>
+                <div class="mt-3 flex flex-wrap gap-2">
+                  {#each detail.externalLinks as link (link.url)}
+                    <a
+                      href={link.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="inline-flex items-center gap-1.5 rounded-xl border border-sky-300/15 bg-[#050D22]/85 px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:border-cyan-300/45 hover:bg-[#0D1E42] hover:text-white"
+                    >
+                      <span>{link.site}</span>
+                      <ExternalLink class="h-3 w-3 text-[#38BDF8]" />
+                    </a>
+                  {/each}
+                </div>
+              </div>
+            {/if}
           </div>
 
           <!-- Opening & Ending Theme Songs -->
@@ -2181,15 +2344,77 @@
                 0 Indexed
               {/if}
             </span>
+            {#if watchedEpisodeCount > 0}
+              <span class="inline-flex items-center gap-1.5 font-mono text-xs font-bold text-emerald-300 tabular-nums">
+                <CheckCircle2 class="h-3.5 w-3.5" />
+                <span>
+                  {watchedEpisodeCount}{totalEpisodeCountForProgress ? ` / ${totalEpisodeCountForProgress}` : ''} Watched
+                </span>
+              </span>
+            {/if}
           </div>
           <p class="mt-1 text-xs text-slate-300/70">
             <span class="font-semibold text-slate-200">{displayedSeasonTitle}</span>
             <span class="mx-1.5 text-slate-500">·</span>
             <span>{displayedSourceLabel}</span>
           </p>
+          {#if watchedEpisodeCount > 0 && totalEpisodeCountForProgress}
+            <div class="mt-2.5 flex items-center gap-3">
+              <div class="h-1.5 w-48 max-w-full overflow-hidden rounded-full bg-sky-300/15">
+                <div
+                  class="h-full rounded-full bg-gradient-to-r from-emerald-400 to-[#22D3EE] transition-all duration-300"
+                  style={`width: ${watchedProgressPct}%`}
+                ></div>
+              </div>
+              <span class="font-mono text-[11px] font-semibold text-slate-400 tabular-nums">
+                {watchedProgressPct}%
+              </span>
+            </div>
+          {/if}
         </div>
 
         <div class="flex flex-wrap items-center gap-2.5 sm:gap-3">
+          {#if hasFillerMetadata}
+            <div class="inline-flex items-center rounded-xl border border-sky-300/15 bg-[#08132B]/90 p-1" role="group" aria-label="Filter canon and filler episodes">
+              <Filter class="mx-1.5 h-3.5 w-3.5 text-[#38BDF8]" />
+              <button
+                type="button"
+                onclick={() => {
+                  episodeFilter = 'all';
+                  episodePage = 0;
+                }}
+                class="rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors {episodeFilter === 'all'
+                  ? 'bg-[#2563EB] text-white'
+                  : 'text-slate-300 hover:text-white'}"
+              >
+                All
+              </button>
+              <button
+                type="button"
+                onclick={() => {
+                  episodeFilter = 'canon';
+                  episodePage = 0;
+                }}
+                class="rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors {episodeFilter === 'canon'
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-slate-300 hover:text-white'}"
+              >
+                Canon ({canonEpisodeCount})
+              </button>
+              <button
+                type="button"
+                onclick={() => {
+                  episodeFilter = 'filler';
+                  episodePage = 0;
+                }}
+                class="rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors {episodeFilter === 'filler'
+                  ? 'bg-amber-600 text-white'
+                  : 'text-slate-300 hover:text-white'}"
+              >
+                Filler ({fillerEpisodeCount})
+              </button>
+            </div>
+          {/if}
           {#if activeEpisodeSeasonId !== detail.id}
             <button
               type="button"
@@ -2382,6 +2607,32 @@
             <div class="flex flex-wrap items-center gap-2">
               <button
                 type="button"
+                onclick={(e) => activeEpisodePlayer && toggleEpisodeWatched(activeEpisodePlayer.epNum, e)}
+                class="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-colors {activeEpisodePlayer &&
+                watchedEpisodeSet.has(activeEpisodePlayer.epNum)
+                  ? 'border border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
+                  : 'bg-[#0D1E42] text-slate-200 hover:bg-[#163066] hover:text-white'}"
+              >
+                {#if activeEpisodePlayer && watchedEpisodeSet.has(activeEpisodePlayer.epNum)}
+                  <CheckCircle2 class="h-3.5 w-3.5 text-emerald-300" />
+                  <span>Watched</span>
+                {:else}
+                  <Circle class="h-3.5 w-3.5 text-slate-400" />
+                  <span>Mark Watched</span>
+                {/if}
+              </button>
+              {#if activeEpisodePlayer && activeEpisodePlayer.epNum > 1 && !watchedEpisodeSet.has(activeEpisodePlayer.epNum)}
+                <button
+                  type="button"
+                  onclick={(e) => activeEpisodePlayer && markWatchedUpTo(activeEpisodePlayer.epNum, e)}
+                  class="inline-flex items-center gap-1 rounded-xl bg-[#0D1E42] px-3 py-2 text-xs font-semibold text-[#38BDF8] transition-colors hover:bg-[#163066] hover:text-white"
+                  title={`Mark episodes 1 through ${activeEpisodePlayer.epNum} as watched`}
+                >
+                  <span>Mark 1–{activeEpisodePlayer.epNum}</span>
+                </button>
+              {/if}
+              <button
+                type="button"
                 disabled={!activeEpisodePlayer.hasPrev}
                 onclick={() =>
                   activeEpisodePlayer && playEpisodeInSite(activeEpisodePlayer.index - 1)}
@@ -2520,15 +2771,20 @@
         <div class="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-4">
           {#each orderedStreamingEpisodes as ep (`${activeEpisodeSeasonId}-${ep.epNum}-${ep.title}`)}
             {@const isCurrentlyPlaying = activeEpisodeIndex === ep.originalIndex}
+            {@const isWatched = watchedEpisodeSet.has(ep.epNum)}
             {#if ep.inSiteEmbedUrl}
-              <button
-                type="button"
-                onclick={() => playEpisodeInSite(ep.originalIndex)}
+              <div
                 class="gpu-layer group flex flex-col overflow-hidden rounded-2xl border text-left transition-transform duration-200 ease-out hover:-translate-y-1 {isCurrentlyPlaying
                   ? 'border-emerald-400/70 bg-[#0D2149] shadow-[0_0_28px_rgba(16,185,129,0.2)]'
-                  : 'border-sky-300/15 bg-[#09152E]/85 hover:border-emerald-300/55'}"
+                  : isWatched
+                    ? 'border-emerald-400/35 bg-[#09152E]/75'
+                    : 'border-sky-300/15 bg-[#09152E]/85 hover:border-emerald-300/55'}"
               >
-                <div class="relative aspect-[16/9] w-full overflow-hidden bg-[#040814]">
+                <button
+                  type="button"
+                  onclick={() => playEpisodeInSite(ep.originalIndex)}
+                  class="relative aspect-[16/9] w-full overflow-hidden bg-[#040814] text-left"
+                >
                   {#if ep.thumbnail && !episodeFailedMap[ep.thumbnail]}
                     {@const epThumb = ep.thumbnail}
                     {#if !episodeLoadedMap[epThumb]}
@@ -2545,7 +2801,7 @@
                       loading="lazy"
                       decoding="async"
                       referrerpolicy="no-referrer"
-                      class="h-full w-full object-cover transition-[transform,opacity] duration-300 group-hover:scale-105 {episodeLoadedMap[epThumb] ? 'opacity-100' : 'opacity-0'}"
+                      class="h-full w-full object-cover transition-[transform,opacity] duration-300 group-hover:scale-105 {episodeLoadedMap[epThumb] ? (isWatched ? 'opacity-70' : 'opacity-100') : 'opacity-0'}"
                     />
                   {:else}
                     <div class="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#0F2347] to-[#040814]">
@@ -2555,8 +2811,19 @@
 
                   <div class="absolute inset-0 bg-gradient-to-t from-[#040814]/85 via-transparent to-transparent"></div>
 
-                  <div class="absolute top-2.5 left-2.5 rounded-md bg-emerald-500/90 px-2 py-0.5 font-mono text-[10px] font-bold text-white uppercase shadow">
-                    {isCurrentlyPlaying ? 'Playing' : 'Free · In-Site'}
+                  <div class="absolute top-2.5 left-2.5 flex items-center gap-1.5">
+                    <span class="rounded-md bg-emerald-500/90 px-2 py-0.5 font-mono text-[10px] font-bold text-white uppercase shadow">
+                      {isCurrentlyPlaying ? 'Playing' : 'Free · In-Site'}
+                    </span>
+                    {#if ep.isFiller}
+                      <span class="rounded-md bg-amber-500/90 px-2 py-0.5 font-mono text-[10px] font-bold text-white uppercase shadow">
+                        Filler
+                      </span>
+                    {:else if ep.isRecap}
+                      <span class="rounded-md bg-slate-600/90 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-100 uppercase shadow">
+                        Recap
+                      </span>
+                    {/if}
                   </div>
 
                   <div class="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-150 group-hover:opacity-100">
@@ -2570,7 +2837,7 @@
                       ? `${ep.runtime || displayedSeasonDuration}m`
                       : 'HD'}
                   </div>
-                </div>
+                </button>
 
                 <div class="flex flex-1 flex-col justify-between p-4">
                   <div>
@@ -2578,31 +2845,58 @@
                       <span>{ep.inSiteProvider || ep.site}</span>
                       <span class="font-mono text-slate-400 tabular-nums">E{ep.epNum}</span>
                     </div>
-                    <h3 class="mt-1.5 line-clamp-2 text-sm font-semibold text-white transition-colors group-hover:text-emerald-300">
-                      {ep.title}
-                    </h3>
+                    <button
+                      type="button"
+                      onclick={() => playEpisodeInSite(ep.originalIndex)}
+                      class="mt-1.5 block w-full text-left"
+                    >
+                      <h3 class="line-clamp-2 text-sm font-semibold text-white transition-colors group-hover:text-emerald-300">
+                        {ep.title}
+                      </h3>
+                    </button>
                     {#if ep.overview}
                       <p class="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-slate-300/70">
                         {ep.overview}
                       </p>
                     {/if}
                   </div>
-                  <div class="mt-3 flex items-center justify-between text-[11px] text-slate-400">
-                    <span>Official Free Stream</span>
-                    <span class="inline-flex items-center gap-1 font-semibold text-emerald-300">
+                  <div class="mt-3 flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                    <button
+                      type="button"
+                      onclick={(e) => toggleEpisodeWatched(ep.epNum, e)}
+                      title={isWatched ? 'Mark as unwatched' : `Mark watched (Shift+click to mark 1–${ep.epNum})`}
+                      class="inline-flex items-center gap-1 font-semibold transition-colors {isWatched
+                        ? 'text-emerald-300 hover:text-emerald-200'
+                        : 'text-slate-400 hover:text-white'}"
+                    >
+                      {#if isWatched}
+                        <CheckCircle2 class="h-3.5 w-3.5 text-emerald-400" />
+                        <span>Watched</span>
+                      {:else}
+                        <Circle class="h-3.5 w-3.5" />
+                        <span>Mark</span>
+                      {/if}
+                    </button>
+                    <button
+                      type="button"
+                      onclick={() => playEpisodeInSite(ep.originalIndex)}
+                      class="inline-flex items-center gap-1 font-semibold text-emerald-300 hover:text-white"
+                    >
                       <Play class="h-3 w-3 fill-emerald-300" />
-                      {isCurrentlyPlaying ? 'Now Playing' : 'Play Here'}
-                    </span>
+                      <span>{isCurrentlyPlaying ? 'Now Playing' : 'Play Here'}</span>
+                    </button>
                   </div>
                 </div>
-              </button>
+              </div>
             {:else}
               {@const isGuideOnly = isGuidePlaceholderEpisode(ep)}
               {@const epFallbackSearch = ep.fallbackSearchUrl || buildOfficialYouTubeSearchUrl(displayedSeasonTitle, ep.epNum)}
               <div
-                class="gpu-layer group flex flex-col overflow-hidden rounded-2xl border border-sky-300/15 bg-[#09152E]/85 transition-transform duration-200 ease-out {ep.isUpcoming
-                  ? 'opacity-60 grayscale-[35%] pointer-events-none'
-                  : 'hover:-translate-y-1 hover:border-cyan-300/45'}"
+                class="gpu-layer group flex flex-col overflow-hidden rounded-2xl border bg-[#09152E]/85 transition-transform duration-200 ease-out {ep.isUpcoming
+                  ? 'border-sky-300/15 opacity-60 grayscale-[35%] pointer-events-none'
+                  : isWatched
+                    ? 'border-emerald-400/35 bg-[#09152E]/75 hover:-translate-y-1 hover:border-emerald-300/55'
+                    : 'border-sky-300/15 hover:-translate-y-1 hover:border-cyan-300/45'}"
               >
                 {#if ep.isUpcoming}
                   <div class="relative aspect-[16/9] w-full overflow-hidden bg-[#040814] cursor-not-allowed">
@@ -2632,8 +2926,15 @@
 
                     <div class="absolute inset-0 bg-gradient-to-t from-[#040814]/90 via-[#040814]/40 to-transparent"></div>
 
-                    <div class="absolute top-2.5 left-2.5 rounded-md bg-[#040814]/90 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-400 ring-1 ring-slate-400/30 uppercase shadow">
-                      Upcoming Episode
+                    <div class="absolute top-2.5 left-2.5 flex items-center gap-1.5">
+                      <span class="rounded-md bg-[#040814]/90 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-400 ring-1 ring-slate-400/30 uppercase shadow">
+                        Upcoming Episode
+                      </span>
+                      {#if ep.isFiller}
+                        <span class="rounded-md bg-amber-500/80 px-2 py-0.5 font-mono text-[10px] font-bold text-white uppercase shadow">
+                          Filler
+                        </span>
+                      {/if}
                     </div>
 
                     <div class="absolute right-2.5 bottom-2.5 rounded-md bg-[#040814]/85 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-400 tabular-nums">
@@ -2665,7 +2966,7 @@
                         loading="lazy"
                         decoding="async"
                         referrerpolicy="no-referrer"
-                        class="h-full w-full object-cover transition-[transform,opacity] duration-300 group-hover:scale-105 {episodeLoadedMap[epThumbOut] ? 'opacity-100' : 'opacity-0'}"
+                        class="h-full w-full object-cover transition-[transform,opacity] duration-300 group-hover:scale-105 {episodeLoadedMap[epThumbOut] ? (isWatched ? 'opacity-70' : 'opacity-100') : 'opacity-0'}"
                       />
                     {:else}
                       <div class="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#0F2347] to-[#040814]">
@@ -2674,6 +2975,20 @@
                     {/if}
 
                     <div class="absolute inset-0 bg-gradient-to-t from-[#040814]/85 via-transparent to-transparent"></div>
+
+                    {#if ep.isFiller || ep.isRecap}
+                      <div class="absolute top-2.5 left-2.5 flex items-center gap-1.5">
+                        {#if ep.isFiller}
+                          <span class="rounded-md bg-amber-500/90 px-2 py-0.5 font-mono text-[10px] font-bold text-white uppercase shadow">
+                            Filler
+                          </span>
+                        {:else if ep.isRecap}
+                          <span class="rounded-md bg-slate-600/90 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-100 uppercase shadow">
+                            Recap
+                          </span>
+                        {/if}
+                      </div>
+                    {/if}
 
                     <div class="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-150 group-hover:opacity-100">
                       <span class="flex h-12 w-12 items-center justify-center rounded-full bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white shadow-[0_8px_20px_rgba(14,165,233,0.45)]">
@@ -2717,16 +3032,31 @@
                       </p>
                     {/if}
                   </div>
-                  <div class="mt-3 flex items-center justify-between text-[11px] text-slate-400">
-                    <span class="truncate">
-                      {ep.isUpcoming
-                        ? ep.airingAt
+                  <div class="mt-3 flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                    {#if !ep.isUpcoming}
+                      <button
+                        type="button"
+                        onclick={(e) => toggleEpisodeWatched(ep.epNum, e)}
+                        title={isWatched ? 'Mark as unwatched' : `Mark watched (Shift+click to mark 1–${ep.epNum})`}
+                        class="inline-flex items-center gap-1 font-semibold transition-colors {isWatched
+                          ? 'text-emerald-300 hover:text-emerald-200'
+                          : 'text-slate-400 hover:text-white'}"
+                      >
+                        {#if isWatched}
+                          <CheckCircle2 class="h-3.5 w-3.5 text-emerald-400" />
+                          <span>Watched</span>
+                        {:else}
+                          <Circle class="h-3.5 w-3.5" />
+                          <span>Mark</span>
+                        {/if}
+                      </button>
+                    {:else}
+                      <span class="truncate">
+                        {ep.airingAt
                           ? `Airs ${new Date(ep.airingAt * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: 'numeric' })}`
-                          : 'Scheduled'
-                        : isGuideOnly
-                          ? 'Synopsis Guide'
-                          : 'Official Stream'}
-                    </span>
+                          : 'Scheduled'}
+                      </span>
+                    {/if}
                     <div class="flex items-center gap-2">
                       {#if !isGuideOnly && !ep.isUpcoming}
                         <a
@@ -3105,3 +3435,10 @@
     {/if}
   {/if}
 </div>
+
+<MangaDossierModal
+  open={sourceMangaModalOpen}
+  malId={sourceMangaTarget?.malId ?? null}
+  initialTitle={sourceMangaTarget?.title ?? null}
+  onClose={() => (sourceMangaModalOpen = false)}
+/>

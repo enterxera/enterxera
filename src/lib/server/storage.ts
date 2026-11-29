@@ -1,6 +1,7 @@
 import type {
   AnimeReviewItem,
   CatalogSubmissionItem,
+  EpisodeWatchProgressEntry,
   IndependentAnimeEntry,
   WatchStatus,
   WatchlistEntry,
@@ -38,6 +39,7 @@ interface LocalD1Snapshot {
   mediaAssets: MediaAssetRecord[];
   userWatchlists?: Record<string, WatchlistEntry[]>;
   userNotes?: Record<string, Record<string, string>>;
+  userProgress?: Record<string, Record<string, EpisodeWatchProgressEntry>>;
   seeded?: boolean;
 }
 
@@ -331,6 +333,14 @@ async function ensureD1Schema(db: D1DatabaseLike): Promise<void> {
         user_uid TEXT NOT NULL,
         anime_id INTEGER NOT NULL,
         note_text TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (user_uid, anime_id)
+      )`,
+      `CREATE TABLE IF NOT EXISTS user_episode_progress (
+        user_uid TEXT NOT NULL,
+        anime_id INTEGER NOT NULL,
+        watched_json TEXT NOT NULL DEFAULT '[]',
+        total_episodes INTEGER,
         updated_at TEXT NOT NULL,
         PRIMARY KEY (user_uid, anime_id)
       )`,
@@ -1298,6 +1308,110 @@ export async function upsertUserSeriesNote(
   }
   await writeLocalD1(snap);
   return cleanNote;
+}
+
+function sanitizeEpisodeNumbers(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<number>();
+  for (const v of raw.slice(0, 3500)) {
+    const num = Math.trunc(Number(v));
+    if (Number.isInteger(num) && num >= 1 && num <= 5000) {
+      seen.add(num);
+    }
+  }
+  return [...seen].sort((a, b) => a - b);
+}
+
+export async function listUserEpisodeProgress(
+  env: StorageEnv,
+  userUid: string
+): Promise<Record<string, EpisodeWatchProgressEntry>> {
+  if (!userUid) return {};
+  if (env.DB) {
+    await ensureD1Schema(env.DB);
+    const res = await env.DB.prepare(
+      'SELECT anime_id, watched_json, total_episodes, updated_at FROM user_episode_progress WHERE user_uid = ? LIMIT 600'
+    )
+      .bind(userUid)
+      .all<Record<string, unknown>>();
+    const out: Record<string, EpisodeWatchProgressEntry> = {};
+    for (const row of res.results ?? []) {
+      const animeId = Math.trunc(Number(row.anime_id ?? 0));
+      if (!Number.isInteger(animeId) || animeId <= 0) continue;
+      let watchedEpisodes: number[] = [];
+      try {
+        watchedEpisodes = sanitizeEpisodeNumbers(JSON.parse(String(row.watched_json ?? '[]')));
+      } catch {
+        watchedEpisodes = [];
+      }
+      const totalRaw = Number(row.total_episodes);
+      out[String(animeId)] = {
+        animeId,
+        watchedEpisodes,
+        totalEpisodes: Number.isFinite(totalRaw) && totalRaw > 0 ? Math.trunc(totalRaw) : null,
+        updatedAt: String(row.updated_at ?? new Date().toISOString()),
+      };
+    }
+    return out;
+  }
+
+  const snap = await readLocalD1();
+  return { ...(snap.userProgress?.[userUid] ?? {}) };
+}
+
+export async function upsertUserEpisodeProgress(
+  env: StorageEnv,
+  userUid: string,
+  animeId: number,
+  watchedEpisodesRaw: unknown,
+  totalEpisodesRaw?: unknown
+): Promise<EpisodeWatchProgressEntry | null> {
+  const cleanId = Math.trunc(animeId);
+  if (!userUid || !Number.isInteger(cleanId) || cleanId <= 0) return null;
+
+  const watchedEpisodes = sanitizeEpisodeNumbers(watchedEpisodesRaw);
+  const totalNum = Number(totalEpisodesRaw);
+  const totalEpisodes = Number.isFinite(totalNum) && totalNum > 0 ? Math.trunc(totalNum) : null;
+  const nowIso = new Date().toISOString();
+
+  if (env.DB) {
+    await ensureD1Schema(env.DB);
+    if (watchedEpisodes.length === 0) {
+      await env.DB.prepare('DELETE FROM user_episode_progress WHERE user_uid = ? AND anime_id = ?')
+        .bind(userUid, cleanId)
+        .run();
+      return { animeId: cleanId, watchedEpisodes: [], totalEpisodes, updatedAt: nowIso };
+    }
+    await env.DB.prepare(
+      `INSERT INTO user_episode_progress (user_uid, anime_id, watched_json, total_episodes, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(user_uid, anime_id) DO UPDATE SET
+         watched_json = excluded.watched_json,
+         total_episodes = COALESCE(excluded.total_episodes, user_episode_progress.total_episodes),
+         updated_at = excluded.updated_at`
+    )
+      .bind(userUid, cleanId, JSON.stringify(watchedEpisodes), totalEpisodes, nowIso)
+      .run();
+    return { animeId: cleanId, watchedEpisodes, totalEpisodes, updatedAt: nowIso };
+  }
+
+  const snap = await readLocalD1();
+  if (!snap.userProgress) snap.userProgress = {};
+  if (!snap.userProgress[userUid]) snap.userProgress[userUid] = {};
+  const entry: EpisodeWatchProgressEntry = {
+    animeId: cleanId,
+    watchedEpisodes,
+    totalEpisodes:
+      totalEpisodes ?? snap.userProgress[userUid][String(cleanId)]?.totalEpisodes ?? null,
+    updatedAt: nowIso,
+  };
+  if (watchedEpisodes.length === 0) {
+    delete snap.userProgress[userUid][String(cleanId)];
+  } else {
+    snap.userProgress[userUid][String(cleanId)] = entry;
+  }
+  await writeLocalD1(snap);
+  return entry;
 }
 
 export async function listCatalogMalIds(env: StorageEnv, limit = 150): Promise<number[]> {

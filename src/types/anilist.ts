@@ -71,6 +71,8 @@ export interface StreamingEpisodeItem {
   inSiteEmbedUrl?: string | null;
   inSiteProvider?: string | null;
   fallbackSearchUrl?: string | null;
+  isFiller?: boolean;
+  isRecap?: boolean;
 }
 
 export interface SeasonEpisodesResponse {
@@ -174,6 +176,19 @@ export interface StreamingProviderItem {
   regionalNotice?: string | null;
 }
 
+export interface AnimeExternalLinkItem {
+  site: string;
+  url: string;
+  category: 'official' | 'social' | 'info' | 'streaming';
+}
+
+export interface EpisodeWatchProgressEntry {
+  animeId: number;
+  watchedEpisodes: number[];
+  totalEpisodes: number | null;
+  updatedAt: string;
+}
+
 export interface AnimeDetail extends AnimeSummary {
   tags: Array<{ name: string; rank: number }>;
   trailer: AnimeTrailer | null;
@@ -184,6 +199,8 @@ export interface AnimeDetail extends AnimeSummary {
   streamingProviders?: StreamingProviderItem[];
   recommendations: AnimeSummary[];
   editorialSynopsis?: EditorialSynopsis;
+  ageRating?: string | null;
+  externalLinks?: AnimeExternalLinkItem[];
   themeSongs?: { openings: string[]; endings: string[] } | null;
   sourceMaterial?: {
     source: string | null;
@@ -608,6 +625,7 @@ export interface CharacterLoreEnrichment {
   qid: string | null;
   malCharacterId: number | null;
   abilities: string[];
+  equipment: string[];
   occupations: string[];
   affiliations: string[];
   ranks: string[];
@@ -619,10 +637,33 @@ export interface CharacterLoreEnrichment {
   hairColor: string | null;
   height: string | null;
   weight: string | null;
+  originPlace: string | null;
   universe: string | null;
   wikipediaTitle: string | null;
+  malFavorites: number | null;
+  galleryImages: string[];
 }
 
-
-
-
+export interface MangaDetail {
+  id: number;
+  idMal: number | null;
+  title: string;
+  romajiTitle: string;
+  nativeTitle: string | null;
+  format: string | null;
+  status: string | null;
+  description: string;
+  chapters: number | null;
+  volumes: number | null;
+  averageScore: number | null;
+  popularity: number;
+  favourites: number;
+  startYear: number | null;
+  endYear: number | null;
+  genres: string[];
+  coverImage: string | null;
+  bannerImage: string | null;
+  authors: Array<{ name: string; role: string }>;
+  siteUrl: string;
+  malUrl: string | null;
+}

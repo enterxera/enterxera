@@ -1,4 +1,5 @@
 import type {
+  AnimeExternalLinkItem,
   AnimeScheduleCalendarItem,
   AnimeScheduleCalendarResponse,
   AnimeSummary,
@@ -43,9 +44,11 @@ import {
   getStorageStatus,
   getUserSeriesNote,
   listReviewsForAnime,
+  listUserEpisodeProgress,
   listUserWatchlist,
   mergeUserWatchlistItems,
   upsertReviewInD1,
+  upsertUserEpisodeProgress,
   upsertUserSeriesNote,
   upsertUserWatchlistItem,
 } from './storage';
@@ -1163,6 +1166,8 @@ async function fetchPublicMalStats(
 
 interface JikanThemesAndSourcePayload {
   themeSongs: { openings: string[]; endings: string[] };
+  ageRating: string | null;
+  jikanExternalLinks: Array<{ name: string; url: string }>;
   sourceMaterial: {
     source: string | null;
     title: string | null;
@@ -1174,12 +1179,101 @@ interface JikanThemesAndSourcePayload {
   } | null;
 }
 
+function classifyExternalLinkCategory(
+  siteName: string,
+  url: string,
+  rawType?: string | null
+): AnimeExternalLinkItem['category'] {
+  const typeUpper = (rawType ?? '').toUpperCase();
+  if (typeUpper === 'STREAMING') return 'streaming';
+  const lowSite = siteName.toLowerCase();
+  const lowUrl = url.toLowerCase();
+  if (
+    lowSite.includes('twitter') ||
+    lowSite === 'x' ||
+    lowUrl.includes('twitter.com') ||
+    lowUrl.includes('x.com/') ||
+    lowSite.includes('youtube') ||
+    lowSite.includes('instagram') ||
+    lowSite.includes('tiktok')
+  ) {
+    return 'social';
+  }
+  if (
+    lowSite.includes('official') ||
+    (!lowUrl.includes('wikipedia.org') &&
+      !lowUrl.includes('anidb.net') &&
+      !lowUrl.includes('animenewsnetwork.com') &&
+      !lowUrl.includes('myanimelist.net') &&
+      !lowUrl.includes('anilist.co') &&
+      !lowUrl.includes('fandom.com') &&
+      !lowUrl.includes('syoboi.jp') &&
+      typeUpper !== 'INFO')
+  ) {
+    return 'official';
+  }
+  return 'info';
+}
+
+function mergeAnimeExternalLinks(
+  malId: number,
+  anilistLinks: RawExternalLink[],
+  jikanLinks: Array<{ name: string; url: string }>
+): AnimeExternalLinkItem[] {
+  const out: AnimeExternalLinkItem[] = [];
+  const seenUrls = new Set<string>();
+  const seenLabels = new Set<string>();
+
+  const pushLink = (siteRaw: string, urlRaw: string, rawType?: string | null) => {
+    const url = urlRaw.trim();
+    const site = siteRaw.trim();
+    if (!site || !url) return;
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return;
+    } catch {
+      return;
+    }
+    const normUrl = parsed.toString().replace(/\/+$/, '').toLowerCase();
+    const category = classifyExternalLinkCategory(site, parsed.toString(), rawType);
+    if (category === 'streaming') return; // streaming providers already have dedicated Where to Watch section
+    const labelKey = `${category}:${site.toLowerCase()}`;
+    if (seenUrls.has(normUrl) || (seenLabels.has(labelKey) && site.toLowerCase() !== 'official site')) {
+      return;
+    }
+    seenUrls.add(normUrl);
+    seenLabels.add(labelKey);
+    out.push({
+      site: site === 'Twitter' ? 'X (Twitter)' : site,
+      url: parsed.toString(),
+      category,
+    });
+  };
+
+  for (const l of anilistLinks) {
+    if (l.site && l.url) {
+      pushLink(l.site, l.url, l.type);
+    }
+  }
+  for (const l of jikanLinks) {
+    if (l.name && l.url) {
+      pushLink(l.name, l.url);
+    }
+  }
+  pushLink('MyAnimeList', `https://myanimelist.net/anime/${malId}`, 'INFO');
+
+  const priority = (cat: AnimeExternalLinkItem['category']) =>
+    cat === 'official' ? 0 : cat === 'social' ? 1 : 2;
+  return out.sort((a, b) => priority(a.category) - priority(b.category)).slice(0, 14);
+}
+
 async function fetchJikanThemesAndSource(
   malId: number,
   skipMangaLookup: boolean,
   waitUntil?: (p: Promise<unknown>) => void
 ): Promise<JikanThemesAndSourcePayload> {
-  const cacheKey = `jikan_themes_src_v1:${malId}:${skipMangaLookup ? 'themes' : 'full'}`;
+  const cacheKey = `jikan_themes_src_v2:${malId}:${skipMangaLookup ? 'themes' : 'full'}`;
   const mem = getCached<JikanThemesAndSourcePayload>(cacheKey);
   if (mem) return mem;
 
@@ -1191,6 +1285,8 @@ async function fetchJikanThemesAndSource(
 
   let openings: string[] = [];
   let endings: string[] = [];
+  let ageRating: string | null = null;
+  let jikanExternalLinks: Array<{ name: string; url: string }> = [];
   let sourceMaterial: JikanThemesAndSourcePayload['sourceMaterial'] = null;
   let fetchedAnimeOk = false;
 
@@ -1204,6 +1300,8 @@ async function fetchJikanThemesAndSource(
       const json = (await res.json()) as {
         data?: {
           source?: string | null;
+          rating?: string | null;
+          external?: Array<{ name?: string; url?: string }>;
           theme?: {
             openings?: string[];
             endings?: string[];
@@ -1219,6 +1317,20 @@ async function fetchJikanThemesAndSource(
         };
       };
       const d = json.data;
+      if (d?.rating && typeof d.rating === 'string' && !/^none$/i.test(d.rating.trim())) {
+        ageRating = d.rating.trim();
+      }
+      if (Array.isArray(d?.external)) {
+        jikanExternalLinks = d.external
+          .filter(
+            (e): e is { name: string; url: string } =>
+              typeof e?.name === 'string' &&
+              typeof e?.url === 'string' &&
+              e.name.trim().length > 0 &&
+              /^https?:\/\//i.test(e.url.trim())
+          )
+          .slice(0, 16);
+      }
       if (d?.theme) {
         const cleanThemes = (arr: unknown): string[] =>
           Array.isArray(arr)
@@ -1296,6 +1408,8 @@ async function fetchJikanThemesAndSource(
 
   const result: JikanThemesAndSourcePayload = {
     themeSongs: { openings, endings },
+    ageRating,
+    jikanExternalLinks,
     sourceMaterial,
   };
 
@@ -1305,6 +1419,120 @@ async function fetchJikanThemesAndSource(
     await setEdgeCachedJson(cacheKey, result, 12 * 60 * 60, waitUntil);
   }
   return result;
+}
+
+type EpisodeFlagsRecord = Record<number, { isFiller?: boolean; isRecap?: boolean }>;
+
+async function fetchJikanEpisodeFlags(
+  malId: number,
+  expectedEpisodes: number | null,
+  waitUntil?: (p: Promise<unknown>) => void
+): Promise<EpisodeFlagsRecord> {
+  if (expectedEpisodes !== null && expectedEpisodes <= 1) {
+    return {};
+  }
+
+  const cacheKey = `jikan_ep_flags_v1:${malId}`;
+  const mem = getCached<EpisodeFlagsRecord>(cacheKey);
+  if (mem) return mem;
+
+  const edge = await getEdgeCachedJson<EpisodeFlagsRecord>(cacheKey);
+  if (edge) {
+    setCached(cacheKey, edge, 12 * 60 * 60 * 1000);
+    return edge;
+  }
+
+  const flags: EpisodeFlagsRecord = {};
+  let fetchedOk = false;
+
+  interface JikanEpPage {
+    pagination?: { last_visible_page?: number; has_next_page?: boolean };
+    data?: Array<{ mal_id?: number; filler?: boolean; recap?: boolean }>;
+  }
+
+  const collectPage = (json: JikanEpPage) => {
+    for (const row of json.data ?? []) {
+      const epNum = Math.trunc(Number(row.mal_id));
+      if (!Number.isInteger(epNum) || epNum <= 0) continue;
+      if (row.filler || row.recap) {
+        flags[epNum] = {
+          ...(row.filler ? { isFiller: true } : {}),
+          ...(row.recap ? { isRecap: true } : {}),
+        };
+      }
+    }
+  };
+
+  try {
+    const res1 = await fetch(`https://api.jikan.moe/v4/anime/${malId}/episodes?page=1`, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(3000),
+    });
+    if (res1.ok) {
+      fetchedOk = true;
+      const p1 = (await res1.json()) as JikanEpPage;
+      collectPage(p1);
+
+      const lastPage = Math.min(10, Math.max(1, Number(p1.pagination?.last_visible_page ?? 1)));
+      if (lastPage > 1 && p1.pagination?.has_next_page) {
+        const pageNumbers: number[] = [];
+        for (let p = 2; p <= lastPage; p++) {
+          pageNumbers.push(p);
+        }
+        // Fetch remaining pages gently in batches of 3 to respect Jikan rate limits
+        for (let i = 0; i < pageNumbers.length; i += 3) {
+          const batch = pageNumbers.slice(i, i + 3);
+          const results = await Promise.allSettled(
+            batch.map(async (pageNum) => {
+              const r = await fetch(
+                `https://api.jikan.moe/v4/anime/${malId}/episodes?page=${pageNum}`,
+                {
+                  headers: { Accept: 'application/json' },
+                  signal: AbortSignal.timeout(2600),
+                }
+              );
+              if (!r.ok) return null;
+              return (await r.json()) as JikanEpPage;
+            })
+          );
+          for (const r of results) {
+            if (r.status === 'fulfilled' && r.value) {
+              collectPage(r.value);
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // Non-fatal fallback
+  }
+
+  setCached(cacheKey, flags, fetchedOk ? 12 * 60 * 60 * 1000 : 10 * 60 * 1000);
+  if (fetchedOk) {
+    await setEdgeCachedJson(cacheKey, flags, 12 * 60 * 60, waitUntil);
+  }
+  return flags;
+}
+
+function attachEpisodeFillerFlags(
+  episodes: StreamingEpisodeItem[],
+  flags: EpisodeFlagsRecord
+): StreamingEpisodeItem[] {
+  if (!episodes.length) return episodes;
+  const flagKeys = Object.keys(flags);
+  if (flagKeys.length === 0) return episodes;
+
+  return episodes.map((ep, idx) => {
+    const parsedNum = parseEpisodeNumberFromTitle(ep.title);
+    const epNum = parsedNum !== Number.MAX_SAFE_INTEGER ? parsedNum : idx + 1;
+    const matched = flags[epNum];
+    if (!matched) return ep;
+    return {
+      ...ep,
+      ...(matched.isFiller ? { isFiller: true } : {}),
+      ...(matched.isRecap ? { isRecap: true } : {}),
+    };
+  });
 }
 
 function getCurrentMalSeasonInfo(now = new Date()): {
@@ -3193,6 +3421,7 @@ function emptyCharacterLore(characterId: number): CharacterLoreEnrichment {
     qid: null,
     malCharacterId: null,
     abilities: [],
+    equipment: [],
     occupations: [],
     affiliations: [],
     ranks: [],
@@ -3204,8 +3433,11 @@ function emptyCharacterLore(characterId: number): CharacterLoreEnrichment {
     hairColor: null,
     height: null,
     weight: null,
+    originPlace: null,
     universe: null,
     wikipediaTitle: null,
+    malFavorites: null,
+    galleryImages: [],
   };
 }
 
@@ -3380,6 +3612,7 @@ async function resolveCharacterLoreFromWikidata(
     };
 
     const abilityIds = getIds('P2563', 40);
+    const equipmentIds = getIds('P2283', 16);
     const occIds = getIds('P106', 10);
     const affIds = getIds('P463', 14);
     const rankIds = [...getIds('P410', 6), ...getIds('P39', 6)];
@@ -3389,11 +3622,13 @@ async function resolveCharacterLoreFromWikidata(
     const studentIds = getIds('P802', 8);
     const eyeIds = getIds('P1340', 2);
     const hairIds = getIds('P1884', 2);
+    const originIds = [...getIds('P19', 2), ...getIds('P551', 2)];
     const universeIds = getIds('P1080', 2);
 
     const allLabelIds = [
       ...new Set([
         ...abilityIds,
+        ...equipmentIds,
         ...occIds,
         ...affIds,
         ...rankIds,
@@ -3403,6 +3638,7 @@ async function resolveCharacterLoreFromWikidata(
         ...studentIds,
         ...eyeIds,
         ...hairIds,
+        ...originIds,
         ...universeIds,
       ]),
     ];
@@ -3444,6 +3680,7 @@ async function resolveCharacterLoreFromWikidata(
       .filter((a) => !/\((?:Ultimate Ninja|video game|game)\)/i.test(a) && a.toLowerCase() !== 'fart');
     // Sort shorter/iconic ability names first while preserving meaningful order
     result.abilities = rawAbilities.sort((a, b) => a.length - b.length).slice(0, 32);
+    result.equipment = resolveList(equipmentIds, 14);
     result.occupations = resolveList(occIds, 8).map((s) => normalizeCharacterTraitLabel(s));
     result.affiliations = resolveList(affIds, 12);
     result.ranks = resolveList(rankIds, 8).map((s) => normalizeCharacterTraitLabel(s));
@@ -3456,7 +3693,47 @@ async function resolveCharacterLoreFromWikidata(
     const hairRaw = resolveList(hairIds, 1)[0];
     result.eyeColor = eyeRaw ? normalizeCharacterTraitLabel(eyeRaw, 'eyes?') : null;
     result.hairColor = hairRaw ? normalizeCharacterTraitLabel(hairRaw, 'hair') : null;
+    result.originPlace = resolveList(originIds, 1)[0] ?? null;
     result.universe = resolveList(universeIds, 1)[0] ?? null;
+
+    // Fetch MAL character favorites & official portrait gallery via Jikan when malCharacterId is linked
+    if (result.malCharacterId) {
+      const [charInfoRes, charPicsRes] = await Promise.allSettled([
+        fetch(`https://api.jikan.moe/v4/characters/${result.malCharacterId}`, {
+          headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(2500),
+        }),
+        fetch(`https://api.jikan.moe/v4/characters/${result.malCharacterId}/pictures`, {
+          headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(2500),
+        }),
+      ]);
+
+      if (charInfoRes.status === 'fulfilled' && charInfoRes.value.ok) {
+        const cJson = (await charInfoRes.value.json()) as {
+          data?: { favorites?: number | null };
+        };
+        if (typeof cJson.data?.favorites === 'number' && Number.isFinite(cJson.data.favorites)) {
+          result.malFavorites = Math.max(0, Math.trunc(cJson.data.favorites));
+        }
+      }
+
+      if (charPicsRes.status === 'fulfilled' && charPicsRes.value.ok) {
+        const pJson = (await charPicsRes.value.json()) as {
+          data?: Array<{ jpg?: { image_url?: string | null } }>;
+        };
+        const gallery: string[] = [];
+        const seenImgs = new Set<string>();
+        for (const item of pJson.data ?? []) {
+          const url = item.jpg?.image_url?.trim();
+          if (!url || !/^https?:\/\//i.test(url) || seenImgs.has(url)) continue;
+          seenImgs.add(url);
+          gallery.push(url);
+          if (gallery.length >= 8) break;
+        }
+        result.galleryImages = gallery;
+      }
+    }
 
     return result;
   } catch {
@@ -4905,7 +5182,7 @@ async function handleApiRequestInner(
       const hasTmdbCreds = Boolean(
         env.TMDB_READ_ACCESS_TOKEN?.trim() || env.TMDB_API_KEY?.trim()
       );
-      const detailCacheKey = `enrich_detail_v5:${malId}:${hasTmdbCreds ? 'tmdb' : 'std'}:${body.status ?? ''}:${body.episodes ?? 0}:${body.airedEpisodes ?? 0}:${body.nextAiringEpisode?.episode ?? 0}:${body.streamingEpisodes?.length ?? 0}:${body.externalLinks?.length ?? 0}`;
+      const detailCacheKey = `enrich_detail_v6:${malId}:${hasTmdbCreds ? 'tmdb' : 'std'}:${body.status ?? ''}:${body.episodes ?? 0}:${body.airedEpisodes ?? 0}:${body.nextAiringEpisode?.episode ?? 0}:${body.streamingEpisodes?.length ?? 0}:${body.externalLinks?.length ?? 0}`;
       const memDetail = getCached<Record<string, unknown>>(detailCacheKey);
       if (memDetail) {
         return jsonResponse(memDetail, 200, edgeCacheHeaders(600, 7200, 1800));
@@ -4916,7 +5193,7 @@ async function handleApiRequestInner(
         return jsonResponse(edgeDetail, 200, edgeCacheHeaders(600, 7200, 1800));
       }
 
-      const [enrichment, streamingProviders, awards, jikanExtra] = await Promise.all([
+      const [enrichment, streamingProviders, awards, jikanExtra, episodeFlags] = await Promise.all([
         fetchAniZipEnrichment(
           env,
           malId,
@@ -4945,6 +5222,7 @@ async function handleApiRequestInner(
           waitUntil
         ),
         fetchJikanThemesAndSource(malId, Boolean(body.hasSourceCounts), waitUntil),
+        fetchJikanEpisodeFlags(malId, body.episodes ?? null, waitUntil),
       ]);
 
       const resolvedEpisodes = resolveAccurateEpisodes(
@@ -4973,12 +5251,21 @@ async function handleApiRequestInner(
         });
       });
 
-      const streamingEpisodes: StreamingEpisodeItem[] = attachInSiteEpisodeStreams(
-        resolvedEpisodes.episodes,
-        streamingProviders,
-        body.duration ?? null,
-        body.title,
-        tmdbByNum
+      const streamingEpisodes: StreamingEpisodeItem[] = attachEpisodeFillerFlags(
+        attachInSiteEpisodeStreams(
+          resolvedEpisodes.episodes,
+          streamingProviders,
+          body.duration ?? null,
+          body.title,
+          tmdbByNum
+        ),
+        episodeFlags
+      );
+
+      const externalLinks = mergeAnimeExternalLinks(
+        malId,
+        body.externalLinks ?? [],
+        jikanExtra.jikanExternalLinks
       );
 
       const payload = {
@@ -4989,6 +5276,8 @@ async function handleApiRequestInner(
         streamingProviders,
         streamingEpisodes,
         awards,
+        ageRating: jikanExtra.ageRating,
+        externalLinks,
         themeSongs: jikanExtra.themeSongs,
         sourceMaterial: jikanExtra.sourceMaterial,
       };
@@ -5053,7 +5342,7 @@ async function handleApiRequestInner(
       const hasTmdbCreds = Boolean(
         env.TMDB_READ_ACCESS_TOKEN?.trim() || env.TMDB_API_KEY?.trim()
       );
-      const epsCacheKey = `enrich_episodes_v3:${malId}:${hasTmdbCreds ? 'tmdb' : 'std'}:${body.status ?? ''}:${body.episodes ?? 0}:${body.airedEpisodes ?? 0}:${body.nextAiringEpisode?.episode ?? 0}:${body.streamingEpisodes?.length ?? 0}`;
+      const epsCacheKey = `enrich_episodes_v4:${malId}:${hasTmdbCreds ? 'tmdb' : 'std'}:${body.status ?? ''}:${body.episodes ?? 0}:${body.airedEpisodes ?? 0}:${body.nextAiringEpisode?.episode ?? 0}:${body.streamingEpisodes?.length ?? 0}`;
       const memEps = getCached<SeasonEpisodesResponse>(epsCacheKey);
       if (memEps) {
         return jsonResponse(memEps, 200, edgeCacheHeaders(600, 7200, 1800));
@@ -5064,7 +5353,7 @@ async function handleApiRequestInner(
         return jsonResponse(edgeEps, 200, edgeCacheHeaders(600, 7200, 1800));
       }
 
-      const [enrichment, seasonProviders] = await Promise.all([
+      const [enrichment, seasonProviders, episodeFlags] = await Promise.all([
         fetchAniZipEnrichment(
           env,
           malId,
@@ -5081,6 +5370,7 @@ async function handleApiRequestInner(
           waitUntil
         ),
         resolveStreamingProviders(body.externalLinks ?? []),
+        fetchJikanEpisodeFlags(malId, body.episodes ?? null, waitUntil),
       ]);
 
       const resolved = resolveAccurateEpisodes(
@@ -5109,12 +5399,15 @@ async function handleApiRequestInner(
         });
       });
 
-      const episodesWithInSite = attachInSiteEpisodeStreams(
-        resolved.episodes,
-        seasonProviders,
-        body.duration ?? null,
-        body.title,
-        tmdbByNum
+      const episodesWithInSite = attachEpisodeFillerFlags(
+        attachInSiteEpisodeStreams(
+          resolved.episodes,
+          seasonProviders,
+          body.duration ?? null,
+          body.title,
+          tmdbByNum
+        ),
+        episodeFlags
       );
 
       const payload: SeasonEpisodesResponse = {
@@ -5844,7 +6137,7 @@ async function handleApiRequestInner(
 
     const nameHint = (params.get('name') ?? '').trim();
     const seriesHint = (params.get('series') ?? '').trim();
-    const cacheKey = `char_lore_v1:${characterId}`;
+    const cacheKey = `char_lore_v2:${characterId}`;
     const memHit = getCached<CharacterLoreEnrichment>(cacheKey);
     if (memHit) {
       return jsonResponse(memHit, 200, edgeCacheHeaders(86400, 604800, 86400));
@@ -6317,6 +6610,45 @@ async function handleApiRequestInner(
     const noteText = typeof rawBody.note === 'string' ? rawBody.note : '';
     const savedNote = await upsertUserSeriesNote(env, authUser.uid, animeId, noteText);
     return privateJsonResponse({ ok: true, note: savedNote }, 200, reqOrigin);
+  }
+
+  // GET /api/user/progress, PUT /api/user/progress
+  if (pathname === '/api/user/progress' && request.method === 'GET') {
+    const reqOrigin = request.headers.get('origin');
+    const authUser = await verifyGoogleBearerToken(request, env);
+    if (!authUser || !authUser.emailVerified) {
+      return privateJsonResponse({ error: 'Verified sign-in required.' }, 401, reqOrigin);
+    }
+    const items = await listUserEpisodeProgress(env, authUser.uid);
+    return privateJsonResponse({ items }, 200, reqOrigin);
+  }
+
+  if (pathname === '/api/user/progress' && request.method === 'PUT') {
+    const reqOrigin = request.headers.get('origin');
+    const authUser = await verifyGoogleBearerToken(request, env);
+    if (!authUser || !authUser.emailVerified) {
+      return privateJsonResponse({ error: 'Verified sign-in required.' }, 401, reqOrigin);
+    }
+
+    let rawBody: Record<string, unknown>;
+    try {
+      rawBody = (await request.json()) as Record<string, unknown>;
+    } catch {
+      return privateJsonResponse({ error: 'Invalid JSON payload.' }, 400, reqOrigin);
+    }
+
+    const animeId = Math.trunc(Number(rawBody.animeId));
+    if (!Number.isInteger(animeId) || animeId <= 0) {
+      return privateJsonResponse({ error: 'Valid anime ID required.' }, 400, reqOrigin);
+    }
+    const saved = await upsertUserEpisodeProgress(
+      env,
+      authUser.uid,
+      animeId,
+      rawBody.watchedEpisodes,
+      rawBody.totalEpisodes
+    );
+    return privateJsonResponse({ ok: true, item: saved }, 200, reqOrigin);
   }
 
   // Manual media uploads are discontinued; artwork/stills are sourced from MAL, AniList, and TMDB APIs.

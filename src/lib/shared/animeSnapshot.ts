@@ -255,7 +255,36 @@ function sanitizeStreamingEpisodes(raw: unknown, fallbackUrl: string): Streaming
       isUpcoming: Boolean(ep.isUpcoming),
       inSiteEmbedUrl: sanitizeUrlValue(ep.inSiteEmbedUrl),
       inSiteProvider: stripControlChars(ep.inSiteProvider, 100) || null,
+      ...(ep.isFiller ? { isFiller: true } : {}),
+      ...(ep.isRecap ? { isRecap: true } : {}),
     });
+  }
+  return out;
+}
+
+function sanitizeExternalLinks(
+  raw: unknown
+): NonNullable<AnimeDetail['externalLinks']> {
+  if (!Array.isArray(raw)) return [];
+  const out: NonNullable<AnimeDetail['externalLinks']> = [];
+  const seen = new Set<string>();
+  const ALLOWED_CATS = new Set(['official', 'social', 'info', 'streaming']);
+  for (const item of raw.slice(0, 30)) {
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    const site = stripControlChars(r.site, 80);
+    const url = sanitizeUrlValue(r.url);
+    if (!site || !url) continue;
+    const dedupeKey = url.toLowerCase();
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    const rawCat = stripControlChars(r.category, 24).toLowerCase();
+    const category = (ALLOWED_CATS.has(rawCat) ? rawCat : 'info') as
+      | 'official'
+      | 'social'
+      | 'info'
+      | 'streaming';
+    out.push({ site, url, category });
   }
   return out;
 }
@@ -439,6 +468,11 @@ function sanitizeDetail(raw: unknown, malId: number): AnimeDetail | null {
         }
       : undefined;
 
+  const ageRating = stripControlChars(r.ageRating, 100) || null;
+  const externalLinks = Array.isArray(r.externalLinks)
+    ? sanitizeExternalLinks(r.externalLinks)
+    : undefined;
+
   return {
     ...base,
     id: malId,
@@ -453,6 +487,8 @@ function sanitizeDetail(raw: unknown, malId: number): AnimeDetail | null {
     recommendations,
     themeSongs,
     sourceMaterial,
+    ...(r.ageRating !== undefined ? { ageRating } : {}),
+    ...(externalLinks !== undefined ? { externalLinks } : {}),
     ...(awards !== undefined ? { awards } : {}),
     ...(editorialSynopsis ? { editorialSynopsis } : {}),
   };
@@ -790,6 +826,8 @@ function mergeEpisodesKeepingRicher(
       airingAt: next.airingAt ?? prev.airingAt ?? null,
       inSiteEmbedUrl: next.inSiteEmbedUrl || prev.inSiteEmbedUrl || null,
       inSiteProvider: next.inSiteProvider || prev.inSiteProvider || null,
+      ...(next.isFiller || prev.isFiller ? { isFiller: true } : {}),
+      ...(next.isRecap || prev.isRecap ? { isRecap: true } : {}),
     });
   }
   return merged;
@@ -874,6 +912,25 @@ export function mergeAnimeSnapshots(
         chapters: nextSrc?.chapters ?? prevSrc?.chapters ?? null,
         malId: nextSrc?.malId ?? prevSrc?.malId ?? null,
       };
+    })(),
+    ...(incoming.detail.ageRating || existing.detail.ageRating
+      ? { ageRating: incoming.detail.ageRating || existing.detail.ageRating || null }
+      : existing.detail.ageRating !== undefined || incoming.detail.ageRating !== undefined
+        ? { ageRating: incoming.detail.ageRating ?? existing.detail.ageRating ?? null }
+        : {}),
+    ...(() => {
+      const nextLinks = incoming.detail.externalLinks;
+      const prevLinks = existing.detail.externalLinks;
+      if (Array.isArray(nextLinks) && nextLinks.length > 0) {
+        return { externalLinks: nextLinks };
+      }
+      if (Array.isArray(prevLinks) && prevLinks.length > 0) {
+        return { externalLinks: prevLinks };
+      }
+      if (Array.isArray(nextLinks) || Array.isArray(prevLinks)) {
+        return { externalLinks: nextLinks ?? prevLinks ?? [] };
+      }
+      return {};
     })(),
     ...(mergedAwards !== undefined ? { awards: mergedAwards } : {}),
   };
@@ -962,19 +1019,22 @@ export function shouldCheckSnapshotFreshness(
     return ageMs >= UPCOMING_RECHECK_INTERVAL_MS;
   }
 
-  // Missing watchOrder, backdrop, logo, awards field, themeSongs, sourceMaterial, or stills for episodes -> recheck periodically to pick up daily updates
+  // Missing watchOrder, backdrop, logo, awards field, themeSongs, sourceMaterial, ageRating/externalLinks, or stills for episodes -> recheck periodically to pick up daily updates
   const missingThemeOrSource =
     snapshot.detail.themeSongs === undefined || snapshot.detail.sourceMaterial === undefined;
+  const missingExtendedMeta =
+    snapshot.detail.ageRating === undefined || !Array.isArray(snapshot.detail.externalLinks);
   const missingCoreEnrichment =
     !snapshot.isComplete ||
     !snapshot.completeness.hasWatchOrder ||
     !snapshot.completeness.hasBackdrop ||
     !Array.isArray(snapshot.detail.awards) ||
     missingThemeOrSource ||
+    missingExtendedMeta ||
     (snapshot.completeness.episodeCount > 0 && snapshot.completeness.episodeStillsCount === 0);
 
   if (missingCoreEnrichment) {
-    if (!Array.isArray(snapshot.detail.awards) || missingThemeOrSource) {
+    if (!Array.isArray(snapshot.detail.awards) || missingThemeOrSource || missingExtendedMeta) {
       return true;
     }
     return ageMs >= INCOMPLETE_RECHECK_INTERVAL_MS;

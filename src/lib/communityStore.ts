@@ -4,7 +4,7 @@ import {
   subscribeGoogleToken,
   type GoogleAuthUser,
 } from './googleAuth';
-import type { AnimeReviewItem, WatchlistEntry } from '../types/anilist';
+import type { AnimeReviewItem, EpisodeWatchProgressEntry, WatchlistEntry } from '../types/anilist';
 
 const viteEnv =
   typeof import.meta !== 'undefined'
@@ -17,6 +17,7 @@ export const ADMIN_EMAIL =
 
 const STORAGE_WATCHLIST_PREFIX = 'enterxera_user_watchlist_v1:';
 const STORAGE_NOTES_PREFIX = 'enterxera_user_notes_v1:';
+const STORAGE_PROGRESS_PREFIX = 'enterxera_user_ep_progress_v1:';
 const STORAGE_REVIEWS_KEY = 'enterxera_community_reviews_v1';
 
 const changeBus = typeof window !== 'undefined' ? new EventTarget() : null;
@@ -346,6 +347,174 @@ export async function saveCloudSeriesNote(
       // Local backup remains saved
     }
   }
+}
+
+// --- Episode Watch Progress (Local cache for guest & signed-in + D1 Cloud Sync) ---
+
+function getProgressKey(uid: string): string {
+  return `${STORAGE_PROGRESS_PREFIX}${uid || 'guest'}`;
+}
+
+function normalizeEpNumbers(arr: number[]): number[] {
+  const seen = new Set<number>();
+  for (const n of arr) {
+    const clean = Math.trunc(Number(n));
+    if (Number.isInteger(clean) && clean >= 1 && clean <= 5000) {
+      seen.add(clean);
+    }
+  }
+  return [...seen].sort((a, b) => a - b);
+}
+
+async function pullCloudEpisodeProgress(uid: string, token: string): Promise<void> {
+  if (typeof window === 'undefined' || !uid || uid === 'guest' || !token) return;
+  try {
+    const key = getProgressKey(uid);
+    const guestMap = readJson<Record<string, EpisodeWatchProgressEntry>>(getProgressKey('guest'), {});
+    const localMap = readJson<Record<string, EpisodeWatchProgressEntry>>(key, {});
+    const res = await fetch('/api/user/progress', {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/json',
+      },
+      cache: 'no-store',
+    });
+    if (!res.ok) return;
+    const data = (await res.json()) as { items?: Record<string, EpisodeWatchProgressEntry> };
+    const serverMap = data.items && typeof data.items === 'object' ? data.items : {};
+
+    const merged: Record<string, EpisodeWatchProgressEntry> = { ...serverMap };
+    const pushUpdates: Array<{ animeId: number; watchedEpisodes: number[]; totalEpisodes: number | null }> = [];
+
+    for (const [idStr, localEntry] of [...Object.entries(guestMap), ...Object.entries(localMap)]) {
+      const animeId = Math.trunc(Number(idStr));
+      if (!Number.isInteger(animeId) || animeId <= 0) continue;
+      const serverEntry = merged[idStr];
+      const combinedEps = normalizeEpNumbers([
+        ...(serverEntry?.watchedEpisodes ?? []),
+        ...(localEntry.watchedEpisodes ?? []),
+      ]);
+      if (combinedEps.length > (serverEntry?.watchedEpisodes.length ?? 0)) {
+        const entry: EpisodeWatchProgressEntry = {
+          animeId,
+          watchedEpisodes: combinedEps,
+          totalEpisodes: localEntry.totalEpisodes ?? serverEntry?.totalEpisodes ?? null,
+          updatedAt: new Date().toISOString(),
+        };
+        merged[idStr] = entry;
+        pushUpdates.push({
+          animeId,
+          watchedEpisodes: combinedEps,
+          totalEpisodes: entry.totalEpisodes,
+        });
+      }
+    }
+
+    writeJson(key, merged);
+    notifyChannel(`progress:${uid}`);
+
+    if (pushUpdates.length > 0) {
+      for (const up of pushUpdates.slice(0, 20)) {
+        await fetch('/api/user/progress', {
+          method: 'PUT',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(up),
+        }).catch(() => undefined);
+      }
+    }
+  } catch {
+    // Keep local cache if offline
+  }
+}
+
+export function subscribeEpisodeProgress(
+  uid: string | null | undefined,
+  onData: (progressMap: Record<string, EpisodeWatchProgressEntry>) => void
+): () => void {
+  const effectiveUid = uid || 'guest';
+  const key = getProgressKey(effectiveUid);
+  const unsubChannel = subscribeChannel(`progress:${effectiveUid}`, () => {
+    const map = readJson<Record<string, EpisodeWatchProgressEntry>>(key, {});
+    onData(map);
+  });
+
+  if (effectiveUid !== 'guest') {
+    const existingToken = getGoogleAuthToken();
+    if (existingToken) {
+      void pullCloudEpisodeProgress(effectiveUid, existingToken);
+    }
+    const unsubToken = subscribeGoogleToken((token) => {
+      void pullCloudEpisodeProgress(effectiveUid, token);
+    });
+    return () => {
+      unsubChannel();
+      unsubToken();
+    };
+  }
+
+  return unsubChannel;
+}
+
+export async function saveEpisodeWatchProgress(
+  uid: string | null | undefined,
+  animeId: number,
+  watchedEpisodesRaw: number[],
+  totalEpisodes?: number | null
+): Promise<EpisodeWatchProgressEntry> {
+  const effectiveUid = uid || 'guest';
+  const cleanId = Math.trunc(animeId);
+  const watchedEpisodes = normalizeEpNumbers(watchedEpisodesRaw);
+  const entry: EpisodeWatchProgressEntry = {
+    animeId: cleanId,
+    watchedEpisodes,
+    totalEpisodes:
+      typeof totalEpisodes === 'number' && Number.isFinite(totalEpisodes) && totalEpisodes > 0
+        ? Math.trunc(totalEpisodes)
+        : null,
+    updatedAt: new Date().toISOString(),
+  };
+
+  if (Number.isInteger(cleanId) && cleanId > 0) {
+    const key = getProgressKey(effectiveUid);
+    const map = readJson<Record<string, EpisodeWatchProgressEntry>>(key, {});
+    if (watchedEpisodes.length === 0) {
+      delete map[String(cleanId)];
+    } else {
+      map[String(cleanId)] = {
+        ...entry,
+        totalEpisodes: entry.totalEpisodes ?? map[String(cleanId)]?.totalEpisodes ?? null,
+      };
+    }
+    writeJson(key, map);
+    notifyChannel(`progress:${effectiveUid}`);
+
+    if (effectiveUid !== 'guest') {
+      const token = await getOptionalToken();
+      if (token) {
+        try {
+          await fetch('/api/user/progress', {
+            method: 'PUT',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              animeId: cleanId,
+              watchedEpisodes,
+              totalEpisodes: entry.totalEpisodes,
+            }),
+          });
+        } catch {
+          // Local backup remains saved
+        }
+      }
+    }
+  }
+
+  return entry;
 }
 
 // --- Public Community Reviews (D1 Database via /api/reviews + Local Cache) ---
