@@ -1,3 +1,4 @@
+import cloudflareAdapter from '@sveltejs/adapter-cloudflare';
 import nodeAdapter from '@sveltejs/adapter-node';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
@@ -36,12 +37,14 @@ function __safeSetWindowFetch(fn) {
   };
 }
 
+const isCloudflare = process.env.BUILD_TARGET === 'cloudflare' || process.env.CF_PAGES === '1' || process.env.WORKERS_CI === '1';
+
 export default defineConfig({
   envPrefix: ['VITE_', 'PUBLIC_'],
   plugins: [
     patchSvelteKitFetcher(),
     sveltekit({
-      adapter: nodeAdapter(),
+      adapter: isCloudflare ? cloudflareAdapter() : nodeAdapter(),
       preprocess: vitePreprocess(),
     }),
     tailwindcss(),
