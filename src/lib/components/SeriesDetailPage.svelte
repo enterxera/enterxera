@@ -1470,6 +1470,8 @@
 
         <div
           bind:this={tabsContainer}
+          role="region"
+          aria-label="Series sections"
           onscroll={updateTabsScrollState}
           onwheel={handleTabsWheel}
           onmousedown={handleTabsMouseDown}

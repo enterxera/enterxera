@@ -77,13 +77,12 @@
         });
         if (res.ok) {
           const data = (await res.json()) as GlobalSearchResponse;
-          if (
-            data.needsClientFallback ||
-            (data.source !== 'mal' && data.source !== 'tmdb' && data.items.length === 0)
-          ) {
+          if (Array.isArray(data.items) && data.items.length > 0) {
+            resolvedItems = data.items;
+          } else if (data.needsClientFallback) {
             needsBrowserSearch = true;
           } else {
-            resolvedItems = data.items;
+            resolvedItems = data.items ?? [];
           }
         } else {
           needsBrowserSearch = true;
@@ -126,7 +125,7 @@
     loading = true;
     debounceTimer = setTimeout(() => {
       void runSearch(current);
-    }, 220);
+    }, 150);
 
     return () => clearTimeout(debounceTimer);
   });
@@ -337,11 +336,15 @@
       role="dialog"
       aria-modal="true"
       aria-label="Search anime"
+      tabindex="-1"
       transition:fly={{ y: -8, duration: 150 }}
       onclick={(e) => {
         if (e.target === mobileOverlayEl) {
           closeAll();
         }
+      }}
+      onkeydown={(e) => {
+        if (e.key === 'Escape') closeAll();
       }}
       class="fixed inset-0 z-[95] flex flex-col bg-[#040814]/96 md:hidden"
     >
@@ -350,7 +353,8 @@
           <Search class="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#38BDF8]" />
           <input
             bind:this={mobileInputEl}
-            type="search"
+            type="text"
+            inputmode="search"
             enterkeyhint="search"
             bind:value={query}
             onfocus={() => (dropdownOpen = true)}

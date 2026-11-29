@@ -1,10 +1,27 @@
 <script lang="ts">
-  import { Bookmark, Check, LayoutGrid, List, Play, Search, X } from 'lucide-svelte';
+  import {
+    Bookmark,
+    Check,
+    Film,
+    LayoutGrid,
+    List,
+    Loader2,
+    Play,
+    Search,
+    Star,
+    Tv,
+    X,
+  } from 'lucide-svelte';
+  import { fly } from 'svelte/transition';
   import { reveal } from '../actions/reveal';
   import { fetchCatalogFromBrowser } from '../anilistClient';
   import { watchImg } from '../utils/imgAction';
   import AnimeSkeletonScreen from './AnimeSkeletonScreen.svelte';
-  import type { AnimeSummary } from '../../types/anilist';
+  import type {
+    AnimeSummary,
+    GlobalSearchResponse,
+    GlobalSearchSuggestion,
+  } from '../../types/anilist';
 
   interface Props {
     initialWorks: AnimeSummary[];
@@ -79,6 +96,142 @@
   let errorMsg = $state<string | null>(null);
   let imageErrors = $state<Record<string, boolean>>({});
   let imageLoaded = $state<Record<string, boolean>>({});
+
+  let searchSuggestions = $state<GlobalSearchSuggestion[]>([]);
+  let searchSuggestionsLoading = $state(false);
+  let searchSuggestionsOpen = $state(false);
+  let activeSuggestionIndex = $state(-1);
+  let searchContainerEl = $state<HTMLDivElement | null>(null);
+  let searchInputEl = $state<HTMLInputElement | null>(null);
+  let suggestionImageErrors = $state<Record<string, boolean>>({});
+  let suggestionAbortController: AbortController | null = null;
+  let suggestionDebounceTimer: ReturnType<typeof setTimeout> | undefined;
+
+  async function fetchSearchSuggestions(term: string) {
+    const clean = term.trim();
+    if (clean.length < 2) {
+      suggestionAbortController?.abort();
+      searchSuggestions = [];
+      searchSuggestionsLoading = false;
+      activeSuggestionIndex = -1;
+      return;
+    }
+
+    suggestionAbortController?.abort();
+    const controller = new AbortController();
+    suggestionAbortController = controller;
+
+    searchSuggestionsLoading = true;
+
+    try {
+      const res = await fetch(`/api/search?q=${encodeURIComponent(clean)}`, {
+        signal: controller.signal,
+      });
+      if (res.ok) {
+        const data = (await res.json()) as GlobalSearchResponse;
+        if (!controller.signal.aborted) {
+          searchSuggestions = Array.isArray(data.items) ? data.items : [];
+          activeSuggestionIndex = searchSuggestions.length > 0 ? 0 : -1;
+        }
+      }
+    } catch {
+      if (!controller.signal.aborted) {
+        searchSuggestions = [];
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        searchSuggestionsLoading = false;
+      }
+    }
+  }
+
+  function handleSearchInput(val: string) {
+    searchQuery = val;
+    searchSuggestionsOpen = true;
+    clearTimeout(suggestionDebounceTimer);
+    if (val.trim().length >= 2) {
+      searchSuggestionsLoading = true;
+      suggestionDebounceTimer = setTimeout(() => {
+        void fetchSearchSuggestions(val);
+      }, 160);
+    } else {
+      searchSuggestions = [];
+      searchSuggestionsLoading = false;
+      activeSuggestionIndex = -1;
+    }
+  }
+
+  function handleSearchKeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      searchSuggestionsOpen = false;
+      searchInputEl?.blur();
+      return;
+    }
+
+    if (e.key === 'ArrowDown') {
+      if (searchSuggestions.length === 0) return;
+      e.preventDefault();
+      searchSuggestionsOpen = true;
+      activeSuggestionIndex = (activeSuggestionIndex + 1) % searchSuggestions.length;
+      return;
+    }
+
+    if (e.key === 'ArrowUp') {
+      if (searchSuggestions.length === 0) return;
+      e.preventDefault();
+      searchSuggestionsOpen = true;
+      activeSuggestionIndex =
+        (activeSuggestionIndex - 1 + searchSuggestions.length) % searchSuggestions.length;
+      return;
+    }
+
+    if (e.key === 'Enter') {
+      if (
+        searchSuggestionsOpen &&
+        activeSuggestionIndex >= 0 &&
+        searchSuggestions[activeSuggestionIndex]
+      ) {
+        e.preventDefault();
+        selectSuggestion(searchSuggestions[activeSuggestionIndex]);
+      } else {
+        searchSuggestionsOpen = false;
+      }
+    }
+  }
+
+  function selectSuggestion(item: GlobalSearchSuggestion) {
+    searchSuggestionsOpen = false;
+    searchQuery = item.title;
+    const targetId =
+      item.malId ||
+      (item.id.startsWith('mal:') ? Number(item.id.replace('mal:', '')) : item.anilistId || 0);
+
+    if (targetId) {
+      onSelectAnime({
+        id: targetId,
+        idMal: targetId,
+        anilistId: item.anilistId ?? null,
+        title: item.title,
+        romajiTitle: item.originalTitle || item.title,
+        nativeTitle: null,
+        format: item.mediaType || 'TV',
+        status: 'FINISHED',
+        description: item.overview || '',
+        season: null,
+        seasonYear: item.releaseYear,
+        episodes: null,
+        duration: null,
+        averageScore: item.score ? Math.round(item.score * 10) : null,
+        meanScore: null,
+        genres: [],
+        studios: [],
+        coverImage: item.posterImage || '',
+        bannerImage: null,
+        source: null,
+        isAdult: false,
+      });
+    }
+  }
 
   let spotlightWork = $derived(
     initialWorks.find((w) => w.bannerImage) ?? initialWorks[0]
@@ -156,6 +309,15 @@
     sortBy = 'POPULARITY_DESC';
   }
 </script>
+
+<svelte:window
+  onclick={(e) => {
+    const target = e.target as Node;
+    if (searchContainerEl && !searchContainerEl.contains(target)) {
+      searchSuggestionsOpen = false;
+    }
+  }}
+/>
 
 <section id="browse" use:reveal class="relative py-8 sm:py-12 lg:py-16">
   <div class="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10">
@@ -255,26 +417,152 @@
       </div>
 
       <div class="flex flex-wrap items-center gap-2.5 sm:gap-3">
-        <div class="relative w-full sm:w-72 md:w-80">
+        <div bind:this={searchContainerEl} class="relative w-full sm:w-72 md:w-80">
           <Search
             class="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-sky-300/60"
           />
           <input
+            bind:this={searchInputEl}
             type="text"
-            bind:value={searchQuery}
+            inputmode="search"
+            enterkeyhint="search"
+            value={searchQuery}
+            oninput={(e) => handleSearchInput((e.currentTarget as HTMLInputElement).value)}
+            onfocus={() => {
+              if (searchQuery.trim().length >= 2) searchSuggestionsOpen = true;
+            }}
+            onkeydown={handleSearchKeydown}
             placeholder="Search any anime (e.g. Frieren, One Piece)..."
             aria-label="Search anime catalog"
+            role="combobox"
+            aria-expanded={searchSuggestionsOpen && searchQuery.trim().length >= 2}
+            aria-controls="catalog-search-suggestions"
+            aria-activedescendant={activeSuggestionIndex >= 0 ? `catalog-opt-${activeSuggestionIndex}` : undefined}
             class="w-full rounded-xl border border-sky-300/15 bg-[#0A1428]/90 py-2.5 pr-9 pl-10 text-base text-white md:bg-[#0A1428]/60 md:backdrop-blur-xl placeholder:text-slate-400 focus:border-[#38BDF8] focus:outline-none sm:text-sm"
           />
           {#if searchQuery}
             <button
               type="button"
-              onclick={() => (searchQuery = '')}
+              onclick={() => {
+                searchQuery = '';
+                searchSuggestions = [];
+                searchSuggestionsOpen = false;
+                activeSuggestionIndex = -1;
+                searchInputEl?.focus();
+              }}
               aria-label="Clear search"
               class="absolute top-1/2 right-2.5 -translate-y-1/2 text-slate-400 hover:text-white"
             >
               <X class="h-4 w-4" />
             </button>
+          {/if}
+
+          <!-- Autocomplete / Suggested Search Dropdown -->
+          {#if searchSuggestionsOpen && searchQuery.trim().length >= 2}
+            <div
+              id="catalog-search-suggestions"
+              transition:fly={{ y: -6, duration: 150 }}
+              class="absolute top-full left-0 z-50 mt-2 w-full min-w-[300px] sm:min-w-[360px] md:min-w-[400px] overflow-hidden rounded-2xl border border-sky-300/20 bg-[#071126]/95 shadow-[0_20px_50px_rgba(2,6,23,0.95)] backdrop-blur-xl"
+            >
+              {#if searchSuggestionsLoading && searchSuggestions.length === 0}
+                <div class="flex items-center gap-2.5 px-4 py-5 text-xs text-slate-300">
+                  <Loader2 class="h-4 w-4 animate-spin text-[#38BDF8]" />
+                  <span>Finding matching anime...</span>
+                </div>
+              {:else if searchSuggestions.length === 0}
+                <div class="px-4 py-5 text-center text-xs text-slate-400">
+                  No anime found matching "{searchQuery.trim()}".
+                </div>
+              {:else}
+                <div class="flex items-center justify-between border-b border-sky-300/10 px-3.5 py-2 text-[11px] font-semibold tracking-wider text-sky-400/80 uppercase">
+                  <span>Suggested Titles</span>
+                  {#if searchSuggestionsLoading}
+                    <Loader2 class="h-3 w-3 animate-spin text-[#38BDF8]" />
+                  {:else}
+                    <span class="font-mono text-[10px] text-slate-400">{searchSuggestions.length} found</span>
+                  {/if}
+                </div>
+
+                <ul role="listbox" class="max-h-[360px] divide-y divide-sky-300/10 overflow-y-auto p-1.5 no-scrollbar">
+                  {#each searchSuggestions as item, idx (item.id)}
+                    <li>
+                      <button
+                        id={`catalog-opt-${idx}`}
+                        type="button"
+                        role="option"
+                        aria-selected={idx === activeSuggestionIndex}
+                        onmouseenter={() => (activeSuggestionIndex = idx)}
+                        onclick={() => selectSuggestion(item)}
+                        class="flex w-full items-center gap-3 rounded-xl p-2 text-left transition-colors {idx === activeSuggestionIndex ? 'bg-[#12274F]' : 'hover:bg-[#0D1E40]'}"
+                      >
+                        <div class="h-13 w-9.5 shrink-0 overflow-hidden rounded-lg border border-sky-300/15 bg-[#09152E]">
+                          {#if item.posterImage && !suggestionImageErrors[item.posterImage]}
+                            <img
+                              src={item.posterImage}
+                              alt={item.title}
+                              loading="eager"
+                              decoding="async"
+                              referrerpolicy="no-referrer"
+                              onerror={() => {
+                                if (item.posterImage) suggestionImageErrors[item.posterImage] = true;
+                              }}
+                              class="h-full w-full object-cover"
+                            />
+                          {:else}
+                            <div class="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#1D4ED8]/50 to-[#060E20] text-[#38BDF8]">
+                              {#if item.mediaType === 'MOVIE'}
+                                <Film class="h-3.5 w-3.5" />
+                              {:else}
+                                <Tv class="h-3.5 w-3.5" />
+                              {/if}
+                            </div>
+                          {/if}
+                        </div>
+
+                        <div class="min-w-0 flex-1">
+                          <div class="truncate font-display text-sm font-semibold text-white">
+                            {item.title}
+                          </div>
+                          {#if item.originalTitle && item.originalTitle !== item.title}
+                            <div class="truncate text-[11px] text-slate-400">
+                              {item.originalTitle}
+                            </div>
+                          {/if}
+                          <div class="mt-0.5 flex items-center gap-2 text-[11px] text-slate-400 tabular-nums">
+                            <span class="rounded bg-sky-950/60 px-1.5 py-0.5 border border-sky-400/20 text-[10px] text-sky-300 font-medium">
+                              {item.mediaType === 'MOVIE' ? 'Movie' : 'TV'}
+                            </span>
+                            {#if item.releaseYear}
+                              <span>{item.releaseYear}</span>
+                            {/if}
+                            {#if item.score}
+                              <span aria-hidden="true">·</span>
+                              <span class="inline-flex items-center gap-0.5 font-semibold text-[#38BDF8]">
+                                <Star class="h-3 w-3 fill-[#38BDF8]" />
+                                {item.score}
+                              </span>
+                            {/if}
+                          </div>
+                        </div>
+                      </button>
+                    </li>
+                  {/each}
+                </ul>
+
+                <div class="border-t border-sky-300/10 bg-[#060E20]/90 px-3.5 py-2">
+                  <button
+                    type="button"
+                    onclick={() => {
+                      searchSuggestionsOpen = false;
+                    }}
+                    class="flex w-full items-center justify-between text-xs font-medium text-sky-400 transition-colors hover:text-white"
+                  >
+                    <span>Filter catalog for "{searchQuery.trim()}"</span>
+                    <span class="text-[10px] text-slate-400 font-mono">↵ Enter</span>
+                  </button>
+                </div>
+              {/if}
+            </div>
           {/if}
         </div>
 

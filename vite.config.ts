@@ -36,26 +36,16 @@ function __safeSetWindowFetch(fn) {
   };
 }
 
-export default defineConfig(async () => {
-  const isCloudflareTarget =
-    process.env.BUILD_TARGET === 'cloudflare' ||
-    process.env.WORKERS_CI === '1' ||
-    process.env.CF_PAGES === '1';
-
-  const adapter = isCloudflareTarget
-    ? (await import('@sveltejs/adapter-cloudflare')).default()
-    : nodeAdapter();
-
-  return {
-    envPrefix: ['VITE_', 'PUBLIC_'],
-    plugins: [
-      patchSvelteKitFetcher(),
-      sveltekit({
-        adapter,
-        preprocess: vitePreprocess(),
-      }),
-      tailwindcss(),
-    ],
+export default defineConfig({
+  envPrefix: ['VITE_', 'PUBLIC_'],
+  plugins: [
+    patchSvelteKitFetcher(),
+    sveltekit({
+      adapter: nodeAdapter(),
+      preprocess: vitePreprocess(),
+    }),
+    tailwindcss(),
+  ],
     resolve: {
       alias: {
         '@': path.resolve(import.meta.dirname, '.'),
@@ -68,5 +58,4 @@ export default defineConfig(async () => {
       hmr: process.env.DISABLE_HMR !== 'true',
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
     },
-  };
 });

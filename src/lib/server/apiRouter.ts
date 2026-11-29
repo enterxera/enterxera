@@ -5108,6 +5108,120 @@ async function handleApiRequestInner(
       }
     }
 
+    const anilistCacheKey = `global_search_anilist_v3:${q.toLowerCase()}`;
+    const anilistCached = getCached<GlobalSearchResponse>(anilistCacheKey);
+    if (anilistCached) return jsonResponse(anilistCached);
+
+    const edgeCached = await getEdgeCachedJson<GlobalSearchResponse>(anilistCacheKey);
+    if (edgeCached && edgeCached.items.length > 0) {
+      setCached(anilistCacheKey, edgeCached, 5 * 60 * 1000);
+      return jsonResponse(edgeCached);
+    }
+
+    try {
+      const gqlQuery = `query SearchAnimeSuggestions($q: String) {
+        Page(page: 1, perPage: 8) {
+          media(type: ANIME, isAdult: false, search: $q, sort: SEARCH_MATCH) {
+            id
+            idMal
+            title {
+              romaji
+              english
+              native
+              userPreferred
+            }
+            format
+            status
+            seasonYear
+            averageScore
+            coverImage {
+              large
+              medium
+            }
+            description(asHtml: false)
+          }
+        }
+      }`;
+
+      const res = await fetch(ANILIST_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({ query: gqlQuery, variables: { q } }),
+        signal: AbortSignal.timeout(6500),
+      });
+
+      if (res.ok) {
+        const gqlData = (await res.json()) as {
+          data?: {
+            Page?: {
+              media?: Array<{
+                id: number;
+                idMal?: number | null;
+                title?: {
+                  romaji?: string | null;
+                  english?: string | null;
+                  native?: string | null;
+                  userPreferred?: string | null;
+                };
+                format?: string | null;
+                status?: string | null;
+                seasonYear?: number | null;
+                averageScore?: number | null;
+                coverImage?: { large?: string | null; medium?: string | null };
+                description?: string | null;
+              }>;
+            };
+          };
+        };
+
+        const mediaList = gqlData.data?.Page?.media ?? [];
+        const items: GlobalSearchSuggestion[] = mediaList.map((node) => {
+          const displayTitle =
+            node.title?.english || node.title?.userPreferred || node.title?.romaji || 'Untitled';
+          const originalTitle =
+            node.title?.romaji && node.title.romaji !== displayTitle
+              ? node.title.romaji
+              : node.title?.native && node.title.native !== displayTitle
+                ? node.title.native
+                : null;
+          const malId = node.idMal && node.idMal > 0 ? node.idMal : node.id;
+          const cleanFormat = node.format === 'MOVIE' ? 'MOVIE' : 'TV';
+          const cleanScore =
+            typeof node.averageScore === 'number' && node.averageScore > 0
+              ? Number((node.averageScore / 10).toFixed(1))
+              : null;
+          const cleanOverview = node.description
+            ? node.description.replace(/<[^>]*>/g, '').replace(/[\r\n]+/g, ' ').trim().slice(0, 240)
+            : null;
+
+          return {
+            id: `mal:${malId}`,
+            malId,
+            tmdbId: null,
+            anilistId: node.id,
+            mediaType: cleanFormat,
+            title: displayTitle,
+            originalTitle,
+            releaseYear: node.seasonYear ?? null,
+            posterImage: node.coverImage?.large || node.coverImage?.medium || null,
+            score: cleanScore,
+            overview: cleanOverview,
+            source: 'anilist',
+          };
+        });
+
+        const payload: GlobalSearchResponse = { query: q, source: 'anilist', items };
+        setCached(anilistCacheKey, payload, 5 * 60 * 1000);
+        await setEdgeCachedJson(anilistCacheKey, payload, 10 * 60, waitUntil);
+        return jsonResponse(payload);
+      }
+    } catch {
+      // Fall through to empty if network issue
+    }
+
     const fallback: GlobalSearchResponse = {
       query: q,
       source: 'anilist',
