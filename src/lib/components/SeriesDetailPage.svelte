@@ -606,7 +606,13 @@
       epNum: idx + 1,
       originalIndex: idx,
     }));
-    return episodeSortAsc ? list : [...list].reverse();
+    if (episodeSortAsc) {
+      return list;
+    }
+    // Descending sort (Newest first): Keep released/aired episodes newest-first at top, but pin upcoming/unreleased episodes at the very bottom
+    const aired = list.filter((e) => !e.isUpcoming).reverse();
+    const upcoming = list.filter((e) => e.isUpcoming);
+    return [...aired, ...upcoming];
   });
 
   let isPaginatedEpisodes = $derived(sortedStreamingEpisodes.length > EPISODE_PAGE_SIZE);
@@ -2364,58 +2370,94 @@
               {@const isGuideOnly = isGuidePlaceholderEpisode(ep)}
               {@const epFallbackSearch = ep.fallbackSearchUrl || buildOfficialYouTubeSearchUrl(displayedSeasonTitle, ep.epNum)}
               <div
-                class="gpu-layer group flex flex-col overflow-hidden rounded-2xl border border-sky-300/15 bg-[#09152E]/85 transition-transform duration-200 ease-out hover:-translate-y-1 hover:border-cyan-300/45"
+                class="gpu-layer group flex flex-col overflow-hidden rounded-2xl border border-sky-300/15 bg-[#09152E]/85 transition-transform duration-200 ease-out {ep.isUpcoming
+                  ? 'opacity-60 grayscale-[35%] pointer-events-none'
+                  : 'hover:-translate-y-1 hover:border-cyan-300/45'}"
               >
-                <a
-                  href={ep.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="relative aspect-[16/9] w-full overflow-hidden bg-[#040814]"
-                >
-                  {#if ep.thumbnail && !episodeFailedMap[ep.thumbnail]}
-                    {@const epThumbOut = ep.thumbnail}
-                    {#if !episodeLoadedMap[epThumbOut]}
-                      <div class="exe-shimmer absolute inset-0"></div>
+                {#if ep.isUpcoming}
+                  <div class="relative aspect-[16/9] w-full overflow-hidden bg-[#040814] cursor-not-allowed">
+                    {#if ep.thumbnail && !episodeFailedMap[ep.thumbnail]}
+                      {@const epThumbOut = ep.thumbnail}
+                      {#if !episodeLoadedMap[epThumbOut]}
+                        <div class="exe-shimmer absolute inset-0"></div>
+                      {/if}
+                      <img
+                        use:watchImg={{
+                          src: epThumbOut,
+                          onLoad: () => (episodeLoadedMap[epThumbOut] = true),
+                          onError: () => (episodeFailedMap[epThumbOut] = true),
+                        }}
+                        src={epThumbOut}
+                        alt={ep.title}
+                        loading="lazy"
+                        decoding="async"
+                        referrerpolicy="no-referrer"
+                        class="h-full w-full object-cover opacity-75 {episodeLoadedMap[epThumbOut] ? 'opacity-75' : 'opacity-0'}"
+                      />
+                    {:else}
+                      <div class="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#0F2347] to-[#040814]">
+                        <Film class="h-7 w-7 text-sky-300/30" />
+                      </div>
                     {/if}
-                    <img
-                      use:watchImg={{
-                        src: epThumbOut,
-                        onLoad: () => (episodeLoadedMap[epThumbOut] = true),
-                        onError: () => (episodeFailedMap[epThumbOut] = true),
-                      }}
-                      src={epThumbOut}
-                      alt={ep.title}
-                      loading="lazy"
-                      decoding="async"
-                      referrerpolicy="no-referrer"
-                      class="h-full w-full object-cover transition-[transform,opacity] duration-300 group-hover:scale-105 {episodeLoadedMap[epThumbOut] ? 'opacity-100' : 'opacity-0'}"
-                    />
-                  {:else}
-                    <div class="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#0F2347] to-[#040814]">
-                      <Film class="h-7 w-7 text-sky-300/45" />
+
+                    <div class="absolute inset-0 bg-gradient-to-t from-[#040814]/90 via-[#040814]/40 to-transparent"></div>
+
+                    <div class="absolute top-2.5 left-2.5 rounded-md bg-[#040814]/90 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-400 ring-1 ring-slate-400/30 uppercase shadow">
+                      Upcoming Episode
                     </div>
-                  {/if}
 
-                  <div class="absolute inset-0 bg-gradient-to-t from-[#040814]/85 via-transparent to-transparent"></div>
-
-                  {#if ep.isUpcoming}
-                    <div class="absolute top-2.5 left-2.5 rounded-md bg-[#040814]/90 px-2 py-0.5 font-mono text-[10px] font-bold text-[#22D3EE] ring-1 ring-cyan-400/40 uppercase shadow">
-                      Upcoming
+                    <div class="absolute right-2.5 bottom-2.5 rounded-md bg-[#040814]/85 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-400 tabular-nums">
+                      {ep.runtime || displayedSeasonDuration
+                        ? `${ep.runtime || displayedSeasonDuration}m`
+                        : 'HD'}
                     </div>
-                  {/if}
-
-                  <div class="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-150 group-hover:opacity-100">
-                    <span class="flex h-12 w-12 items-center justify-center rounded-full bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white shadow-[0_8px_20px_rgba(14,165,233,0.45)]">
-                      <Play class="ml-0.5 h-5 w-5 fill-white" />
-                    </span>
                   </div>
+                {:else}
+                  <a
+                    href={ep.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="relative aspect-[16/9] w-full overflow-hidden bg-[#040814]"
+                  >
+                    {#if ep.thumbnail && !episodeFailedMap[ep.thumbnail]}
+                      {@const epThumbOut = ep.thumbnail}
+                      {#if !episodeLoadedMap[epThumbOut]}
+                        <div class="exe-shimmer absolute inset-0"></div>
+                      {/if}
+                      <img
+                        use:watchImg={{
+                          src: epThumbOut,
+                          onLoad: () => (episodeLoadedMap[epThumbOut] = true),
+                          onError: () => (episodeFailedMap[epThumbOut] = true),
+                        }}
+                        src={epThumbOut}
+                        alt={ep.title}
+                        loading="lazy"
+                        decoding="async"
+                        referrerpolicy="no-referrer"
+                        class="h-full w-full object-cover transition-[transform,opacity] duration-300 group-hover:scale-105 {episodeLoadedMap[epThumbOut] ? 'opacity-100' : 'opacity-0'}"
+                      />
+                    {:else}
+                      <div class="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#0F2347] to-[#040814]">
+                        <Film class="h-7 w-7 text-sky-300/45" />
+                      </div>
+                    {/if}
 
-                  <div class="absolute right-2.5 bottom-2.5 rounded-md bg-[#040814]/85 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-200 tabular-nums">
-                    {ep.runtime || displayedSeasonDuration
-                      ? `${ep.runtime || displayedSeasonDuration}m`
-                      : 'HD'}
-                  </div>
-                </a>
+                    <div class="absolute inset-0 bg-gradient-to-t from-[#040814]/85 via-transparent to-transparent"></div>
+
+                    <div class="absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+                      <span class="flex h-12 w-12 items-center justify-center rounded-full bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white shadow-[0_8px_20px_rgba(14,165,233,0.45)]">
+                        <Play class="ml-0.5 h-5 w-5 fill-white" />
+                      </span>
+                    </div>
+
+                    <div class="absolute right-2.5 bottom-2.5 rounded-md bg-[#040814]/85 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-200 tabular-nums">
+                      {ep.runtime || displayedSeasonDuration
+                        ? `${ep.runtime || displayedSeasonDuration}m`
+                        : 'HD'}
+                    </div>
+                  </a>
+                {/if}
 
                 <div class="flex flex-1 flex-col justify-between p-4">
                   <div>
@@ -2423,16 +2465,22 @@
                       <span class="truncate">{ep.site}</span>
                       <span class="shrink-0 font-mono text-slate-400 tabular-nums">E{ep.epNum}</span>
                     </div>
-                    <a
-                      href={ep.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      class="mt-1.5 block"
-                    >
-                      <h3 class="line-clamp-2 text-sm font-semibold text-white transition-colors hover:text-[#38BDF8]">
+                    {#if ep.isUpcoming}
+                      <h3 class="mt-1.5 line-clamp-2 text-sm font-semibold text-slate-400">
                         {ep.title}
                       </h3>
-                    </a>
+                    {:else}
+                      <a
+                        href={ep.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="mt-1.5 block"
+                      >
+                        <h3 class="line-clamp-2 text-sm font-semibold text-white transition-colors hover:text-[#38BDF8]">
+                          {ep.title}
+                        </h3>
+                      </a>
+                    {/if}
                     {#if ep.overview}
                       <p class="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-slate-300/70">
                         {ep.overview}
@@ -2443,7 +2491,7 @@
                     <span class="truncate">
                       {ep.isUpcoming
                         ? ep.airingAt
-                          ? new Date(ep.airingAt * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+                          ? `Airs ${new Date(ep.airingAt * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: 'numeric' })}`
                           : 'Scheduled'
                         : isGuideOnly
                           ? 'Synopsis Guide'
@@ -2462,15 +2510,19 @@
                           <span>Search</span>
                         </a>
                       {/if}
-                      <a
-                        href={ep.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        class="inline-flex items-center gap-1 font-semibold text-[#22D3EE] transition-colors hover:text-white"
-                      >
-                        <span>{isGuideOnly || ep.isUpcoming ? 'Details' : 'Watch'}</span>
-                        <ExternalLink class="h-3 w-3" />
-                      </a>
+                      {#if !ep.isUpcoming}
+                        <a
+                          href={ep.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          class="inline-flex items-center gap-1 font-semibold text-[#22D3EE] transition-colors hover:text-white"
+                        >
+                          <span>{isGuideOnly ? 'Details' : 'Watch'}</span>
+                          <ExternalLink class="h-3 w-3" />
+                        </a>
+                      {:else}
+                        <span class="font-mono text-[10px] text-slate-500 italic">Locked</span>
+                      {/if}
                     </div>
                   </div>
                 </div>
