@@ -4,6 +4,7 @@
   import AnimeCardShelf from './lib/components/AnimeCardShelf.svelte';
   import BrandLogo from './lib/components/BrandLogo.svelte';
   import CatalogSection from './lib/components/CatalogSection.svelte';
+  import CookieConsentBanner from './lib/components/CookieConsentBanner.svelte';
   import HeroSpotlight from './lib/components/HeroSpotlight.svelte';
   import Navbar from './lib/components/Navbar.svelte';
   import NewReleasesSection from './lib/components/NewReleasesSection.svelte';
@@ -934,16 +935,21 @@
                   Contact Us
                 </a>
               </li>
+              <li>
+                <button
+                  type="button"
+                  onclick={() => {
+                    if (typeof window !== 'undefined') {
+                      window.dispatchEvent(new CustomEvent('open-cookie-preferences'));
+                    }
+                  }}
+                  class="transition-colors hover:text-white text-left"
+                >
+                  Cookie Preferences
+                </button>
+              </li>
             </ul>
           </div>
-        </div>
-
-        <!-- Legal & AdSense Licensing Notice -->
-        <div class="mt-2 mb-8 rounded-2xl border border-sky-300/10 bg-[#040A1A]/80 p-4 text-[11px] leading-relaxed text-slate-400">
-          <p>
-            <strong class="font-semibold text-slate-200">Legal Index Disclaimer:</strong>
-            EnterXEra Anime is an editorial index and research catalog for Japanese animation. We do not host or store video files on our infrastructure. All video links direct users to official licensed streaming platforms (such as Crunchyroll, Netflix, Bilibili) or verified YouTube channels (such as Muse Asia and Ani-One). Geographic broadcast availability is strictly determined by individual copyright holders and territorial distribution rights.
-          </p>
         </div>
 
         <!-- Bottom Bar -->
@@ -1004,6 +1010,17 @@
             >
               Contact
             </a>
+            <button
+              type="button"
+              onclick={() => {
+                if (typeof window !== 'undefined') {
+                  window.dispatchEvent(new CustomEvent('open-cookie-preferences'));
+                }
+              }}
+              class="transition-colors hover:text-[#38BDF8]"
+            >
+              Cookies
+            </button>
           </div>
         </div>
       </div>
@@ -1017,4 +1034,6 @@
     onSelectAnimeId={openAnimeDetail}
     onUpdateStatus={updateWatchStatusById}
   />
+
+  <CookieConsentBanner onNavigatePrivacy={() => navigateToView('privacy')} />
 </div>
