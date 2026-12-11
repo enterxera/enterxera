@@ -6447,8 +6447,12 @@ async function handleApiRequestInner(
     if (!Number.isInteger(animeId) || animeId <= 0) {
       return jsonResponse({ items: [] }, 200, { 'Cache-Control': 'no-store' });
     }
-    const items = await listReviewsForAnime(env, animeId);
-    return jsonResponse({ items }, 200, { 'Cache-Control': 'no-store' });
+    try {
+      const items = await listReviewsForAnime(env, animeId);
+      return jsonResponse({ items }, 200, { 'Cache-Control': 'no-store' });
+    } catch {
+      return jsonResponse({ items: [] }, 200, { 'Cache-Control': 'no-store' });
+    }
   }
 
   if (pathname === '/api/reviews' && request.method === 'POST') {

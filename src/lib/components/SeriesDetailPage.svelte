@@ -1761,7 +1761,7 @@
                 </ul>
               {/if}
 
-              {#if detail.description && detail.description !== 'No synopsis available for this title yet.'}
+              {#if detail.description && detail.description !== 'No synopsis available for this title yet.' && detail.description.trim() !== (detail.editorialSynopsis.summary || '').trim()}
                 <div class="mt-4">
                   <button
                     type="button"

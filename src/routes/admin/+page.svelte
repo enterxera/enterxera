@@ -5,20 +5,13 @@
   let { data, form }: { data: PageData; form: ActionData } = $props();
 
   let descValue = $state('');
-  let editorialValue = $state('');
-  let showPreview = $state(false);
 
   $effect(() => {
     descValue = data.anime?.description || '';
-    editorialValue = data.anime?.editorialSummary || '';
   });
 
-  function insertSnippet(target: 'description' | 'editorial', snippet: string) {
-    if (target === 'description') {
-      descValue = descValue ? `${descValue}\n${snippet}` : snippet;
-    } else {
-      editorialValue = editorialValue ? `${editorialValue}\n${snippet}` : snippet;
-    }
+  function insertSnippet(snippet: string) {
+    descValue = descValue ? `${descValue}\n${snippet}` : snippet;
   }
 </script>
 
@@ -250,50 +243,28 @@
               <div class="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                 <label for="description" class="block text-xs font-medium text-slate-300">Synopsis (HTML, Tables, Boxes &amp; Spoilers supported)</label>
                 <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
-                  <button type="button" onclick={() => insertSnippet('description', '<div class="box-info"><strong>Note:</strong> Info text here</div>')} class="rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-sky-300 hover:bg-sky-500/20">+ Info Box</button>
-                  <button type="button" onclick={() => insertSnippet('description', '<div class="box-warn"><strong>Warning:</strong> Important note</div>')} class="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-amber-300 hover:bg-amber-500/20">+ Warn Box</button>
-                  <button type="button" onclick={() => insertSnippet('description', '<table><thead><tr><th>Arc</th><th>Episodes</th></tr></thead><tbody><tr><td>Arc 1</td><td>1 - 12</td></tr></tbody></table>')} class="rounded-md border border-slate-600 bg-slate-800 px-2 py-0.5 text-slate-200 hover:bg-slate-700">+ Table</button>
-                  <button type="button" onclick={() => insertSnippet('description', '||Hidden spoiler text||')} class="rounded-md border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-rose-300 hover:bg-rose-500/20">+ Spoiler</button>
-                  <button type="button" onclick={() => insertSnippet('description', '<details class="spoiler-box"><summary>Spoiler: Click to reveal</summary><p>Spoiler details here...</p></details>')} class="rounded-md border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-rose-300 hover:bg-rose-500/20">+ Spoiler Box</button>
-                  <button type="button" onclick={() => (showPreview = !showPreview)} class="rounded-md bg-sky-500/20 px-2.5 py-0.5 font-semibold text-sky-200 hover:bg-sky-500/30">{showPreview ? 'Hide Preview' : 'Live Preview'}</button>
+                  <button type="button" onclick={() => insertSnippet('<div class="box-info"><strong>Note:</strong> Info text here</div>')} class="rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-sky-300 hover:bg-sky-500/20">+ Info Box</button>
+                  <button type="button" onclick={() => insertSnippet('<div class="box-warn"><strong>Warning:</strong> Important note</div>')} class="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-amber-300 hover:bg-amber-500/20">+ Warn Box</button>
+                  <button type="button" onclick={() => insertSnippet('<table><thead><tr><th>Arc</th><th>Episodes</th></tr></thead><tbody><tr><td>Arc 1</td><td>1 - 12</td></tr></tbody></table>')} class="rounded-md border border-slate-600 bg-slate-800 px-2 py-0.5 text-slate-200 hover:bg-slate-700">+ Table</button>
+                  <button type="button" onclick={() => insertSnippet('||Hidden spoiler text||')} class="rounded-md border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-rose-300 hover:bg-rose-500/20">+ Spoiler</button>
+                  <button type="button" onclick={() => insertSnippet('<details class="spoiler-box"><summary>Spoiler: Click to reveal</summary><p>Spoiler details here...</p></details>')} class="rounded-md border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-rose-300 hover:bg-rose-500/20">+ Spoiler Box</button>
                 </div>
               </div>
               <textarea
                 id="description"
                 name="description"
-                rows="6"
+                rows="7"
                 bind:value={descValue}
                 class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 font-mono text-xs text-white outline-none focus:border-sky-500"
               ></textarea>
-              {#if showPreview}
-                <div class="mt-3 rounded-xl border border-sky-500/25 bg-[#08132B] p-4 text-sm text-slate-200">
-                  <div class="mb-2 text-[10px] font-bold tracking-wider text-sky-400 uppercase">Live Synopsis Preview</div>
+              <div class="mt-3 rounded-xl border border-sky-500/25 bg-[#08132B] p-4 text-sm text-slate-200">
+                <div class="mb-2 text-[10px] font-bold tracking-wider text-sky-400 uppercase">Live Synopsis Preview</div>
+                {#if descValue.trim()}
                   <RichSynopsis content={descValue} />
-                </div>
-              {/if}
-            </div>
-
-            <div>
-              <div class="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-                <label for="editorialSummary" class="block text-xs font-medium text-slate-300">Editorial Synopsis Summary (Optional Override — HTML &amp; Spoilers supported)</label>
-                <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
-                  <button type="button" onclick={() => insertSnippet('editorial', '||Hidden spoiler text||')} class="rounded-md border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-rose-300 hover:bg-rose-500/20">+ Spoiler</button>
-                  <button type="button" onclick={() => insertSnippet('editorial', '<details class="spoiler-box"><summary>Spoiler: Click to reveal</summary><p>Spoiler details here...</p></details>')} class="rounded-md border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-rose-300 hover:bg-rose-500/20">+ Spoiler Box</button>
-                </div>
+                {:else}
+                  <p class="text-xs text-slate-500">Type HTML, boxes, tables, or ||spoilers|| above to preview here...</p>
+                {/if}
               </div>
-              <textarea
-                id="editorialSummary"
-                name="editorialSummary"
-                rows="4"
-                bind:value={editorialValue}
-                class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 font-mono text-xs text-white outline-none focus:border-sky-500"
-              ></textarea>
-              {#if showPreview && editorialValue}
-                <div class="mt-3 rounded-xl border border-sky-500/25 bg-[#08132B] p-4 text-sm text-slate-200">
-                  <div class="mb-2 text-[10px] font-bold tracking-wider text-sky-400 uppercase">Live Editorial Preview</div>
-                  <RichSynopsis content={editorialValue} />
-                </div>
-              {/if}
             </div>
 
             <div class="grid gap-4 sm:grid-cols-2">

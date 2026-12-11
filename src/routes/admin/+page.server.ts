@@ -51,7 +51,6 @@ export interface EditableAnimeForm {
   seasonYear: string;
   episodes: string;
   description: string;
-  editorialSummary: string;
   studios: string;
   genres: string;
   coverImage: string;
@@ -97,8 +96,7 @@ export const load: PageServerLoad = async ({ cookies, url, platform }) => {
           status: String(d.status || 'RELEASING'),
           seasonYear: d.seasonYear ? String(d.seasonYear) : '',
           episodes: d.episodes ? String(d.episodes) : '',
-          description: String(d.description || ''),
-          editorialSummary: String(editorial?.summary || ''),
+          description: String(d.description || editorial?.summary || ''),
           studios: studiosArr.join(', '),
           genres: genresArr.join(', '),
           coverImage: String(d.coverImage || ''),
@@ -146,7 +144,6 @@ export const load: PageServerLoad = async ({ cookies, url, platform }) => {
               seasonYear: m.seasonYear ? String(m.seasonYear) : '',
               episodes: m.episodes ? String(m.episodes) : '',
               description: (m.description || '').replace(/<[^>]+>/g, '').trim(),
-              editorialSummary: '',
               studios: (m.studios?.nodes || []).map((n) => n.name).filter(Boolean).join(', '),
               genres: (m.genres || []).join(', '),
               coverImage: m.coverImage?.extraLarge || m.coverImage?.large || '',
@@ -170,7 +167,6 @@ export const load: PageServerLoad = async ({ cookies, url, platform }) => {
         seasonYear: '',
         episodes: '',
         description: '',
-        editorialSummary: '',
         studios: '',
         genres: '',
         coverImage: '',
@@ -243,7 +239,6 @@ export const actions: Actions = {
     const seasonYearRaw = Number(form.get('seasonYear'));
     const episodesRaw = Number(form.get('episodes'));
     const description = String(form.get('description') || '').trim();
-    const editorialSummary = String(form.get('editorialSummary') || '').trim();
     const studios = String(form.get('studios') || '')
       .split(',')
       .map((s) => s.trim())
@@ -284,15 +279,19 @@ export const actions: Actions = {
       genres,
       ...(coverImage ? { coverImage } : {}),
       ...(bannerImage ? { bannerImage } : {}),
-      ...(editorialSummary
-        ? {
-            editorialSynopsis: {
-              ...((existingDetail.editorialSynopsis as Record<string, unknown>) || {}),
-              summary: editorialSummary,
-              updatedAt: new Date().toISOString(),
-            },
-          }
-        : {}),
+      editorialSynopsis: {
+        ...((existingDetail.editorialSynopsis as Record<string, unknown>) || {}),
+        summary: description,
+        productionBrief: '',
+        generatedBy: 'EnterXEra Editorial',
+        watchOrderGuide:
+          ((existingDetail.editorialSynopsis as Record<string, unknown>)?.watchOrderGuide as string) ||
+          '',
+        highlights: Array.isArray((existingDetail.editorialSynopsis as Record<string, unknown>)?.highlights)
+          ? ((existingDetail.editorialSynopsis as Record<string, unknown>).highlights as string[])
+          : [],
+        updatedAt: new Date().toISOString(),
+      },
       ...(trailerId ? { trailer: { id: trailerId, site: 'youtube' } } : {}),
     };
 
