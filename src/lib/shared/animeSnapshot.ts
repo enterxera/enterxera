@@ -868,8 +868,16 @@ export function mergeAnimeSnapshots(
     }
   }
 
+  const isRichHtml = (s?: string | null) =>
+    /<(html|style|div|section|table|details|h[1-6]|ul|ol|p|blockquote)\b|<!doctype|\|\|/i.test(s || '');
+  const mergedDescription =
+    isRichHtml(existing.detail.description) && !isRichHtml(incoming.detail.description)
+      ? existing.detail.description
+      : incoming.detail.description || existing.detail.description;
+
   const mergedDetail: AnimeDetail = {
     ...incoming.detail,
+    description: mergedDescription,
     titleLogo: incoming.detail.titleLogo || existing.detail.titleLogo || null,
     bannerImage: incoming.detail.bannerImage || existing.detail.bannerImage || null,
     bannerSrcSet: incoming.detail.bannerSrcSet || existing.detail.bannerSrcSet || null,
