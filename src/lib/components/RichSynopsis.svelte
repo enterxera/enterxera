@@ -1,6 +1,7 @@
 <script lang="ts">
   let { content = '', class: className = '' }: { content?: string | null; class?: string } = $props();
 
+  let iframeEl = $state<HTMLIFrameElement | null>(null);
   let iframeHeight = $state(600);
 
   function isFullStyledHtml(raw: string): boolean {
@@ -78,39 +79,58 @@
   let srcdocHtml = $derived(fullMode ? buildFullHtmlSrcdoc(content || '') : '');
   let inlineHtml = $derived(!fullMode ? sanitizeInlineHtml(content || '') : '');
 
-  function handleIframeLoad(e: Event) {
-    const iframe = e.currentTarget as HTMLIFrameElement | null;
+  function syncIframeResize(iframe: HTMLIFrameElement | null) {
     try {
       const doc = iframe?.contentDocument;
-      if (!doc) return;
+      if (!doc || !doc.body) return;
+
       const updateHeight = () => {
+        const bodyRect = doc.body?.getBoundingClientRect().height || 0;
         const h = Math.max(
           doc.body?.scrollHeight || 0,
+          doc.body?.offsetHeight || 0,
           doc.documentElement?.scrollHeight || 0,
+          Math.ceil(bodyRect),
           200
         );
-        iframeHeight = h + 32;
+        iframeHeight = h + 40;
       };
+
       updateHeight();
-      setTimeout(updateHeight, 300);
-      setTimeout(updateHeight, 1000);
+      setTimeout(updateHeight, 150);
+      setTimeout(updateHeight, 500);
+      setTimeout(updateHeight, 1200);
       if (doc.fonts && doc.fonts.ready) {
         doc.fonts.ready.then(updateHeight).catch(() => {});
       }
-      if (typeof ResizeObserver !== 'undefined' && doc.body) {
+      if (typeof ResizeObserver !== 'undefined') {
         const ro = new ResizeObserver(updateHeight);
         ro.observe(doc.body);
       }
 
-      doc.addEventListener('click', (ev) => {
-        const t = ev.target as HTMLElement | null;
-        const sp = t?.closest('.ex-spoiler, .spoiler');
-        if (sp) sp.classList.toggle('revealed');
-        setTimeout(updateHeight, 50);
-      });
+      if (!(doc as unknown as { __exSpoilerBound?: boolean }).__exSpoilerBound) {
+        (doc as unknown as { __exSpoilerBound?: boolean }).__exSpoilerBound = true;
+        doc.addEventListener('click', (ev) => {
+          const t = ev.target as HTMLElement | null;
+          const sp = t?.closest('.ex-spoiler, .spoiler');
+          if (sp) sp.classList.toggle('revealed');
+          setTimeout(updateHeight, 50);
+        });
+      }
     } catch {
       // Ignore cross-origin frame access errors
     }
+  }
+
+  $effect(() => {
+    // Re-sync after SSR hydration even if iframe already loaded before onload attached
+    if (fullMode && iframeEl && srcdocHtml) {
+      syncIframeResize(iframeEl);
+    }
+  });
+
+  function handleIframeLoad(e: Event) {
+    syncIframeResize(e.currentTarget as HTMLIFrameElement | null);
   }
 
   function handleContainerClick(e: MouseEvent) {
@@ -134,11 +154,13 @@
 
 {#if fullMode}
   <iframe
+    bind:this={iframeEl}
     title="Anime Synopsis"
     srcdoc={srcdocHtml}
+    scrolling="no"
     onload={handleIframeLoad}
     style="height: {iframeHeight}px;"
-    class="w-full rounded-2xl border-0 bg-transparent {className}"
+    class="w-full overflow-hidden rounded-2xl border-0 bg-transparent {className}"
   ></iframe>
 {:else}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
