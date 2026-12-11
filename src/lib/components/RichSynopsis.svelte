@@ -33,9 +33,10 @@
       html, body {
         margin: 0 !important;
         padding: 0 !important;
+        height: auto !important;
         min-height: 0 !important;
+        overflow: visible !important;
         background: transparent !important;
-        overflow-x: hidden;
       }
       .ex-spoiler, .spoiler {
         display: inline; padding: 0.1rem 0.4rem; border-radius: 0.35rem;
@@ -85,15 +86,19 @@
       if (!doc || !doc.body) return;
 
       const updateHeight = () => {
+        const firstChildH = doc.body?.firstElementChild?.getBoundingClientRect().height || 0;
+        const lastChildBottom = doc.body?.lastElementChild?.getBoundingClientRect().bottom || 0;
         const bodyRect = doc.body?.getBoundingClientRect().height || 0;
         const h = Math.max(
           doc.body?.scrollHeight || 0,
           doc.body?.offsetHeight || 0,
           doc.documentElement?.scrollHeight || 0,
           Math.ceil(bodyRect),
+          Math.ceil(firstChildH),
+          Math.ceil(lastChildBottom),
           200
         );
-        iframeHeight = h + 40;
+        iframeHeight = h + 48;
       };
 
       updateHeight();
