@@ -72,8 +72,13 @@
     localStorage.setItem(DISMISS_KEY, '1');
   }
 
-  async function enableAiringAlerts() {
+  async function toggleAiringAlerts() {
     if (!('Notification' in window)) return;
+    if (notifEnabled) {
+      notifEnabled = false;
+      localStorage.setItem(NOTIF_ENABLED_KEY, '0');
+      return;
+    }
     const perm = await Notification.requestPermission();
     notifPermission = perm;
     if (perm === 'granted') {
@@ -150,42 +155,49 @@
   }
 </script>
 
-{#if showInstallBanner}
-  <div class="fixed bottom-4 right-4 z-50 flex items-center gap-3 rounded-2xl border border-sky-500/30 bg-[#0b1224]/95 px-4 py-3 text-sm text-slate-100 shadow-2xl backdrop-blur-md">
-    <img
-      src="/assets/aistudio/enterxera_anime_logo_v2_1795659001765_7a258625.jpg"
-      alt="EnterXEra"
-      class="h-9 w-9 rounded-xl object-cover ring-1 ring-white/10"
-    />
-    <div class="flex flex-col">
-      <span class="font-semibold text-white">Install EnterXEra App</span>
-      <span class="text-xs text-slate-400">Fast access & airing alerts</span>
-    </div>
-    <div class="ml-2 flex items-center gap-2">
-      {#if notifPermission === 'default'}
+<div class="fixed bottom-4 right-4 z-50 flex flex-col items-end gap-2">
+  {#if notifPermission !== 'unsupported'}
+    <button
+      type="button"
+      onclick={toggleAiringAlerts}
+      title={notifEnabled ? 'Airing Alerts ON (Click to mute)' : 'Enable Airing Alerts'}
+      class="flex items-center gap-2 rounded-full border px-3.5 py-2 text-xs font-semibold shadow-xl backdrop-blur-md transition {notifEnabled
+        ? 'border-emerald-400/40 bg-emerald-950/90 text-emerald-200 hover:bg-emerald-900/90'
+        : 'border-sky-400/30 bg-[#0b1224]/95 text-sky-200 hover:bg-slate-800'}"
+    >
+      <span>{notifEnabled ? '🔔' : '🔕'}</span>
+      <span>{notifEnabled ? 'Airing Alerts ON' : 'Airing Alerts'}</span>
+    </button>
+  {/if}
+
+  {#if showInstallBanner}
+    <div class="flex items-center gap-3 rounded-2xl border border-sky-500/30 bg-[#0b1224]/95 px-4 py-3 text-sm text-slate-100 shadow-2xl backdrop-blur-md">
+      <img
+        src="/assets/aistudio/enterxera_anime_logo_v2_1795659001765_7a258625.jpg"
+        alt="EnterXEra"
+        class="h-9 w-9 rounded-xl object-cover ring-1 ring-white/10"
+      />
+      <div class="flex flex-col">
+        <span class="font-semibold text-white">Install EnterXEra App</span>
+        <span class="text-xs text-slate-400">Fast access &amp; airing alerts</span>
+      </div>
+      <div class="ml-2 flex items-center gap-2">
         <button
           type="button"
-          onclick={enableAiringAlerts}
-          class="rounded-lg border border-sky-400/30 bg-sky-500/10 px-2.5 py-1.5 text-xs font-medium text-sky-300 transition hover:bg-sky-500/20"
+          onclick={handleInstall}
+          class="rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-sky-400"
         >
-          Alerts
+          Install
         </button>
-      {/if}
-      <button
-        type="button"
-        onclick={handleInstall}
-        class="rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-sky-400"
-      >
-        Install
-      </button>
-      <button
-        type="button"
-        onclick={dismissBanner}
-        aria-label="Dismiss install prompt"
-        class="rounded-lg p-1 text-slate-400 transition hover:bg-white/10 hover:text-white"
-      >
-        ✕
-      </button>
+        <button
+          type="button"
+          onclick={dismissBanner}
+          aria-label="Dismiss install prompt"
+          class="rounded-lg p-1 text-slate-400 transition hover:bg-white/10 hover:text-white"
+        >
+          ✕
+        </button>
+      </div>
     </div>
-  </div>
-{/if}
+  {/if}
+</div>

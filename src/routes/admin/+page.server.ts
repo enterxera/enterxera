@@ -279,19 +279,8 @@ export const actions: Actions = {
       genres,
       ...(coverImage ? { coverImage } : {}),
       ...(bannerImage ? { bannerImage } : {}),
-      editorialSynopsis: {
-        ...((existingDetail.editorialSynopsis as Record<string, unknown>) || {}),
-        summary: description,
-        productionBrief: '',
-        generatedBy: 'EnterXEra Editorial',
-        watchOrderGuide:
-          ((existingDetail.editorialSynopsis as Record<string, unknown>)?.watchOrderGuide as string) ||
-          '',
-        highlights: Array.isArray((existingDetail.editorialSynopsis as Record<string, unknown>)?.highlights)
-          ? ((existingDetail.editorialSynopsis as Record<string, unknown>).highlights as string[])
-          : [],
-        updatedAt: new Date().toISOString(),
-      },
+      // Clear auto-generated editorialSynopsis so custom admin synopsis renders directly
+      editorialSynopsis: null,
       ...(trailerId ? { trailer: { id: trailerId, site: 'youtube' } } : {}),
     };
 

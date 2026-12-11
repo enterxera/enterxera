@@ -1,35 +1,103 @@
 <script lang="ts">
   let { content = '', class: className = '' }: { content?: string | null; class?: string } = $props();
 
-  function sanitizeRichHtml(raw: string): string {
-    if (!raw) return '';
-    let html = String(raw);
+  let iframeHeight = $state(600);
 
-    // Strip dangerous tags and their contents
-    html = html
-      .replace(/<\s*(script|style|iframe|object|embed|form|input|button|textarea|meta|link)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, '')
-      .replace(/<\s*(script|style|iframe|object|embed|form|input|button|textarea|meta|link)[^>]*\/?>/gi, '');
+  function isFullStyledHtml(raw: string): boolean {
+    return /<!doctype\s+html|<html\b|<style\b/i.test(raw);
+  }
 
-    // Strip inline event handlers (onclick=, onerror=, etc.) and javascript: URLs
-    html = html
-      .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-      .replace(/(href|src)\s*=\s*(["'])\s*javascript:[^"']*\2/gi, '$1="#"');
+  function stripScriptsOnly(raw: string): string {
+    return raw
+      .replace(/<\s*script[^>]*>[\s\S]*?<\s*\/\s*script\s*>/gi, '')
+      .replace(/<\s*script[^>]*\/?>/gi, '')
+      .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+  }
 
-    // Convert Discord-style ||spoiler text|| into clickable inline spoiler spans
-    html = html.replace(/\|\|([\s\S]+?)\|\|/g, '<span class="ex-spoiler" role="button" tabindex="0" title="Click to reveal spoiler">$1</span>');
+  function convertSpoilers(html: string): string {
+    return html
+      .replace(
+        /\|\|([\s\S]+?)\|\|/g,
+        '<span class="ex-spoiler" role="button" tabindex="0" title="Click to reveal spoiler">$1</span>'
+      )
+      .replace(
+        /<spoiler>([\s\S]*?)<\/spoiler>/gi,
+        '<span class="ex-spoiler" role="button" tabindex="0" title="Click to reveal spoiler">$1</span>'
+      );
+  }
 
-    // Normalize <spoiler>...</spoiler> custom tag
-    html = html.replace(/<spoiler>([\s\S]*?)<\/spoiler>/gi, '<span class="ex-spoiler" role="button" tabindex="0" title="Click to reveal spoiler">$1</span>');
+  function buildFullHtmlSrcdoc(raw: string): string {
+    let html = convertSpoilers(stripScriptsOnly(raw));
+    const helperStyle = `<style>
+      html, body { margin: 0 !important; overflow-x: hidden; }
+      .ex-spoiler, .spoiler {
+        display: inline; padding: 0.1rem 0.4rem; border-radius: 0.35rem;
+        background: #1e293b; color: transparent; filter: blur(5px);
+        cursor: pointer; user-select: none; transition: all 0.2s ease;
+      }
+      .ex-spoiler.revealed, .spoiler.revealed {
+        filter: none; color: #f8fafc; background: rgba(244, 63, 94, 0.18); user-select: text;
+      }
+      details.spoiler-box {
+        margin: 0.9rem 0; border-radius: 0.85rem;
+        border: 1px solid rgba(244, 63, 94, 0.35); background: rgba(244, 63, 94, 0.08); padding: 0.7rem 1rem;
+      }
+      details.spoiler-box summary { cursor: pointer; font-weight: 700; color: #fda4af; }
+    </style>`;
 
-    // If plain text (no block HTML tags), preserve line breaks cleanly
-    if (!/<(p|div|table|ul|ol|h[1-6]|blockquote|details|br)\b/i.test(html)) {
-      html = html.replace(/\r?\n/g, '<br />');
+    if (/<\/head>/i.test(html)) {
+      html = html.replace(/<\/head>/i, `${helperStyle}</head>`);
+    } else {
+      html = `<!doctype html><html><head><meta charset="utf-8" />${helperStyle}</head><body>${html}</body></html>`;
     }
-
     return html;
   }
 
-  let renderedHtml = $derived(sanitizeRichHtml(content || ''));
+  function sanitizeInlineHtml(raw: string): string {
+    if (!raw) return '';
+    let html = stripScriptsOnly(raw)
+      .replace(/<\s*(iframe|object|embed|form|input|button|textarea|meta|link)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, '')
+      .replace(/<\s*(iframe|object|embed|form|input|button|textarea|meta|link)[^>]*\/?>/gi, '')
+      .replace(/(href|src)\s*=\s*(["'])\s*javascript:[^"']*\2/gi, '$1="#"');
+
+    html = convertSpoilers(html);
+
+    if (!/<(p|div|table|ul|ol|h[1-6]|blockquote|details|br)\b/i.test(html)) {
+      html = html.replace(/\r?\n/g, '<br />');
+    }
+    return html;
+  }
+
+  let fullMode = $derived(isFullStyledHtml(content || ''));
+  let srcdocHtml = $derived(fullMode ? buildFullHtmlSrcdoc(content || '') : '');
+  let inlineHtml = $derived(!fullMode ? sanitizeInlineHtml(content || '') : '');
+
+  function handleIframeLoad(e: Event) {
+    const iframe = e.currentTarget as HTMLIFrameElement | null;
+    try {
+      const doc = iframe?.contentDocument;
+      if (!doc) return;
+      const updateHeight = () => {
+        const h = Math.max(
+          doc.body?.scrollHeight || 0,
+          doc.documentElement?.scrollHeight || 0,
+          200
+        );
+        iframeHeight = h + 16;
+      };
+      updateHeight();
+      setTimeout(updateHeight, 300);
+
+      doc.addEventListener('click', (ev) => {
+        const t = ev.target as HTMLElement | null;
+        const sp = t?.closest('.ex-spoiler, .spoiler');
+        if (sp) sp.classList.toggle('revealed');
+        setTimeout(updateHeight, 50);
+      });
+    } catch {
+      // Ignore cross-origin frame access errors
+    }
+  }
 
   function handleContainerClick(e: MouseEvent) {
     const target = e.target as HTMLElement | null;
@@ -50,14 +118,25 @@
   }
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div
-  class="ex-rich-synopsis {className}"
-  onclick={handleContainerClick}
-  onkeydown={handleContainerKeydown}
->
-  {@html renderedHtml}
-</div>
+{#if fullMode}
+  <iframe
+    title="Anime Synopsis"
+    srcdoc={srcdocHtml}
+    sandbox="allow-same-origin allow-popups"
+    onload={handleIframeLoad}
+    style="height: {iframeHeight}px;"
+    class="w-full rounded-2xl border-0 bg-transparent {className}"
+  ></iframe>
+{:else}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div
+    class="ex-rich-synopsis {className}"
+    onclick={handleContainerClick}
+    onkeydown={handleContainerKeydown}
+  >
+    {@html inlineHtml}
+  </div>
+{/if}
 
 <style>
   .ex-rich-synopsis :global(p) {
@@ -100,8 +179,6 @@
     border-radius: 0 0.75rem 0.75rem 0;
     color: #e2e8f0;
   }
-
-  /* Tables */
   .ex-rich-synopsis :global(table) {
     width: 100%;
     border-collapse: collapse;
@@ -128,8 +205,6 @@
   .ex-rich-synopsis :global(tr:last-child td) {
     border-bottom: none;
   }
-
-  /* Callout Boxes */
   .ex-rich-synopsis :global(.box),
   .ex-rich-synopsis :global(.box-info),
   .ex-rich-synopsis :global(.box-warn),
@@ -150,8 +225,6 @@
     background: rgba(16, 185, 129, 0.1);
     color: #d1fae5;
   }
-
-  /* Inline Spoilers */
   .ex-rich-synopsis :global(.ex-spoiler),
   .ex-rich-synopsis :global(.spoiler) {
     display: inline;
@@ -175,8 +248,6 @@
     background: rgba(244, 63, 94, 0.16);
     user-select: text;
   }
-
-  /* Expandable Spoiler Boxes */
   .ex-rich-synopsis :global(details.spoiler-box),
   .ex-rich-synopsis :global(details) {
     margin: 0.9rem 0;
