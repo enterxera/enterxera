@@ -30,6 +30,10 @@
   } from 'lucide-svelte';
   import { fade, fly } from 'svelte/transition';
   import RichSynopsis from './RichSynopsis.svelte';
+
+  function hasCustomRichSynopsis(text?: string | null): boolean {
+    return /<(html|style|div|section|table|details|h[1-6]|ul|ol|p|blockquote)\b|<!doctype|\|\|/i.test(text || '');
+  }
   import { lockBodyScroll, portal } from '../actions/portal';
   import {
     fetchSeasonEpisodesFromBrowser,
@@ -1716,19 +1720,18 @@
         <!-- Main Editorial Column -->
         <div class="space-y-6 lg:col-span-8">
           <div class="rounded-3xl border border-sky-300/15 bg-[#08132B]/90 p-5 md:bg-[#08132B]/60 md:backdrop-blur-2xl sm:p-8">
-            {@const isCustomRichSynopsis = /<(html|style|div|section|table|details|h[1-6]|ul|ol|p|blockquote)\b|<!doctype|\|\|/i.test(detail.description || '')}
             <div class="flex flex-wrap items-center justify-between gap-2">
               <h2 class="font-display text-lg font-bold tracking-tight text-white">
-                {isCustomRichSynopsis ? 'Synopsis' : 'Editorial Overview & Watch Guide'}
+                {hasCustomRichSynopsis(detail.description) ? 'Synopsis' : 'Editorial Overview & Watch Guide'}
               </h2>
-              {#if detail.editorialSynopsis && !isCustomRichSynopsis}
+              {#if detail.editorialSynopsis && !hasCustomRichSynopsis(detail.description)}
                 <span class="font-mono text-[11px] font-semibold text-[#38BDF8]">
                   {detail.editorialSynopsis.generatedBy}
                 </span>
               {/if}
             </div>
 
-            {#if isCustomRichSynopsis}
+            {#if hasCustomRichSynopsis(detail.description)}
               <div class="mt-3 text-sm leading-[1.8] text-slate-200/85 sm:text-[15px]">
                 <RichSynopsis content={detail.description} />
               </div>
