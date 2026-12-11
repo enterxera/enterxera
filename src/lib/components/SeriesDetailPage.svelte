@@ -1716,18 +1716,23 @@
         <!-- Main Editorial Column -->
         <div class="space-y-6 lg:col-span-8">
           <div class="rounded-3xl border border-sky-300/15 bg-[#08132B]/90 p-5 md:bg-[#08132B]/60 md:backdrop-blur-2xl sm:p-8">
+            {@const isCustomRichSynopsis = /<(html|style|div|section|table|details|h[1-6]|ul|ol|p|blockquote)\b|<!doctype|\|\|/i.test(detail.description || '')}
             <div class="flex flex-wrap items-center justify-between gap-2">
               <h2 class="font-display text-lg font-bold tracking-tight text-white">
-                Editorial Overview &amp; Watch Guide
+                {isCustomRichSynopsis ? 'Synopsis' : 'Editorial Overview & Watch Guide'}
               </h2>
-              {#if detail.editorialSynopsis}
+              {#if detail.editorialSynopsis && !isCustomRichSynopsis}
                 <span class="font-mono text-[11px] font-semibold text-[#38BDF8]">
                   {detail.editorialSynopsis.generatedBy}
                 </span>
               {/if}
             </div>
 
-            {#if detail.editorialSynopsis}
+            {#if isCustomRichSynopsis}
+              <div class="mt-3 text-sm leading-[1.8] text-slate-200/85 sm:text-[15px]">
+                <RichSynopsis content={detail.description} />
+              </div>
+            {:else if detail.editorialSynopsis}
               <div class="mt-3.5 space-y-3.5 text-sm leading-[1.82] text-slate-200/90 sm:text-[15px]">
                 <RichSynopsis content={detail.editorialSynopsis.summary} />
                 {#if detail.editorialSynopsis.productionBrief}

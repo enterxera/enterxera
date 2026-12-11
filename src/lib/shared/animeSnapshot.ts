@@ -151,7 +151,7 @@ function sanitizeSummary(raw: unknown, fallbackId = 0): AnimeSummary | null {
     titleLogo: sanitizeUrlValue(r.titleLogo),
     format: stripControlChars(r.format, 30) || 'TV',
     status: stripControlChars(r.status, 40) || 'UNKNOWN',
-    description: stripControlChars(r.description, 8000),
+    description: stripControlChars(r.description, 60000),
     season: stripControlChars(r.season, 24) || null,
     seasonYear: finiteNumberOrNull(r.seasonYear, 1917, 2100),
     episodes: finiteNumberOrNull(r.episodes, 0, 10000),
