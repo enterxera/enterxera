@@ -47,7 +47,8 @@ export const load: PageServerLoad = async ({ params, url, platform }) => {
     error(404, 'Anime series not found');
   }
 
-  const cacheUrl = `https://edge-cache.enterxera.internal/ssr_mal_anime_seo_v1_${parsedMalId}`;
+  const cacheUrl = `https://edge-cache.enterxera.internal/ssr_mal_anime_seo_v2_${parsedMalId}`;
+  const ogCardUrl = `${url.origin}/og/anime/${parsedMalId}`;
   const edgeCache = (globalThis as unknown as { caches?: { default?: Cache } }).caches?.default;
 
   if (edgeCache) {
@@ -88,7 +89,7 @@ export const load: PageServerLoad = async ({ params, url, platform }) => {
         animeId: parsedMalId,
         title: suffix ? `${d.title} (${suffix}) | EnterXEra Anime` : `${d.title} | EnterXEra Anime`,
         description: cleanDescription(desc, d.title),
-        image: d.bannerImage || d.heroPoster || d.coverImage || null,
+        image: ogCardUrl,
         path: `/anime/${parsedMalId}`,
       };
     }
@@ -131,7 +132,7 @@ export const load: PageServerLoad = async ({ params, url, platform }) => {
           animeId: parsedMalId,
           title: suffix ? `${titleText} (${suffix}) | EnterXEra Anime` : `${titleText} | EnterXEra Anime`,
           description: cleanDescription(node.synopsis, titleText),
-          image: node.main_picture?.large || node.main_picture?.medium || null,
+          image: ogCardUrl,
           path: `/anime/${parsedMalId}`,
         };
       }
@@ -179,7 +180,7 @@ export const load: PageServerLoad = async ({ params, url, platform }) => {
             animeId: parsedMalId,
             title: suffix ? `${titleText} (${suffix}) | EnterXEra Anime` : `${titleText} | EnterXEra Anime`,
             description: cleanDescription(media.description, titleText),
-            image: media.bannerImage || media.coverImage?.extraLarge || media.coverImage?.large || null,
+            image: ogCardUrl,
             path: `/anime/${parsedMalId}`,
           };
         }

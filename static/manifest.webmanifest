@@ -1,0 +1,26 @@
+{
+  "name": "EnterXEra Anime",
+  "short_name": "EnterXEra",
+  "description": "Curated anime metadata archive, seasonal broadcast index, and studio dossier platform.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#040814",
+  "theme_color": "#040814",
+  "categories": ["entertainment", "books"],
+  "icons": [
+    {
+      "src": "/assets/aistudio/enterxera_anime_logo_v2_1795659001765_7a258625.jpg",
+      "sizes": "192x192",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/assets/aistudio/enterxera_anime_logo_v2_1795659001765_7a258625.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -4,6 +4,7 @@
   import { setRuntimeSnapshotConfig } from '../lib/anilistClient';
   import type { SnapshotPublicConfig } from '../lib/shared/animeSnapshot';
   import AuthModal from '../lib/components/AuthModal.svelte';
+  import PwaManager from '../lib/components/PwaManager.svelte';
   import '../index.css';
 
   let {
@@ -30,3 +31,4 @@
 
 {@render children()}
 <AuthModal />
+<PwaManager />
