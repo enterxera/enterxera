@@ -83,10 +83,18 @@
           doc.documentElement?.scrollHeight || 0,
           200
         );
-        iframeHeight = h + 16;
+        iframeHeight = h + 32;
       };
       updateHeight();
       setTimeout(updateHeight, 300);
+      setTimeout(updateHeight, 1000);
+      if (doc.fonts && doc.fonts.ready) {
+        doc.fonts.ready.then(updateHeight).catch(() => {});
+      }
+      if (typeof ResizeObserver !== 'undefined' && doc.body) {
+        const ro = new ResizeObserver(updateHeight);
+        ro.observe(doc.body);
+      }
 
       doc.addEventListener('click', (ev) => {
         const t = ev.target as HTMLElement | null;
@@ -122,7 +130,6 @@
   <iframe
     title="Anime Synopsis"
     srcdoc={srcdocHtml}
-    sandbox="allow-same-origin allow-popups allow-scripts"
     onload={handleIframeLoad}
     style="height: {iframeHeight}px;"
     class="w-full rounded-2xl border-0 bg-transparent {className}"
