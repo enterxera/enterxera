@@ -29,6 +29,7 @@
     X,
   } from 'lucide-svelte';
   import { fade, fly } from 'svelte/transition';
+  import RichSynopsis from './RichSynopsis.svelte';
   import { lockBodyScroll, portal } from '../actions/portal';
   import {
     fetchSeasonEpisodesFromBrowser,
@@ -1728,8 +1729,10 @@
 
             {#if detail.editorialSynopsis}
               <div class="mt-3.5 space-y-3.5 text-sm leading-[1.82] text-slate-200/90 sm:text-[15px]">
-                <p>{detail.editorialSynopsis.summary}</p>
-                <p>{detail.editorialSynopsis.productionBrief}</p>
+                <RichSynopsis content={detail.editorialSynopsis.summary} />
+                {#if detail.editorialSynopsis.productionBrief}
+                  <p>{detail.editorialSynopsis.productionBrief}</p>
+                {/if}
               </div>
 
               <!-- Watch Order Callout -->
@@ -1768,16 +1771,16 @@
                     {showReferenceBlurb ? 'Hide Official Archive Note' : 'Read Official Archive Note'}
                   </button>
                   {#if showReferenceBlurb}
-                    <p class="mt-2.5 whitespace-pre-line rounded-xl border border-sky-300/10 bg-[#050C1E]/65 p-3.5 text-xs leading-relaxed text-slate-300/80">
-                      {detail.description}
-                    </p>
+                    <div class="mt-2.5 rounded-xl border border-sky-300/10 bg-[#050C1E]/65 p-3.5 text-xs leading-relaxed text-slate-300/80">
+                      <RichSynopsis content={detail.description} />
+                    </div>
                   {/if}
                 </div>
               {/if}
             {:else}
-              <p class="mt-3 whitespace-pre-line text-sm leading-[1.8] text-slate-200/85 sm:text-[15px]">
-                {detail.description}
-              </p>
+              <div class="mt-3 text-sm leading-[1.8] text-slate-200/85 sm:text-[15px]">
+                <RichSynopsis content={detail.description} />
+              </div>
             {/if}
 
             <dl class="mt-6 grid grid-cols-2 gap-x-6 gap-y-4 border-t border-sky-300/15 pt-6 text-sm sm:grid-cols-3">
