@@ -122,7 +122,7 @@
   <iframe
     title="Anime Synopsis"
     srcdoc={srcdocHtml}
-    sandbox="allow-same-origin allow-popups"
+    sandbox="allow-same-origin allow-popups allow-scripts"
     onload={handleIframeLoad}
     style="height: {iframeHeight}px;"
     class="w-full rounded-2xl border-0 bg-transparent {className}"
