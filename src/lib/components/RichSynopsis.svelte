@@ -29,7 +29,13 @@
   function buildFullHtmlSrcdoc(raw: string): string {
     let html = convertSpoilers(stripScriptsOnly(raw));
     const helperStyle = `<style>
-      html, body { margin: 0 !important; overflow-x: hidden; }
+      html, body {
+        margin: 0 !important;
+        padding: 0 !important;
+        min-height: 0 !important;
+        background: transparent !important;
+        overflow-x: hidden;
+      }
       .ex-spoiler, .spoiler {
         display: inline; padding: 0.1rem 0.4rem; border-radius: 0.35rem;
         background: #1e293b; color: transparent; filter: blur(5px);
