@@ -79,3 +79,13 @@ export async function getFrameVMaxReviewsForMalId(
     episodes,
   };
 }
+
+export async function listFrameVMaxReviewedMalIds(): Promise<number[]> {
+  const data = await fetchMappings();
+  const ids: number[] = [];
+  for (const key of Object.keys(data)) {
+    const id = Math.trunc(Number(key));
+    if (Number.isInteger(id) && id > 0) ids.push(id);
+  }
+  return ids;
+}

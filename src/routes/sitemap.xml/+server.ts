@@ -1,4 +1,5 @@
 import { buildSitemapXml, type ApiEnv } from '../../lib/server/apiRouter';
+import { listFrameVMaxReviewedMalIds } from '../../lib/server/framevmaxReviews';
 import { listCatalogMalIds } from '../../lib/server/storage';
 import type { RequestHandler } from './$types';
 
@@ -75,12 +76,13 @@ export const GET: RequestHandler = async (event) => {
     DB: platform?.env?.DB ?? platform?.env?.enterxera_db,
   };
 
-  const [catalogIds, clixIds] = await Promise.all([
-    listCatalogMalIds(runtimeEnv, 150),
-    loadTopClixMalIds(event.fetch, 400),
+  const [reviewedIds, catalogIds, clixIds] = await Promise.all([
+    listFrameVMaxReviewedMalIds(),
+    listCatalogMalIds(runtimeEnv, 300),
+    loadTopClixMalIds(event.fetch, 1500),
   ]);
 
-  const animeIds = [...catalogIds, ...FEATURED_FALLBACK_IDS, ...clixIds];
+  const animeIds = [...reviewedIds, ...catalogIds, ...FEATURED_FALLBACK_IDS, ...clixIds];
 
   return new Response(buildSitemapXml(event.url.origin, runtimeEnv, animeIds), {
     headers: {

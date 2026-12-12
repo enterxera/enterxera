@@ -55,7 +55,34 @@
   let activeReview = $derived(
     episodes.find((e) => e.episode === activeEp) || episodes[episodes.length - 1] || null,
   );
+
+  let videoJsonLd = $derived.by(() => {
+    if (!activeReview) return '';
+    const payload = {
+      '@context': 'https://schema.org',
+      '@type': 'VideoObject',
+      name: `${animeTitle || 'Anime'} Episode ${activeReview.episode} Review & Breakdown`,
+      description: `Full 1080p English scene-by-scene review and breakdown of ${animeTitle || 'this anime'} Episode ${activeReview.episode} by FrameVMax on EnterXEra Anime.`,
+      thumbnailUrl: [
+        `https://i.ytimg.com/vi/${activeReview.youtubeId}/maxresdefault.jpg`,
+        `https://i.ytimg.com/vi/${activeReview.youtubeId}/hqdefault.jpg`,
+      ],
+      embedUrl: `https://www.youtube.com/embed/${activeReview.youtubeId}`,
+      contentUrl: activeReview.url,
+      publisher: {
+        '@type': 'Organization',
+        name: 'FrameVMax / EnterXEra Anime',
+      },
+    };
+    return JSON.stringify(payload).replace(/</g, '\\u003c');
+  });
 </script>
+
+<svelte:head>
+  {#if videoJsonLd}
+    {@html `<script type="application/ld+json">${videoJsonLd}<\/script>`}
+  {/if}
+</svelte:head>
 
 {#if episodes.length > 0 && activeReview}
   <section
