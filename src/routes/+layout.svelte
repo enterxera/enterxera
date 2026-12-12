@@ -31,32 +31,60 @@
   onMount(() => {
     if (typeof window === 'undefined') return;
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (window.matchMedia('(pointer: coarse)').matches) return;
 
+    let targetY = window.scrollY;
+    let currentY = window.scrollY;
     let rafId = 0;
-    let destroyed = false;
-    let lenisInstance: { raf: (t: number) => void; destroy: () => void } | null = null;
+    let running = false;
 
-    import('lenis').then(({ default: Lenis }) => {
-      if (destroyed) return;
-      const lenis = new Lenis({
-        lerp: 0.085,
-        smoothWheel: true,
-        wheelMultiplier: 1.0,
-        syncTouch: false,
-      });
-      lenisInstance = lenis;
-      const loop = (time: number) => {
-        if (destroyed) return;
-        lenis.raf(time);
-        rafId = requestAnimationFrame(loop);
-      };
-      rafId = requestAnimationFrame(loop);
-    }).catch(() => {});
+    const maxScroll = () =>
+      Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+
+    const tick = () => {
+      const diff = targetY - currentY;
+      if (Math.abs(diff) < 0.4) {
+        currentY = targetY;
+        window.scrollTo(0, currentY);
+        running = false;
+        return;
+      }
+      currentY += diff * 0.11;
+      window.scrollTo(0, currentY);
+      rafId = requestAnimationFrame(tick);
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey || e.defaultPrevented) return;
+      const el = e.target as HTMLElement | null;
+      if (el?.closest('iframe, textarea, select, [data-native-scroll]')) return;
+      e.preventDefault();
+      if (!running) {
+        currentY = window.scrollY;
+        targetY = currentY;
+      }
+      const delta = e.deltaMode === 1 ? e.deltaY * 32 : e.deltaY;
+      targetY = Math.max(0, Math.min(maxScroll(), targetY + delta));
+      if (!running) {
+        running = true;
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+
+    const onNativeScroll = () => {
+      if (!running) {
+        currentY = window.scrollY;
+        targetY = currentY;
+      }
+    };
+
+    window.addEventListener('wheel', onWheel, { passive: false });
+    window.addEventListener('scroll', onNativeScroll, { passive: true });
 
     return () => {
-      destroyed = true;
       if (rafId) cancelAnimationFrame(rafId);
-      lenisInstance?.destroy();
+      window.removeEventListener('wheel', onWheel);
+      window.removeEventListener('scroll', onNativeScroll);
     };
   });
 </script>
