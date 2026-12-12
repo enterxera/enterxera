@@ -50,9 +50,19 @@ function buildHtmlEmail(p: LegalEmailPayload): string {
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:640px;margin:0 auto;background:#ffffff;border:1px solid #cbd5e1;border-radius:12px;overflow:hidden;">
     <tr>
       <td style="background:#081124;padding:22px 24px;">
-        <div style="display:inline-block;background:#0284c7;color:#ffffff;font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;padding:4px 10px;border-radius:999px;margin-bottom:10px;">
-          ${escapeHtml(p.badge)}
-        </div>
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-bottom:12px;">
+          <tr>
+            <td style="vertical-align:middle;">
+              <img src="https://anime.enterxera.xyz/assets/aistudio/enterxera_logo.png" alt="EnterXEra Anime" width="38" height="38" style="display:inline-block;vertical-align:middle;border:0;outline:none;text-decoration:none;margin-right:10px;" />
+              <span style="display:inline-block;vertical-align:middle;color:#ffffff;font-size:15px;font-weight:800;letter-spacing:0.04em;">EnterXEra <span style="color:#38bdf8;">ANIME</span></span>
+            </td>
+            <td style="text-align:right;vertical-align:middle;">
+              <span style="display:inline-block;background:#0284c7;color:#ffffff;font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;padding:4px 10px;border-radius:999px;">
+                ${escapeHtml(p.badge)}
+              </span>
+            </td>
+          </tr>
+        </table>
         <h1 style="margin:0;color:#ffffff;font-size:20px;line-height:1.3;font-weight:700;">${escapeHtml(p.title)}</h1>
         <p style="margin:6px 0 0;color:#94a3b8;font-size:12px;">Reference: <strong style="color:#38bdf8;">${escapeHtml(p.referenceId)}</strong> &nbsp;•&nbsp; ${escapeHtml(p.submittedAt)}</p>
       </td>
