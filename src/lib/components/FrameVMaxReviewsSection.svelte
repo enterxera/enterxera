@@ -6,10 +6,24 @@
     quality: string;
   }
 
-  let { animeId, animeTitle = '' }: { animeId: number; animeTitle?: string } = $props();
+  let {
+    animeId,
+    animeTitle = '',
+    selectedEpisode = $bindable<number | null>(null),
+  }: {
+    animeId: number;
+    animeTitle?: string;
+    selectedEpisode?: number | null;
+  } = $props();
 
   let episodes = $state<EpisodeVideoReview[]>([]);
   let activeEp = $state<number | null>(null);
+
+  $effect(() => {
+    if (selectedEpisode !== null && episodes.some((e) => e.episode === selectedEpisode)) {
+      activeEp = selectedEpisode;
+    }
+  });
 
   $effect(() => {
     const id = Number(animeId);
@@ -24,7 +38,11 @@
         if (cancelled || !data || !Array.isArray(data.episodes)) return;
         episodes = data.episodes;
         if (episodes.length > 0) {
-          activeEp = episodes[episodes.length - 1].episode;
+          if (selectedEpisode !== null && episodes.some((e) => e.episode === selectedEpisode)) {
+            activeEp = selectedEpisode;
+          } else {
+            activeEp = episodes[episodes.length - 1].episode;
+          }
         }
       })
       .catch(() => {});

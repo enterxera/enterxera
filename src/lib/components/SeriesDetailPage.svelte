@@ -145,6 +145,40 @@
   let currentSnapshot = $state<AnimePageSnapshot | null>(null);
   let episodeFilter = $state<'all' | 'canon' | 'filler'>('all');
   let episodeProgressMap = $state<Record<string, EpisodeWatchProgressEntry>>({});
+  let framevmaxReviewMap = $state<Record<number, { episode: number; youtubeId: string; url: string; quality: string }>>({});
+  let selectedReviewEp = $state<number | null>(null);
+
+  $effect(() => {
+    const targetMalId = Number(activeEpisodeSeasonId || detail.id);
+    if (!targetMalId) return;
+    let cancelled = false;
+    fetch(`/api/video-reviews?malId=${targetMalId}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled) return;
+        const nextMap: Record<number, { episode: number; youtubeId: string; url: string; quality: string }> = {};
+        if (data && Array.isArray(data.episodes)) {
+          for (const item of data.episodes) {
+            if (item && Number.isFinite(Number(item.episode)) && item.youtubeId) {
+              nextMap[Number(item.episode)] = item;
+            }
+          }
+        }
+        framevmaxReviewMap = nextMap;
+      })
+      .catch(() => {
+        if (!cancelled) framevmaxReviewMap = {};
+      });
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  function watchEpisodeReview(epNum: number) {
+    selectedReviewEp = epNum;
+    const el = document.getElementById('framevmax-reviews');
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
   let sourceMangaModalOpen = $state(false);
   let sourceMangaTarget = $state<{
     malId?: number | null;
@@ -2157,7 +2191,11 @@
           {/if}
 
           <!-- FrameVMax Automated Episode Video Reviews -->
-          <FrameVMaxReviewsSection animeId={detail.id} animeTitle={detail.title} />
+          <FrameVMaxReviewsSection
+            animeId={activeEpisodeSeasonId || detail.id}
+            animeTitle={detail.title}
+            bind:selectedEpisode={selectedReviewEp}
+          />
 
           <!-- Community Reviews & 1-10 Ratings -->
           <div id="detail-reviews" class="scroll-mt-36">
@@ -2892,14 +2930,26 @@
                         <span>Mark</span>
                       {/if}
                     </button>
-                    <button
-                      type="button"
-                      onclick={() => playEpisodeInSite(ep.originalIndex)}
-                      class="inline-flex items-center gap-1 font-semibold text-emerald-300 hover:text-white"
-                    >
-                      <Play class="h-3 w-3 fill-emerald-300" />
-                      <span>{isCurrentlyPlaying ? 'Now Playing' : 'Play Here'}</span>
-                    </button>
+                    <div class="flex items-center gap-2">
+                      {#if framevmaxReviewMap[ep.epNum]}
+                        <button
+                          type="button"
+                          onclick={() => watchEpisodeReview(ep.epNum)}
+                          class="inline-flex items-center gap-1 rounded-md border border-cyan-400/35 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-bold text-cyan-200 transition hover:bg-cyan-500/30 hover:text-white cursor-pointer"
+                        >
+                          <Play class="h-2.5 w-2.5 fill-cyan-300" />
+                          <span>Review</span>
+                        </button>
+                      {/if}
+                      <button
+                        type="button"
+                        onclick={() => playEpisodeInSite(ep.originalIndex)}
+                        class="inline-flex items-center gap-1 font-semibold text-emerald-300 hover:text-white"
+                      >
+                        <Play class="h-3 w-3 fill-emerald-300" />
+                        <span>{isCurrentlyPlaying ? 'Now Playing' : 'Play Here'}</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -3048,6 +3098,16 @@
                     {/if}
                   </div>
                   <div class="mt-3 flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                    {#if !ep.isUpcoming && framevmaxReviewMap[ep.epNum]}
+                      <button
+                        type="button"
+                        onclick={() => watchEpisodeReview(ep.epNum)}
+                        class="inline-flex items-center gap-1 rounded-md border border-cyan-400/35 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-bold text-cyan-200 transition hover:bg-cyan-500/30 hover:text-white cursor-pointer"
+                      >
+                        <Play class="h-2.5 w-2.5 fill-cyan-300" />
+                        <span>Review</span>
+                      </button>
+                    {/if}
                     {#if !ep.isUpcoming}
                       <button
                         type="button"
