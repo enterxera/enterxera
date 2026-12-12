@@ -4166,11 +4166,12 @@ async function fetchOfficialEpisodeReleases(
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json',
+        'User-Agent': 'EnterXEra-Anime/2.0 (https://anime.enterxera.xyz)',
       },
       body: JSON.stringify({
         query: OFFICIAL_RELEASES_QUERY,
         variables: {
-          pastStart: nowSec - 7 * 24 * 3600,
+          pastStart: nowSec - 3 * 24 * 3600,
           now: nowSec,
           futureEnd: nowSec + 7 * 24 * 3600,
           perPage,
@@ -4250,7 +4251,7 @@ async function fetchOfficialEpisodeReleases(
       anime: null,
     };
 
-    if (entry.hasAired) {
+    if (entry.hasAired || releaseItem.publishedAt <= Date.now()) {
       airedItems.push(releaseItem);
     } else {
       upcomingItems.push(releaseItem);
