@@ -3921,13 +3921,24 @@ async function fetchAnimeScheduleCalendar(
 
     if (token) {
       try {
-        const res = await fetch(`${ANIMESCHEDULE_BASE}/timetables/${airType}`, {
-          headers: {
-            Accept: 'application/json',
-            Authorization: `Bearer ${token}`,
+        const d = new Date(nowMs);
+        const utcDate = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+        const dayNum = utcDate.getUTCDay() || 7;
+        utcDate.setUTCDate(utcDate.getUTCDate() + 4 - dayNum);
+        const isoYear = utcDate.getUTCFullYear();
+        const yearStart = new Date(Date.UTC(isoYear, 0, 1));
+        const isoWeek = Math.ceil(((utcDate.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+
+        const res = await fetch(
+          `${ANIMESCHEDULE_BASE}/timetables/${airType}?year=${isoYear}&week=${isoWeek}`,
+          {
+            headers: {
+              Accept: 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            signal: AbortSignal.timeout(8000),
           },
-          signal: AbortSignal.timeout(8000),
-        });
+        );
         if (res.ok) {
           const rows = (await res.json()) as RawAnimeScheduleTimetableEntry[];
           if (Array.isArray(rows) && rows.length > 0) {
