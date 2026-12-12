@@ -34,6 +34,7 @@ import { normalizeStreamingUrl } from '../shared/streamingHelpers';
 import type { D1DatabaseLike, R2BucketLike } from './cfTypes';
 import { verifyGoogleBearerToken } from './googleToken';
 import { getFrameVMaxReviewsForMalId } from './framevmaxReviews';
+import { sendLegalNotificationEmail } from './legalEmail';
 import {
   getAnimeMergedMapStats,
   lookupMergedTmdbMapping,
@@ -71,6 +72,8 @@ export interface ApiEnv extends SnapshotEnv {
   PUBLIC_GOOGLE_CLIENT_ID?: string;
   TMDB_API_KEY?: string;
   TMDB_READ_ACCESS_TOKEN?: string;
+  RESEND_API_KEY?: string;
+  LEGAL_EMAIL_FROM?: string;
   PUBLIC_SITE_URL?: string;
   DB?: D1DatabaseLike;
   MEDIA_BUCKET?: R2BucketLike;
@@ -4670,6 +4673,28 @@ async function handleApiRequestInner(
       `Electronic Signature: /s/ ${electronicSignature}`,
     ].join('\n');
 
+    const emailDispatched = await sendLegalNotificationEmail(env, {
+      to: 'dmca@enterxera.xyz',
+      replyTo: email,
+      subject: `[${referenceId}] ${requestType === 'counter-notice' ? 'DMCA Counter-Notice' : 'DMCA Takedown Notice'} — ${workTitle}`,
+      badge: requestType === 'counter-notice' ? 'DMCA Counter-Notice' : 'DMCA Takedown Notice',
+      title: workTitle,
+      referenceId,
+      submittedAt,
+      fields: [
+        { label: 'Claimant Name', value: claimantName },
+        { label: 'Organization', value: organization || 'Individual Rights Holder' },
+        { label: 'Contact Email', value: email },
+        { label: 'Work Title', value: workTitle },
+        { label: 'Reference URL', value: workReferenceUrl || 'Not specified' },
+        { label: 'Infringing URL(s)', value: infringingUrls.join('\n') },
+        { label: 'Electronic Signature', value: `/s/ ${electronicSignature}` },
+      ],
+      bodyTitle: 'Basis of Claim / Statement',
+      bodyText: description,
+      plainText: formattedNotice,
+    });
+
     return jsonResponse(
       {
         ok: true,
@@ -4680,6 +4705,7 @@ async function handleApiRequestInner(
         workTitle,
         infringingUrls,
         formattedNotice,
+        emailDispatched,
       },
       201,
       { 'Cache-Control': 'no-store' }
@@ -4806,6 +4832,25 @@ async function handleApiRequestInner(
       .filter(Boolean)
       .join('\n');
 
+    const emailDispatched = await sendLegalNotificationEmail(env, {
+      to: 'contact@enterxera.xyz',
+      replyTo: email,
+      subject: `[${referenceId}] ${topic} — ${name}`,
+      badge: 'Support & Contact',
+      title: topic,
+      referenceId,
+      submittedAt,
+      fields: [
+        { label: 'Sender Name', value: name },
+        { label: 'Sender Email', value: email },
+        { label: 'Topic', value: topic },
+        ...(seriesRef ? [{ label: 'Series / MAL Ref', value: seriesRef }] : []),
+      ],
+      bodyTitle: 'Message',
+      bodyText: message,
+      plainText: formattedReceipt,
+    });
+
     return jsonResponse(
       {
         ok: true,
@@ -4813,6 +4858,7 @@ async function handleApiRequestInner(
         topic,
         submittedAt,
         formattedReceipt,
+        emailDispatched,
       },
       201,
       { 'Cache-Control': 'no-store' }

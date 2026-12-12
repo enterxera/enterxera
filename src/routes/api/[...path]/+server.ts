@@ -30,6 +30,8 @@ function resolveRuntimeEnv(platform: App.Platform | undefined): ApiEnv {
     PUBLIC_GOOGLE_CLIENT_ID: googleClientId,
     TMDB_API_KEY: pickEnv(platform, 'TMDB_API_KEY'),
     TMDB_READ_ACCESS_TOKEN: pickEnv(platform, 'TMDB_READ_ACCESS_TOKEN'),
+    RESEND_API_KEY: pickEnv(platform, 'RESEND_API_KEY'),
+    LEGAL_EMAIL_FROM: pickEnv(platform, 'LEGAL_EMAIL_FROM'),
     PUBLIC_SITE_URL: pickEnv(platform, 'PUBLIC_SITE_URL'),
     GITHUB_DATA_REPO: pickEnv(platform, 'GITHUB_DATA_REPO'),
     GITHUB_DATA_BRANCH: pickEnv(platform, 'GITHUB_DATA_BRANCH'),
