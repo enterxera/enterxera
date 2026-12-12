@@ -24,7 +24,8 @@ async function fetchMappings(): Promise<Record<string, any>> {
     return cachedData;
   }
   try {
-    const res = await fetch(PUBLIC_MAPPINGS_URL, {
+    const bucket = Math.floor(now / 60_000);
+    const res = await fetch(`${PUBLIC_MAPPINGS_URL}?v=${bucket}`, {
       headers: { Accept: 'application/json' },
     });
     if (!res.ok) {
