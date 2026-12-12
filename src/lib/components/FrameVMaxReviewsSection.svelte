@@ -10,12 +10,10 @@
 
   let episodes = $state<EpisodeVideoReview[]>([]);
   let activeEp = $state<number | null>(null);
-  let loadedId = $state<number>(0);
 
   $effect(() => {
     const id = Number(animeId);
-    if (!id || id === loadedId) return;
-    loadedId = id;
+    if (!id) return;
     episodes = [];
     activeEp = null;
 
