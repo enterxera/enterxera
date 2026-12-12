@@ -58,7 +58,7 @@
   const timeZone = getBrowserTimeZone();
   const locale = getBrowserLocale();
 
-  let selectedDayKey = $state<string>('all');
+  let selectedDayKey = $state<string>(getLocalDayKey(Math.floor(Date.now() / 1000)));
   let searchQuery = $state('');
   let streamFilter = $state<string>('all');
   let viewMode = $state<'grouped' | 'timeline'>('grouped');
@@ -353,7 +353,7 @@
               <button
                 type="button"
                 onclick={() => {
-                  selectedDayKey = 'all';
+                  selectedDayKey = todayKey;
                   onChangeAirType(track.id as CalendarAirType);
                 }}
                 class="rounded-lg px-3.5 py-1.5 text-xs font-bold tracking-wide uppercase transition-all {airType ===
