@@ -2,7 +2,7 @@ const CACHE_NAME = 'enterxera-pwa-v1';
 const APP_SHELL = [
   '/',
   '/manifest.webmanifest',
-  '/assets/aistudio/enterxera_anime_logo_v2_1795659001765_7a258625.jpg'
+  '/assets/aistudio/enterxera_logo.png'
 ];
 
 self.addEventListener('install', (event) => {

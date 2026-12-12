@@ -93,7 +93,7 @@
   }
 
   async function showLocalNotification(title: string, body: string, url: string) {
-    const icon = '/assets/aistudio/enterxera_anime_logo_v2_1795659001765_7a258625.jpg';
+    const icon = '/assets/aistudio/enterxera_logo.png';
     try {
       const reg = await navigator.serviceWorker?.ready;
       if (reg && 'showNotification' in reg) {
@@ -173,7 +173,7 @@
   {#if showInstallBanner}
     <div class="flex items-center gap-3 rounded-2xl border border-sky-500/30 bg-[#0b1224]/95 px-4 py-3 text-sm text-slate-100 shadow-2xl backdrop-blur-md">
       <img
-        src="/assets/aistudio/enterxera_anime_logo_v2_1795659001765_7a258625.jpg"
+        src="/assets/aistudio/enterxera_logo.png"
         alt="EnterXEra"
         class="h-9 w-9 rounded-xl object-cover ring-1 ring-white/10"
       />

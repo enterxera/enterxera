@@ -26,7 +26,7 @@
       <div class="mx-auto mt-16 max-w-md rounded-2xl border border-slate-800 bg-[#0b1224] p-8 shadow-2xl">
         <div class="mb-6 flex items-center gap-3">
           <img
-            src="/assets/aistudio/enterxera_anime_logo_v2_1795659001765_7a258625.jpg"
+            src="/assets/aistudio/enterxera_logo.png"
             alt="EnterXEra"
             class="h-10 w-10 rounded-xl object-cover ring-1 ring-sky-400/30"
           />
@@ -84,7 +84,7 @@
       <div class="mb-8 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-800 bg-[#0b1224] px-6 py-4">
         <div class="flex items-center gap-3">
           <img
-            src="/assets/aistudio/enterxera_anime_logo_v2_1795659001765_7a258625.jpg"
+            src="/assets/aistudio/enterxera_logo.png"
             alt="EnterXEra"
             class="h-10 w-10 rounded-xl object-cover"
           />

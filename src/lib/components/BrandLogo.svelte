@@ -7,7 +7,7 @@
 
   let { size = 40, showWordmark = true, variant = 'compact' }: Props = $props();
 
-  const LOGO_SRC = '/assets/aistudio/enterxera_anime_logo_v2_1795659001765_7a258625.jpg';
+  const LOGO_SRC = '/assets/aistudio/enterxera_logo.png';
 </script>
 
 {#if variant === 'showcase'}

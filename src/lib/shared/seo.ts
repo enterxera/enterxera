@@ -8,7 +8,7 @@ export interface RouteSeoMeta {
 }
 
 export const DEFAULT_OG_IMAGE =
-  '/assets/aistudio/enterxera_anime_logo_v2_1795659001765_7a258625.jpg';
+  '/assets/aistudio/enterxera_logo.png';
 
 export const VIEW_SEO: Record<AppView, RouteSeoMeta> = {
   home: {
