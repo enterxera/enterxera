@@ -7,11 +7,13 @@
   import CharacterDetailPage from './lib/components/CharacterDetailPage.svelte';
   import CookieConsentBanner from './lib/components/CookieConsentBanner.svelte';
   import HeroSpotlight from './lib/components/HeroSpotlight.svelte';
+  import HomeFaqSection from './lib/components/HomeFaqSection.svelte';
   import Navbar from './lib/components/Navbar.svelte';
   import NewReleasesSection from './lib/components/NewReleasesSection.svelte';
   import PolicyPages from './lib/components/PolicyPages.svelte';
   import SeasonalMatrix from './lib/components/SeasonalMatrix.svelte';
   import SeriesDetailPage from './lib/components/SeriesDetailPage.svelte';
+  import StreamingPartnersMarquee from './lib/components/StreamingPartnersMarquee.svelte';
   import StudioChronicles from './lib/components/StudioChronicles.svelte';
   import WatchlistDrawer from './lib/components/WatchlistDrawer.svelte';
   import { authStore } from './lib/stores/authStore.svelte';
@@ -748,6 +750,8 @@
           onToggleWatchlist={toggleWatchlist}
         />
 
+        <StreamingPartnersMarquee />
+
         <!-- Quick Page Shortcuts Bar -->
         <section class="relative z-10 mx-auto -mt-2 max-w-[1440px] px-4 pb-4 sm:-mt-4 sm:px-6 lg:px-10">
           <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-3 lg:grid-cols-4">
@@ -854,6 +858,8 @@
           onSelectAnime={(work) => openAnimeDetail(work.id)}
           onToggleWatchlist={toggleWatchlist}
         />
+
+        <HomeFaqSection />
       {:else if activeView === 'releases'}
         <div class="pt-20 md:pt-14">
           <NewReleasesSection onSelectAnimeId={openAnimeDetail} />
