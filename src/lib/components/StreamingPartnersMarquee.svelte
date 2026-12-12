@@ -19,19 +19,19 @@
 <section
   use:reveal
   aria-label="Indexed Streaming Platforms"
-  class="hidden md:block relative z-10 mx-auto max-w-[1440px] px-6 py-6 lg:px-10"
+  class="hidden md:block relative z-10 mx-auto max-w-[1440px] px-6 py-8 lg:px-10"
 >
-  <div class="marquee-shell relative overflow-hidden py-1">
-    <div class="marquee-track flex w-max items-center gap-10">
+  <div class="marquee-shell relative overflow-hidden py-2">
+    <div class="marquee-track flex w-max items-center gap-16">
       {#each [0, 1] as dupIdx (dupIdx)}
         {#each PARTNERS as item (`${dupIdx}-${item.label}`)}
           <div
-            class="flex shrink-0 items-center gap-2.5 text-slate-200/75 grayscale brightness-200 opacity-75 transition-all duration-300 hover:opacity-100 hover:grayscale-0 hover:brightness-100 hover:scale-105"
+            class="flex shrink-0 items-center gap-4 text-slate-200/80 grayscale brightness-200 opacity-75 transition-all duration-300 hover:opacity-100 hover:grayscale-0 hover:brightness-100 hover:scale-105"
           >
-            <span class="scale-125 inline-flex items-center">
+            <span class="scale-[1.85] inline-flex items-center">
               <PlatformLogoBadge platform={item.platform} label={item.label} iconOnly={true} />
             </span>
-            <span class="font-display text-sm font-bold tracking-wide whitespace-nowrap">
+            <span class="font-display text-xl font-extrabold tracking-wide whitespace-nowrap">
               {item.label}
             </span>
           </div>
