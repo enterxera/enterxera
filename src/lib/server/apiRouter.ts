@@ -33,6 +33,7 @@ import {
 import { normalizeStreamingUrl } from '../shared/streamingHelpers';
 import type { D1DatabaseLike, R2BucketLike } from './cfTypes';
 import { verifyGoogleBearerToken } from './googleToken';
+import { getFrameVMaxReviewsForMalId } from './framevmaxReviews';
 import {
   getAnimeMergedMapStats,
   lookupMergedTmdbMapping,
@@ -6439,6 +6440,13 @@ async function handleApiRequestInner(
       200,
       { 'Cache-Control': 'no-store' }
     );
+  }
+
+  // GET /api/video-reviews?malId=...
+  if (pathname === '/api/video-reviews' && request.method === 'GET') {
+    const malId = Number(params.get('malId') || params.get('animeId'));
+    const data = await getFrameVMaxReviewsForMalId(malId);
+    return jsonResponse(data, 200, { 'Cache-Control': 'public, max-age=120' });
   }
 
   // GET /api/reviews?animeId=..., POST /api/reviews, DELETE /api/reviews/:id

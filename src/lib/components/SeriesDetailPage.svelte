@@ -53,6 +53,7 @@
   import { splitTitleSeasonPart } from '../utils/titleLogo';
   import AnimeSkeletonScreen from './AnimeSkeletonScreen.svelte';
   import AnimeReviewsSection from './AnimeReviewsSection.svelte';
+  import FrameVMaxReviewsSection from './FrameVMaxReviewsSection.svelte';
   import CountdownClock from './CountdownClock.svelte';
   import MalBrandLogo from './MalBrandLogo.svelte';
   import MangaDossierModal from './MangaDossierModal.svelte';
@@ -2154,6 +2155,9 @@
               </div>
             </div>
           {/if}
+
+          <!-- FrameVMax Automated Episode Video Reviews -->
+          <FrameVMaxReviewsSection animeId={detail.id} animeTitle={detail.title} />
 
           <!-- Community Reviews & 1-10 Ratings -->
           <div id="detail-reviews" class="scroll-mt-36">
