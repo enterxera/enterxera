@@ -14,6 +14,7 @@
   } from 'lucide-svelte';
   import { fly } from 'svelte/transition';
   import { reveal } from '../actions/reveal';
+  import PlatformLogoBadge from './PlatformLogoBadge.svelte';
   import { fetchCatalogFromBrowser } from '../anilistClient';
   import { watchImg } from '../utils/imgAction';
   import AnimeSkeletonScreen from './AnimeSkeletonScreen.svelte';
@@ -653,7 +654,9 @@
                 : 'bg-gradient-to-r from-[#2563EB] to-[#06B6D4] font-semibold text-white'
               : 'bg-[#0C1B3D]/85 text-slate-300/85 hover:bg-[#142B5E] hover:text-white'}"
           >
-            {#if plat.badge === 'free' && selectedPlatform !== plat.value}
+            {#if plat.value}
+              <PlatformLogoBadge platform={plat.value} label={plat.label} compact={true} iconOnly={true} />
+            {:else if plat.badge === 'free' && selectedPlatform !== plat.value}
               <span class="h-1.5 w-1.5 rounded-full bg-emerald-400" aria-hidden="true"></span>
             {/if}
             <span>{plat.label}</span>

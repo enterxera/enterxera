@@ -18,6 +18,7 @@
   } from 'lucide-svelte';
   import { fade } from 'svelte/transition';
   import { reveal } from '../actions/reveal';
+  import PlatformLogoBadge from './PlatformLogoBadge.svelte';
   import { watchImg } from '../utils/imgAction';
   import {
     formatRelativeElapsed,
@@ -452,9 +453,7 @@
               <div class="flex flex-wrap items-center gap-1.5">
                 {#each nextUpcoming.streams.slice(0, 3) as stream (stream)}
                   {@const info = getStreamInfo(stream)}
-                  <span class="rounded-md border px-2 py-0.5 text-[10px] font-semibold {info.badgeClass}">
-                    {info.label}
-                  </span>
+                  <PlatformLogoBadge platform={stream} label={info.label} compact={true} />
                 {/each}
               </div>
 
@@ -775,9 +774,7 @@
                         <div class="flex flex-wrap items-center gap-1">
                           {#each entry.streams.filter((s) => s !== 'apple').slice(0, 2) as stream (stream)}
                             {@const info = getStreamInfo(stream)}
-                            <span class="rounded-md border px-1.5 py-0.5 text-[10px] font-semibold {info.badgeClass}">
-                              {info.label}
-                            </span>
+                            <PlatformLogoBadge platform={stream} label={info.label} compact={true} />
                           {/each}
                           {#if entry.streams.filter((s) => s !== 'apple').length > 2}
                             <span class="font-mono text-[10px] text-slate-400">
@@ -901,9 +898,7 @@
                 <div class="flex flex-wrap items-center gap-1.5">
                   {#each entry.streams.filter((s) => s !== 'apple').slice(0, 3) as stream (stream)}
                     {@const info = getStreamInfo(stream)}
-                    <span class="rounded-md border px-2 py-0.5 text-[10px] font-semibold {info.badgeClass}">
-                      {info.label}
-                    </span>
+                    <PlatformLogoBadge platform={stream} label={info.label} compact={true} />
                   {/each}
                 </div>
 
