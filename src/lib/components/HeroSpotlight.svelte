@@ -183,13 +183,13 @@
     <AnimeSkeletonScreen variant="hero" label="Loading featured anime spotlight..." />
   {:else if currentWork}
     {@const accentColor = currentWork.coverColor || '#2563EB'}
-    <div class="relative min-h-[540px] w-full sm:min-h-[640px] lg:min-h-[min(86vh,760px)]">
+    <div class="relative h-[580px] w-full overflow-hidden sm:h-[650px] lg:h-[720px]">
       <!-- Backdrop Stage -->
       {#key currentWork.id}
         {@const bannerSrc = currentWork.bannerImage || currentWork.heroPoster || currentWork.coverImage}
         <div
-          in:fade={{ duration: 520 }}
-          out:fade={{ duration: 300 }}
+          in:fade={{ duration: 700 }}
+          out:fade={{ duration: 450 }}
           class="absolute inset-0 overflow-hidden bg-[#040814]"
         >
           {#if bannerSrc && !imageFailed[bannerSrc]}
@@ -240,14 +240,18 @@
 
       <!-- Foreground Cinema Content -->
       <div
-        class="relative z-10 mx-auto flex min-h-[540px] max-w-[1440px] flex-col justify-end px-4 pt-24 pb-9 sm:min-h-[640px] sm:px-6 sm:pt-32 sm:pb-12 lg:min-h-[min(86vh,760px)] lg:px-10 lg:pb-14"
+        class="relative z-10 mx-auto flex h-[580px] max-w-[1440px] flex-col justify-end px-4 pt-20 pb-8 sm:h-[650px] sm:px-6 sm:pt-24 sm:pb-10 lg:h-[720px] lg:px-10 lg:pb-12"
       >
-        <div class="flex flex-col justify-between gap-7 lg:flex-row lg:items-end lg:gap-10">
+        <div class="flex flex-col justify-between gap-6 lg:flex-row lg:items-end lg:gap-10">
           <!-- Left Editorial Spotlight Stack -->
+          <div class="grid max-w-2xl">
           {#key currentWork.id}
-            <div class="max-w-2xl">
+            <div
+              in:fly={{ y: 20, duration: 500, delay: 60 }}
+              out:fade={{ duration: 220 }}
+              class="col-start-1 row-start-1 max-w-2xl"
+            >
               <div
-                in:fly={{ y: 12, duration: 300, delay: 40 }}
                 class="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-semibold tracking-wider text-slate-200/85 uppercase"
               >
                 <span class="inline-flex items-center gap-2 text-[#38BDF8]">
@@ -388,6 +392,7 @@
               </div>
             </div>
           {/key}
+          </div>
 
           <!-- Right / Bottom Cinema Carousel Controls -->
           <div class="flex w-full flex-col gap-3 lg:w-auto lg:items-end">
