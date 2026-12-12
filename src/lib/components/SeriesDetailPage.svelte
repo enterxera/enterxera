@@ -149,7 +149,7 @@
   let selectedReviewEp = $state<number | null>(null);
 
   $effect(() => {
-    const targetMalId = Number(activeEpisodeSeasonId || detail.id);
+    const targetMalId = Number(activeEpisodeSeasonId || detail?.id || 0);
     if (!targetMalId) return;
     let cancelled = false;
     fetch(`/api/video-reviews?malId=${targetMalId}`)
