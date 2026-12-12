@@ -4,12 +4,12 @@
 
   const PARTNERS = [
     { platform: 'Crunchyroll', label: 'Crunchyroll' },
-    { platform: 'Netflix', label: 'Netflix' },
+    { platform: 'Netflix', label: 'NETFLIX' },
     { platform: 'HIDIVE', label: 'HIDIVE' },
-    { platform: 'Prime Video', label: 'Prime Video' },
+    { platform: 'Prime Video', label: 'prime video' },
     { platform: 'Disney+', label: 'Disney+' },
-    { platform: 'Hulu', label: 'Hulu' },
-    { platform: 'Bilibili', label: 'Bilibili' },
+    { platform: 'Hulu', label: 'hulu' },
+    { platform: 'Bilibili', label: 'bilibili' },
     { platform: 'YouTube', label: 'Muse Asia' },
     { platform: 'YouTube', label: 'Ani-One' },
     { platform: 'ABEMA', label: 'ABEMA' },
@@ -18,34 +18,37 @@
 
 <section
   use:reveal
-  aria-label="Indexed Licensed Streaming Platforms"
-  class="relative z-10 mx-auto max-w-[1440px] px-4 py-4 sm:px-6 lg:px-10"
+  aria-label="Indexed Streaming Platforms"
+  class="hidden md:block relative z-10 mx-auto max-w-[1440px] px-6 py-6 lg:px-10"
 >
-  <div
-    class="overflow-hidden rounded-2xl border border-sky-300/15 bg-[#081227]/85 px-4 py-3 shadow-[0_10px_30px_rgba(0,0,0,0.35)] backdrop-blur-md"
-  >
-    <div class="marquee-shell relative overflow-hidden">
-      <div class="marquee-track flex w-max items-center gap-3">
-        {#each [0, 1] as dupIdx (dupIdx)}
-          {#each PARTNERS as item (`${dupIdx}-${item.label}`)}
-            <div class="shrink-0 transition-transform duration-200 hover:scale-105">
-              <PlatformLogoBadge platform={item.platform} label={item.label} />
-            </div>
-          {/each}
+  <div class="marquee-shell relative overflow-hidden py-1">
+    <div class="marquee-track flex w-max items-center gap-10">
+      {#each [0, 1] as dupIdx (dupIdx)}
+        {#each PARTNERS as item (`${dupIdx}-${item.label}`)}
+          <div
+            class="flex shrink-0 items-center gap-2.5 text-slate-200/75 grayscale brightness-200 opacity-75 transition-all duration-300 hover:opacity-100 hover:grayscale-0 hover:brightness-100 hover:scale-105"
+          >
+            <span class="scale-125 inline-flex items-center">
+              <PlatformLogoBadge platform={item.platform} label={item.label} iconOnly={true} />
+            </span>
+            <span class="font-display text-sm font-bold tracking-wide whitespace-nowrap">
+              {item.label}
+            </span>
+          </div>
         {/each}
-      </div>
+      {/each}
     </div>
   </div>
 </section>
 
 <style>
   .marquee-shell {
-    mask-image: linear-gradient(to right, transparent 0%, #000 6%, #000 94%, transparent 100%);
-    -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 6%, #000 94%, transparent 100%);
+    mask-image: linear-gradient(to right, transparent 0%, #000 8%, #000 92%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 8%, #000 92%, transparent 100%);
   }
 
   .marquee-track {
-    animation: exe-marquee 30s linear infinite;
+    animation: exe-marquee 32s linear infinite;
   }
 
   .marquee-shell:hover .marquee-track {
