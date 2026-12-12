@@ -174,6 +174,9 @@
       if (reqSeq !== releaseReqSeq) return;
       releases = body.items;
       upcomingReleases = body.upcomingItems ?? [];
+      if (releases.length === 0 && upcomingReleases.length > 0 && activeFilter === 'all') {
+        activeFilter = 'upcoming';
+      }
       viaSource = body.via;
       updatedAt = body.updatedAt;
       for (const it of body.items.slice(0, RELEASE_PAGE_SIZE)) {
