@@ -4673,27 +4673,48 @@ async function handleApiRequestInner(
       `Electronic Signature: /s/ ${electronicSignature}`,
     ].join('\n');
 
-    const emailDispatched = await sendLegalNotificationEmail(env, {
-      to: 'dmca@enterxera.xyz',
-      replyTo: email,
-      subject: `[${referenceId}] ${requestType === 'counter-notice' ? 'DMCA Counter-Notice' : 'DMCA Takedown Notice'} — ${workTitle}`,
-      badge: requestType === 'counter-notice' ? 'DMCA Counter-Notice' : 'DMCA Takedown Notice',
-      title: workTitle,
-      referenceId,
-      submittedAt,
-      fields: [
-        { label: 'Claimant Name', value: claimantName },
-        { label: 'Organization', value: organization || 'Individual Rights Holder' },
-        { label: 'Contact Email', value: email },
-        { label: 'Work Title', value: workTitle },
-        { label: 'Reference URL', value: workReferenceUrl || 'Not specified' },
-        { label: 'Infringing URL(s)', value: infringingUrls.join('\n') },
-        { label: 'Electronic Signature', value: `/s/ ${electronicSignature}` },
-      ],
-      bodyTitle: 'Basis of Claim / Statement',
-      bodyText: description,
-      plainText: formattedNotice,
-    });
+    const [emailDispatched] = await Promise.all([
+      sendLegalNotificationEmail(env, {
+        to: 'dmca@enterxera.xyz',
+        replyTo: email,
+        subject: `[${referenceId}] ${requestType === 'counter-notice' ? 'DMCA Counter-Notice' : 'DMCA Takedown Notice'} — ${workTitle}`,
+        badge: requestType === 'counter-notice' ? 'DMCA Counter-Notice' : 'DMCA Takedown Notice',
+        title: workTitle,
+        referenceId,
+        submittedAt,
+        fields: [
+          { label: 'Claimant Name', value: claimantName },
+          { label: 'Organization', value: organization || 'Individual Rights Holder' },
+          { label: 'Contact Email', value: email },
+          { label: 'Work Title', value: workTitle },
+          { label: 'Reference URL', value: workReferenceUrl || 'Not specified' },
+          { label: 'Infringing URL(s)', value: infringingUrls.join('\n') },
+          { label: 'Electronic Signature', value: `/s/ ${electronicSignature}` },
+        ],
+        bodyTitle: 'Basis of Claim / Statement',
+        bodyText: description,
+        plainText: formattedNotice,
+      }),
+      sendLegalNotificationEmail(env, {
+        to: email,
+        replyTo: 'dmca@enterxera.xyz',
+        subject: `[${referenceId}] We received your DMCA Notice — EnterXEra Anime`,
+        badge: 'Confirmation Receipt',
+        title: `DMCA Notice Received: ${workTitle}`,
+        referenceId,
+        submittedAt,
+        fields: [
+          { label: 'Claimant Name', value: claimantName },
+          { label: 'Request Type', value: requestType === 'counter-notice' ? 'DMCA Counter-Notice' : 'DMCA Takedown Notice' },
+          { label: 'Work Title', value: workTitle },
+          { label: 'Submitted URL(s)', value: infringingUrls.join('\n') },
+          { label: 'Estimated Review', value: 'Within 24–48 hours by EnterXEra Compliance Desk' },
+        ],
+        bodyTitle: 'Copy of Your Submitted Notice',
+        bodyText: `Hello ${claimantName},\n\nThank you for contacting EnterXEra Anime. This is an automated confirmation that we have received your DMCA submission under reference ${referenceId}. Our Compliance Desk will review your notice and respond promptly.\n\nIf you need to add further details, simply reply to this email (dmca@enterxera.xyz).\n\n---\n${description}`,
+        plainText: `Hello ${claimantName},\n\nWe have received your DMCA submission (${referenceId}). Our Compliance Desk will review it within 24-48 hours.\n\n${formattedNotice}`,
+      }),
+    ]);
 
     return jsonResponse(
       {
@@ -4832,24 +4853,44 @@ async function handleApiRequestInner(
       .filter(Boolean)
       .join('\n');
 
-    const emailDispatched = await sendLegalNotificationEmail(env, {
-      to: 'contact@enterxera.xyz',
-      replyTo: email,
-      subject: `[${referenceId}] ${topic} — ${name}`,
-      badge: 'Support & Contact',
-      title: topic,
-      referenceId,
-      submittedAt,
-      fields: [
-        { label: 'Sender Name', value: name },
-        { label: 'Sender Email', value: email },
-        { label: 'Topic', value: topic },
-        ...(seriesRef ? [{ label: 'Series / MAL Ref', value: seriesRef }] : []),
-      ],
-      bodyTitle: 'Message',
-      bodyText: message,
-      plainText: formattedReceipt,
-    });
+    const [emailDispatched] = await Promise.all([
+      sendLegalNotificationEmail(env, {
+        to: 'contact@enterxera.xyz',
+        replyTo: email,
+        subject: `[${referenceId}] ${topic} — ${name}`,
+        badge: 'Support & Contact',
+        title: topic,
+        referenceId,
+        submittedAt,
+        fields: [
+          { label: 'Sender Name', value: name },
+          { label: 'Sender Email', value: email },
+          { label: 'Topic', value: topic },
+          ...(seriesRef ? [{ label: 'Series / MAL Ref', value: seriesRef }] : []),
+        ],
+        bodyTitle: 'Message',
+        bodyText: message,
+        plainText: formattedReceipt,
+      }),
+      sendLegalNotificationEmail(env, {
+        to: email,
+        replyTo: 'contact@enterxera.xyz',
+        subject: `[${referenceId}] We received your message — EnterXEra Anime`,
+        badge: 'Support Receipt',
+        title: `Ticket Received: ${topic}`,
+        referenceId,
+        submittedAt,
+        fields: [
+          { label: 'Name', value: name },
+          { label: 'Topic', value: topic },
+          ...(seriesRef ? [{ label: 'Series / MAL Ref', value: seriesRef }] : []),
+          { label: 'Estimated Reply', value: 'Within 24–48 hours by EnterXEra Support' },
+        ],
+        bodyTitle: 'Copy of Your Message',
+        bodyText: `Hi ${name},\n\nThank you for reaching out to EnterXEra Anime! We have received your message under ticket ${referenceId} and will get back to you shortly.\n\nIf you have anything else to add, just reply directly to this email.\n\n---\n${message}`,
+        plainText: `Hi ${name},\n\nWe have received your support message (${referenceId}) and will reply within 24-48 hours.\n\n${formattedReceipt}`,
+      }),
+    ]);
 
     return jsonResponse(
       {
