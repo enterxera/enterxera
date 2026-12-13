@@ -756,13 +756,31 @@
     activeEpisodesList.filter((ep) => Boolean(ep.isFiller || ep.isRecap)).length
   );
 
-  let indexedStreamingEpisodes = $derived(
-    activeEpisodesList.map((ep, idx) => ({
-      ...ep,
-      epNum: idx + 1,
-      originalIndex: idx,
-    }))
-  );
+  let indexedStreamingEpisodes = $derived.by(() => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const isFinished = detail?.status === 'FINISHED';
+    const nextEp =
+      detail?.nextAiringEpisode && detail.nextAiringEpisode.airingAt > nowSec
+        ? detail.nextAiringEpisode
+        : null;
+    return activeEpisodesList.map((ep, idx) => {
+      const epNum = idx + 1;
+      let liveIsUpcoming = Boolean(ep.isUpcoming);
+      if (isFinished) {
+        liveIsUpcoming = false;
+      } else if (nextEp && detail?.status === 'RELEASING') {
+        liveIsUpcoming = epNum >= nextEp.episode;
+      } else if (typeof ep.airingAt === 'number' && ep.airingAt > 0) {
+        liveIsUpcoming = ep.airingAt > nowSec;
+      }
+      return {
+        ...ep,
+        isUpcoming: liveIsUpcoming,
+        epNum,
+        originalIndex: idx,
+      };
+    });
+  });
 
   let filteredStreamingEpisodes = $derived.by(() => {
     if (episodeFilter === 'canon') {
@@ -3128,7 +3146,9 @@
                     {:else}
                       <span class="truncate">
                         {ep.airingAt
-                          ? `Airs ${new Date(ep.airingAt * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: 'numeric' })}`
+                          ? ep.airingAt % 86400 === 0
+                            ? `Airs ${new Date(ep.airingAt * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' })}`
+                            : `Airs ${new Date(ep.airingAt * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: 'numeric' })}`
                           : 'Scheduled'}
                       </span>
                     {/if}

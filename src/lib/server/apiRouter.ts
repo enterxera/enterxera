@@ -2707,21 +2707,27 @@ function resolveAccurateEpisodes(
     }))
     .sort((a, b) => a.epNum - b.epNum);
 
+  const nowSec = Math.floor(Date.now() / 1000);
+  const validNextAiring =
+    nextAiringEpisode && nextAiringEpisode.episode > 0 && nextAiringEpisode.airingAt > nowSec
+      ? nextAiringEpisode
+      : null;
+
   const appendUpcomingIfNeeded = (list: StreamingEpisodeItem[]): StreamingEpisodeItem[] => {
-    if (!nextAiringEpisode || !nextAiringEpisode.episode || nextAiringEpisode.episode <= 0) {
+    if (!validNextAiring) {
       return list;
     }
     const existingIdx = list.findIndex((item, idx) => {
       const n = parseEpisodeNumberFromTitle(item.title);
       const effectiveNum = n !== Number.MAX_SAFE_INTEGER ? n : idx + 1;
-      return effectiveNum === nextAiringEpisode.episode;
+      return effectiveNum === validNextAiring.episode;
     });
     if (existingIdx >= 0) {
       return list.map((item, idx) =>
         idx === existingIdx
           ? {
               ...item,
-              airingAt: item.airingAt ?? nextAiringEpisode.airingAt,
+              airingAt: validNextAiring.airingAt,
               isUpcoming: true,
             }
           : item
@@ -2731,13 +2737,13 @@ function resolveAccurateEpisodes(
     return [
       ...list,
       {
-        title: `Episode ${nextAiringEpisode.episode} - Scheduled Broadcast`,
+        title: `Episode ${validNextAiring.episode} - Scheduled Broadcast`,
         thumbnail: null,
         url: malUrl,
         site: 'Upcoming Broadcast',
         overview: null,
         runtime: defaultDuration,
-        airingAt: nextAiringEpisode.airingAt,
+        airingAt: validNextAiring.airingAt,
         isUpcoming: true,
       },
     ];
@@ -2759,13 +2765,36 @@ function resolveAccurateEpisodes(
         (key ? alByTitle.get(key) : undefined) ??
         (epNum !== Number.MAX_SAFE_INTEGER ? alByNum.get(epNum) : alByNum.get(idx + 1));
       const resolvedUrl = matched?.url ? normalizeStreamingUrl(matched.url) : epItem.url;
-      const isUpcoming =
-        Boolean(epItem.isUpcoming) ||
-        Boolean(
-          nextAiringEpisode &&
-            resolvedEpNum >= nextAiringEpisode.episode &&
-            statusHint === 'RELEASING'
-        );
+
+      // Prefer AniList's exact broadcast timestamp over TMDB's date-only midnight-UTC timestamp
+      let resolvedAiringAt: number | null = epItem.airingAt ?? null;
+      if (validNextAiring && resolvedEpNum === validNextAiring.episode) {
+        resolvedAiringAt = validNextAiring.airingAt;
+      } else if (
+        validNextAiring &&
+        resolvedEpNum > validNextAiring.episode &&
+        statusHint === 'RELEASING' &&
+        (resolvedAiringAt === null || resolvedAiringAt % 86400 === 0)
+      ) {
+        const projected =
+          validNextAiring.airingAt + (resolvedEpNum - validNextAiring.episode) * 7 * 86400;
+        if (resolvedAiringAt === null || Math.abs(projected - resolvedAiringAt) <= 36 * 3600) {
+          resolvedAiringAt = projected;
+        }
+      }
+
+      // Always recompute isUpcoming live against nowSec (never trust stale cached epItem.isUpcoming)
+      let isUpcoming = false;
+      if (statusHint === 'FINISHED') {
+        isUpcoming = false;
+      } else if (validNextAiring && statusHint === 'RELEASING') {
+        isUpcoming = resolvedEpNum >= validNextAiring.episode;
+      } else if (resolvedAiringAt !== null) {
+        isUpcoming = resolvedAiringAt > nowSec;
+      } else {
+        isUpcoming = Boolean(epItem.isUpcoming);
+      }
+
       return {
         title: epItem.title,
         // Strictly 100% TMDB still thumbnail — never inherit AniList/Crunchyroll/AniZip thumbnails
@@ -2774,11 +2803,7 @@ function resolveAccurateEpisodes(
         site: matched?.site || epItem.site,
         overview: epItem.overview,
         runtime: epItem.runtime || defaultDuration,
-        airingAt:
-          epItem.airingAt ??
-          (nextAiringEpisode && resolvedEpNum === nextAiringEpisode.episode
-            ? nextAiringEpisode.airingAt
-            : null),
+        airingAt: resolvedAiringAt,
         isUpcoming,
       };
     });
