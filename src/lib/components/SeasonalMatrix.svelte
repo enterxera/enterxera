@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { calendarDays, broadcastStatus } from '../shared/calendarDays';
   import ScrollRail from './ScrollRail.svelte';
   import {
     AlertTriangle,
@@ -44,7 +45,7 @@
   }
 
   let {
-    items,
+    items: feed,
     loading,
     error,
     airType,
@@ -67,26 +68,47 @@
   let imageLoaded = $state<Record<string, boolean>>({});
   let nowMs = $state(Date.now());
 
-  $effect(() => {
-    const timer = setInterval(() => {
-      nowMs = Date.now();
-    }, 1000);
-    return () => clearInterval(timer);
+  const dateFormatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit'
+  });
+  function getLocalDayKey(unixSec: number) {
+    return dateFormatter.format(unixSec * 1000);
+  }
+  const statuses = ['All', 'Upcoming', 'Aired', 'Delayed'] as const;
+  let status = $state<(typeof statuses)[number]>('All');
+  let dayStart = $derived(new Date(nowMs).setHours(0,0,0,0));
+  let days = $derived(calendarDays(dayStart));
+  let items = $derived.by(() => {
+    const keys = new Set(days.map(getLocalDayKey));
+    const seen = new Set<string>();
+    return feed.filter(item => {
+      const key = String(item.id);
+      if (!Number.isFinite(item.airingAt) || !keys.has(getLocalDayKey(item.airingAt)) || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }).sort((a,b) => a.airingAt - b.airingAt);
   });
 
-  function getLocalDayKey(unixSec: number): string {
-    try {
-      return new Intl.DateTimeFormat('en-CA', {
-        timeZone,
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-      }).format(new Date(unixSec * 1000));
-    } catch {
-      const d = new Date(unixSec * 1000);
-      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    }
-  }
+  $effect(() => {
+    let lastSync = Date.now();
+    const tick = () => {
+      if (document.hidden) return;
+      const previous = todayKey;
+      nowMs = Date.now();
+      const changed = previous !== todayKey;
+      if (changed && selectedDayKey !== 'all' && !days.some(day => getLocalDayKey(day) === selectedDayKey)) selectedDayKey = todayKey;
+      if (!loading && navigator.onLine && (changed || nowMs - lastSync >= 600000)) {
+        lastSync = nowMs;
+        onRefresh();
+      }
+    };
+    const timer = setInterval(tick, 1000);
+    document.addEventListener('visibilitychange',tick);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange',tick);
+    };
+  });
 
   function formatDayShortLabel(unixSec: number): { weekday: string; dayNum: string; full: string } {
     const d = new Date(unixSec * 1000);
@@ -183,14 +205,13 @@
     }> = [];
 
     const countByDay = new Map<string, number>();
-    for (const item of items) {
+    for (const item of matches) {
       const k = getLocalDayKey(item.airingAt);
       countByDay.set(k, (countByDay.get(k) ?? 0) + 1);
     }
 
-    const baseUnix = Math.floor(nowMs / 1000);
     for (let offset = 0; offset < 7; offset++) {
-      const unix = baseUnix + offset * 86400;
+      const unix = days[offset];
       const key = getLocalDayKey(unix);
       const labels = formatDayShortLabel(unix);
       tabs.push({
@@ -216,13 +237,12 @@
     }
     return [...counts.entries()]
       .sort((a, b) => b[1] - a[1])
-      .slice(0, 6)
       .map(([key]) => key);
   });
 
   let nextUpcoming = $derived.by(() => {
     const nowSec = Math.floor(nowMs / 1000);
-    return items.find((it) => it.airingAt > nowSec && !it.isDelayed) ?? items.find((it) => it.airingAt > nowSec) ?? null;
+    return items.find((it) => it.airingAt > nowSec && !it.isDelayed) ?? null;
   });
 
   let stats = $derived.by(() => {
@@ -232,16 +252,17 @@
     let airedCount = 0;
     for (const it of items) {
       if (getLocalDayKey(it.airingAt) === todayKey) todayCount++;
+      if (it.isDelayed) continue;
       if (it.airingAt > nowSec) upcomingCount++;
       else airedCount++;
     }
     return { total: items.length, todayCount, upcomingCount, airedCount };
   });
 
-  let filteredItems = $derived.by(() => {
+  let matches = $derived.by(() => {
     const q = searchQuery.trim().toLowerCase();
     return items.filter((item) => {
-      if (selectedDayKey !== 'all' && getLocalDayKey(item.airingAt) !== selectedDayKey) {
+      if (status !== 'All' && broadcastStatus(item, nowMs) !== status) {
         return false;
       }
       if (
@@ -257,6 +278,8 @@
       return true;
     });
   });
+
+  let filteredItems = $derived(selectedDayKey === 'all' ? matches : matches.filter(item => getLocalDayKey(item.airingAt) === selectedDayKey));
 
   let groupedByDay = $derived.by(() => {
     const groups = new Map<
@@ -290,12 +313,12 @@
     <!-- Top Header + Live Next Broadcast Spotlight -->
     <div class="grid grid-cols-1 gap-5 sm:gap-6 lg:grid-cols-12 lg:items-stretch">
       <!-- Left Title & Stats -->
-      <div class="flex flex-col justify-between rounded-3xl border border-sky-300/15 bg-[#081228]/94 p-4 shadow-[0_18px_46px_rgba(2,8,24,0.65)] md:bg-[#081228]/80 md:backdrop-blur-2xl sm:p-6 lg:col-span-7 lg:p-7">
+      <div class="calendar-hero flex flex-col justify-between rounded-3xl border border-sky-300/15 bg-[#081228]/94 p-4 shadow-[0_18px_46px_rgba(2,8,24,0.65)] md:bg-[#081228]/80 md:backdrop-blur-2xl sm:p-6 lg:col-span-7 lg:p-7">
         <div>
           <div class="flex flex-wrap items-center gap-2 text-xs font-bold tracking-[0.14em] text-[#38BDF8] uppercase">
             <span class="inline-flex items-center gap-1.5">
               <CalendarDays class="h-3.5 w-3.5" />
-              AnimeSchedule API v3
+              Broadcast schedule
             </span>
             <span aria-hidden="true">·</span>
             <span>{tzInfo.cityLabel} ({tzInfo.shortName})</span>
@@ -308,7 +331,7 @@
           </div>
 
           <h1 class="mt-2 font-display text-3xl font-bold tracking-tight text-white sm:text-4xl">
-            Live Airing Calendar
+            Airing <span class="text-cyan-300">Calendar</span>
           </h1>
           <p class="mt-1.5 max-w-xl text-sm leading-relaxed text-slate-300/75">
             Weekly Japanese simulcast timetable powered by AnimeSchedule — track sub, raw, and dub broadcast slots in your exact local clock with streaming platform coverage.
@@ -354,7 +377,7 @@
               <button
                 type="button"
                 onclick={() => {
-                  selectedDayKey = todayKey;
+                  streamFilter = 'all';
                   onChangeAirType(track.id as CalendarAirType);
                 }}
                 class="rounded-lg px-3.5 py-1.5 text-xs font-bold tracking-wide uppercase transition-all {airType ===
@@ -489,53 +512,32 @@
       </div>
     </div>
 
-    <!-- 7-Day Interactive Selector Strip -->
-    <div class="mt-6 flex flex-col gap-3 rounded-2xl border border-sky-300/15 bg-[#081228]/94 p-3.5 md:bg-[#081228]/75 md:backdrop-blur-xl lg:flex-row lg:items-center lg:justify-between">
-      <ScrollRail label="calendar">
-      <div class="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0 no-scrollbar">
-        <button
-          type="button"
-          onclick={() => (selectedDayKey = 'all')}
-          class="inline-flex shrink-0 items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-all {selectedDayKey ===
-          'all'
-            ? 'bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white shadow-[0_6px_18px_rgba(14,165,233,0.3)]'
-            : 'border border-sky-300/15 bg-[#050C1D]/70 text-slate-300 hover:border-sky-300/35 hover:text-white'}"
-        >
-          <span>All Week</span>
-          <span class="rounded-md bg-white/15 px-1.5 py-0.5 font-mono text-[10px] tabular-nums">
-            {items.length}
-          </span>
-        </button>
-
-        {#each dayTabs as day (day.key)}
-          <button
-            type="button"
-            onclick={() => (selectedDayKey = day.key)}
-            title={day.full}
-            class="inline-flex shrink-0 items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition-all {selectedDayKey ===
-            day.key
-              ? 'bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white shadow-[0_6px_18px_rgba(14,165,233,0.3)]'
-              : day.isToday
-                ? 'border border-cyan-400/35 bg-cyan-500/10 text-cyan-100 hover:border-cyan-300/60'
-                : 'border border-sky-300/12 bg-[#050C1D]/70 text-slate-300 hover:border-sky-300/35 hover:text-white'}"
-          >
-            <span>{day.weekday}</span>
-            <span class="font-mono text-[11px] opacity-75">{day.dayNum}</span>
-            {#if day.count > 0}
-              <span
-                class="rounded-md px-1.5 py-0.5 font-mono text-[10px] tabular-nums {selectedDayKey ===
-                day.key
-                  ? 'bg-white/20 text-white'
-                  : 'bg-sky-300/12 text-[#38BDF8]'}"
-              >
-                {day.count}
-              </span>
-            {/if}
-          </button>
-        {/each}
+    <div class="calendar-controls">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <h2 class="font-display text-lg font-bold">{dayTabs[0].full} <span class="text-sky-300">–</span> {dayTabs[6].full}</h2>
+        <div class="states" role="group" aria-label="Broadcast status">
+          {#each statuses as value}
+            <button type="button" aria-pressed={status === value} onclick={() => status = value}>{value}</button>
+          {/each}
+        </div>
       </div>
+      <ScrollRail label="calendar">
+        <div class="dates no-scrollbar overflow-x-auto" role="group" aria-label="Broadcast day">
+          <button type="button" aria-pressed={selectedDayKey === 'all'} onclick={() => selectedDayKey = 'all'}>
+            All week <CalendarDays size={25}/><small>{matches.length} slots</small>
+          </button>
+          {#each dayTabs as day (day.key)}
+            <button type="button" title={day.full} aria-label={day.full + ', ' + day.count + ' broadcasts'}
+              aria-pressed={selectedDayKey === day.key} onclick={() => selectedDayKey = day.key}>
+              {day.weekday}<strong>{day.dayNum}</strong><small>{day.count} {day.count === 1 ? 'slot' : 'slots'}</small>
+            </button>
+          {/each}
+        </div>
       </ScrollRail>
-
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <p class="text-sm text-slate-300" aria-live="polite">
+          <b class="text-cyan-200">{filteredItems.length}</b> broadcasts · {selectedDayKey === 'all' ? 'All week' : dayTabs.find(day => day.key === selectedDayKey)?.full}
+        </p>
       <!-- Search, Stream Filter, View Mode & Refresh -->
       <div class="flex flex-wrap items-center gap-2 sm:gap-2.5">
         <div class="relative w-full sm:w-56 sm:flex-none">
@@ -608,6 +610,10 @@
       </div>
     </div>
 
+    </div>
+    {#if error && items.length}
+      <p class="mt-3 text-sm text-amber-200" role="status">Sync failed. Showing the last saved schedule.</p>
+    {/if}
     <!-- Error State -->
     {#if error && items.length === 0}
       <div class="mt-6 flex flex-col items-start justify-between gap-4 rounded-2xl border border-rose-400/25 bg-[#121629]/80 p-5 sm:flex-row sm:items-center">
@@ -634,6 +640,7 @@
         <button
           type="button"
           onclick={() => {
+            status = 'All';
             selectedDayKey = 'all';
             searchQuery = '';
             streamFilter = 'all';
@@ -666,8 +673,8 @@
 
               <div class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
                 {#each group.items as entry (entry.id)}
-                  {@const aired = entry.airingAt * 1000 <= nowMs}
-                  {@const airingSoon = !aired && entry.airingAt * 1000 - nowMs <= 2 * 3600 * 1000}
+                  {@const aired = !entry.isDelayed && entry.airingAt * 1000 <= nowMs}
+                  {@const airingSoon = !entry.isDelayed && !aired && entry.airingAt * 1000 - nowMs <= 2 * 3600 * 1000}
                   {@const progressPct = entry.totalEpisodes
                     ? Math.min(100, Math.round((entry.episode / entry.totalEpisodes) * 100))
                     : null}
@@ -824,7 +831,7 @@
       {#key `${airType}-${selectedDayKey}-${streamFilter}-list`}
         <div in:fade={{ duration: 140 }} class="mt-6 space-y-3">
           {#each filteredItems as entry (entry.id)}
-            {@const aired = entry.airingAt * 1000 <= nowMs}
+            {@const aired = !entry.isDelayed && entry.airingAt * 1000 <= nowMs}
             {@const labels = formatDayShortLabel(entry.airingAt)}
             <div class="group flex flex-col justify-between gap-3 rounded-2xl border border-sky-300/15 bg-[#081228]/94 p-3.5 md:bg-[#081228]/85 md:backdrop-blur-xl transition-colors hover:border-cyan-300/45 sm:flex-row sm:items-center sm:gap-4 sm:p-4">
               <div class="flex items-center gap-3 min-w-0 sm:gap-4">
@@ -926,3 +933,20 @@
     {/if}
   </div>
 </section>
+
+<style>
+  .calendar-hero{background:radial-gradient(ellipse at top right,#12496c,transparent 66%),linear-gradient(125deg,#0b1934,#060f21)}
+  .calendar-controls{margin-top:24px;padding:clamp(12px,2vw,24px);display:grid;grid-template-columns:minmax(0,1fr);gap:18px;background:#09162be6;border:1px solid #7dd3fc30;border-radius:24px}
+  .states,.dates{display:flex;gap:7px}
+  .states{flex-wrap:wrap}
+  .dates{scroll-snap-type:x proximity;padding:3px 0 6px}
+  .dates button,.states button{font-size:12px;font-weight:650;color:#bacde7;border:1px solid #8bc9ff28;background:#051125;border-radius:14px;cursor:pointer;transition:background .25s,border-color .25s,translate .25s}
+  .states button{padding:10px 12px}
+  .dates button{flex:1 0 85px;display:grid;justify-items:center;align-items:center;gap:5px;padding:12px 4px;scroll-snap-align:start}
+  .dates strong{font:700 26px/1.1 var(--font-display)}
+  .dates small{font-size:11px;color:#91cef4}
+  .calendar-controls button[aria-pressed=true]{background:linear-gradient(145deg,#154bb2,#086788);color:white;border-color:#5be7ff}
+  .dates button[aria-pressed=true] small{color:white}
+  @media(hover:hover){.dates button:hover,.states button:hover{translate:0 -2px;border-color:#72dfff}}
+  @media(max-width:540px){.states{gap:4px}.states button{padding:10px 7px;font-size:11px}.dates button{flex-basis:76px}}
+</style>

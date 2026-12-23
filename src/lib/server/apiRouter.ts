@@ -1,3 +1,4 @@
+import { calendarWeeks } from '../shared/calendarDays';
 import { canonicalOrigin } from '../shared/seo';
 import type {
   AnimeExternalLinkItem,
@@ -3948,76 +3949,73 @@ async function fetchAnimeScheduleCalendar(
 
     if (token) {
       try {
-        const d = new Date(nowMs);
-        const utcDate = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
-        const dayNum = utcDate.getUTCDay() || 7;
-        utcDate.setUTCDate(utcDate.getUTCDate() + 4 - dayNum);
-        const isoYear = utcDate.getUTCFullYear();
-        const yearStart = new Date(Date.UTC(isoYear, 0, 1));
-        const isoWeek = Math.ceil(((utcDate.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+        // Local days can cross UTC week and ISO year boundaries.
+        const batches = await Promise.allSettled(calendarWeeks(nowMs).map(async query => {
+          const res = await fetch(`${ANIMESCHEDULE_BASE}/timetables/${airType}?${query}`, {
+            headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+            signal: AbortSignal.timeout(8000)
+          });
+          if (!res.ok) return [];
+          const batch = await res.json() as RawAnimeScheduleTimetableEntry[];
+          return Array.isArray(batch) ? batch : [];
+        }));
+        const rows = batches.flatMap(result => result.status === 'fulfilled' ? result.value : []);
+        const seen = new Set<string>();
+        const relevant = rows.filter(row => {
+          if (!row.route || !row.episodeDate || !isValidIsoTimestamp(row.episodeDate)) return false;
+          const key = JSON.stringify([row.route, row.episodeNumber ?? row.episodeDate]);
+          if (seen.has(key) || Math.abs(Date.parse(row.episodeDate) - nowMs) > 7 * 86400000) return false;
+          seen.add(key);
+          return true;
+        });
+        if (relevant.length) {
+          const items: AnimeScheduleCalendarItem[] = relevant
+            .map((r, idx) => {
+              const epMs = Date.parse(r.episodeDate!);
+              const delayedUntilValid = isValidIsoTimestamp(r.delayedUntil) ? r.delayedUntil! : null;
+              const isDelayed = Boolean(
+                isValidIsoTimestamp(r.delayedFrom) ||
+                  (delayedUntilValid && Date.parse(delayedUntilValid) > nowMs)
+              );
+              return {
+                id: `${r.route}-${r.episodeNumber ?? idx}`,
+                route: r.route!,
+                title: (r.english || r.title || r.romaji || 'Untitled').trim(),
+                romajiTitle: (r.romaji || r.title || 'Untitled').trim(),
+                nativeTitle: r.native?.trim() || null,
+                airingAt: Math.floor(epMs / 1000),
+                episode: Math.max(1, Number(r.episodeNumber) || 1),
+                totalEpisodes: r.episodes && r.episodes > 0 ? r.episodes : null,
+                lengthMin: r.lengthMin && r.lengthMin > 0 ? r.lengthMin : null,
+                format: r.mediaTypes?.[0]?.name || 'TV',
+                season: null,
+                coverImage: proxySlowArtUrl(
+                  r.imageVersionRoute
+                    ? `${ANIMESCHEDULE_IMG_BASE}/${r.imageVersionRoute}`
+                    : null
+                ),
+                dominantColor: null,
+                averageScore: null,
+                trackedCount: 0,
+                studios: [],
+                genres: [],
+                streams: r.streams ? Object.keys(r.streams) : [],
+                subExists: airType === 'sub',
+                dubExists: airType === 'dub',
+                airType,
+                isDelayed,
+                delayedUntil: delayedUntilValid,
+                hasAired: epMs <= nowMs,
+              };
+            })
+            .sort((a, b) => a.airingAt - b.airingAt);
 
-        const res = await fetch(
-          `${ANIMESCHEDULE_BASE}/timetables/${airType}?year=${isoYear}&week=${isoWeek}`,
-          {
-            headers: {
-              Accept: 'application/json',
-              Authorization: `Bearer ${token}`,
-            },
-            signal: AbortSignal.timeout(8000),
-          },
-        );
-        if (res.ok) {
-          const rows = (await res.json()) as RawAnimeScheduleTimetableEntry[];
-          if (Array.isArray(rows) && rows.length > 0) {
-            const items: AnimeScheduleCalendarItem[] = rows
-              .filter((r) => r.route && isValidIsoTimestamp(r.episodeDate))
-              .map((r, idx) => {
-                const epMs = Date.parse(r.episodeDate!);
-                const delayedUntilValid = isValidIsoTimestamp(r.delayedUntil) ? r.delayedUntil! : null;
-                const isDelayed = Boolean(
-                  isValidIsoTimestamp(r.delayedFrom) ||
-                    (delayedUntilValid && Date.parse(delayedUntilValid) > nowMs)
-                );
-                return {
-                  id: `${r.route}-${r.episodeNumber ?? idx}`,
-                  route: r.route!,
-                  title: (r.english || r.title || r.romaji || 'Untitled').trim(),
-                  romajiTitle: (r.romaji || r.title || 'Untitled').trim(),
-                  nativeTitle: r.native?.trim() || null,
-                  airingAt: Math.floor(epMs / 1000),
-                  episode: Math.max(1, Number(r.episodeNumber) || 1),
-                  totalEpisodes: r.episodes && r.episodes > 0 ? r.episodes : null,
-                  lengthMin: r.lengthMin && r.lengthMin > 0 ? r.lengthMin : null,
-                  format: r.mediaTypes?.[0]?.name || 'TV',
-                  season: null,
-                  coverImage: proxySlowArtUrl(
-                    r.imageVersionRoute
-                      ? `${ANIMESCHEDULE_IMG_BASE}/${r.imageVersionRoute}`
-                      : null
-                  ),
-                  dominantColor: null,
-                  averageScore: null,
-                  trackedCount: 0,
-                  studios: [],
-                  genres: [],
-                  streams: r.streams ? Object.keys(r.streams) : [],
-                  subExists: airType === 'sub',
-                  dubExists: airType === 'dub',
-                  airType,
-                  isDelayed,
-                  delayedUntil: delayedUntilValid,
-                  hasAired: epMs <= nowMs,
-                };
-              })
-              .sort((a, b) => a.airingAt - b.airingAt);
-
-            return {
-              source: 'animeschedule-timetable',
-              airType,
-              updatedAt: new Date().toISOString(),
-              items,
-            };
-          }
+          return {
+            source: 'animeschedule-timetable',
+            airType,
+            updatedAt: new Date().toISOString(),
+            items,
+          };
         }
       } catch {
         // Fall through to public AnimeSchedule v3 ongoing API

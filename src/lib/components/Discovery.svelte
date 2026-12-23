@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AiCaptain from './AiCaptain.svelte';
   import ScrollRail from './ScrollRail.svelte';
   import type { AnimeSummary, EpisodeWatchProgressEntry, WatchlistEntry } from '../../types/anilist';
   import { Sparkles, ArrowRight } from 'lucide-svelte';
@@ -75,7 +76,13 @@
   {/if}
   {#if pool.length}
     <div class="panel">
-      <div class="flex items-center gap-2 text-cyan-200"><Sparkles size={17}/> <b>AI DISCOVERY</b></div>
+      <div class="flex items-center gap-4">
+        <AiCaptain {busy}/>
+        <div>
+          <div class="flex items-center gap-2 text-cyan-200"><Sparkles size={17}/> <b>AI DISCOVERY</b></div>
+          <p class="mt-2 font-display text-lg font-bold leading-tight sm:text-2xl">{busy ? "Finding your next anime..." : "What are you in the mood for?"}</p>
+        </div>
+      </div>
       <form onsubmit={(e)=>{e.preventDefault(); discover(query)}}>
         <input aria-label="Describe your ideal anime" placeholder="A mystery with clever plot twists…" maxlength="240" bind:value={query} disabled={busy}/>
         <button aria-label="Find anime" disabled={busy || !query.trim()}><ArrowRight/></button>

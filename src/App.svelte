@@ -344,6 +344,10 @@
 
   async function loadCalendar(airType: CalendarAirType = calendarAirType, forceRefresh = false) {
     const token = ++latestCalendarToken;
+    if (calendarAirType !== airType) {
+      calendarItems = [];
+      calendarUpdatedAt = null;
+    }
     calendarAirType = airType;
     loadingSchedule = true;
     calendarError = null;

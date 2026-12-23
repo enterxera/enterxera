@@ -721,6 +721,7 @@ export async function fetchCalendarFromAnimeSchedule(
   if (forceRefresh) params.set('refresh', '1');
 
   const res = await fetch(`/api/calendar?${params.toString()}`, {
+    signal: AbortSignal.timeout(18000),
     cache: forceRefresh ? 'no-store' : 'default',
     credentials: 'same-origin',
     headers: { Accept: 'application/json' },
