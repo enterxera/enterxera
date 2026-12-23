@@ -34,3 +34,30 @@ export function filterSchedule(items: NewReleaseItem[], mode: string, platform: 
     return terms.every(term => text.includes(term));
   });
 }
+
+export function trackerArtwork(item?: NewReleaseItem): string[] {
+  if (!item) return [];
+  const still = item.episodeThumbnail;
+  const banner = item.anime?.bannerImage;
+  const original = (src?: string | null) =>
+    src?.replace(/^https:\/\/image\.tmdb\.org\/t\/p\/[wh]\d+\//, 'https://image.tmdb.org/t/p/original/');
+  const fullStill = original(still);
+  const sources = [
+    item.isEpisodeStill && fullStill?.startsWith('https://image.tmdb.org/t/p/original/') ? fullStill : null,
+    original(banner), banner, fullStill, still, original(item.anime?.coverImage), item.anime?.coverImage
+  ];
+  return [...new Set(sources.filter((src): src is string => !!src))];
+}
+
+/** Fit within the source pixel budget, including browser zoom and high-DPI displays. */
+export function trackerFit(width: number, height: number, dpr: number, w: number, h: number) {
+  const density = dpr > 0 ? dpr : 1;
+  const scale = Math.min(1 / density, Math.max(width / w, height / h));
+  const shownWidth = Math.min(width, w * scale);
+  const shownHeight = Math.min(height, h * scale);
+  return {
+    width: shownWidth,
+    height: shownHeight,
+    coverage: (shownWidth * shownHeight) / (width * height)
+  };
+}

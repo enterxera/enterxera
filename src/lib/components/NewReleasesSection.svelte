@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { releaseTimeline, filterSchedule } from '../shared/releaseTimeline';
+  import { trackerBanner } from '../actions/trackerBanner';
+  import { releaseTimeline, filterSchedule, trackerArtwork } from '../shared/releaseTimeline';
   import { untrack } from 'svelte';
   import {
     BadgeCheck,
@@ -275,11 +276,20 @@
     return {all: match(groups.all), '24h': match(groups['24h']), matched: match(groups.matched), upcoming: match(groups.upcoming)};
   });
   let filteredReleases = $derived(results[activeFilter]);
-  let spotlight = $derived(filteredReleases[0]);
+  // The tracker follows the full broadcast timeline, independently of the grid.
+  let spotlight = $derived(timeline.past[0]);
 
   $effect(() => {
-    if (pending || enrichingMore || activeFilter === 'upcoming') return;
-    const batch = visibleReleases;
+    const due = timeline.next[0]?.publishedAt;
+    if (!due) return;
+    const timer = setTimeout(() => nowMs = Date.now(), Math.max(0, due - Date.now()));
+    return () => clearTimeout(timer);
+  });
+
+  $effect(() => {
+    if (pending || enrichingMore) return;
+    const batch = activeFilter === 'upcoming' ? [] : [...visibleReleases];
+    if (spotlight && !batch.some(item => item.id === spotlight.id)) batch.unshift(spotlight);
     const timer = setTimeout(() => void enrichPendingVisible(batch), 250);
     return () => clearTimeout(timer);
   });
@@ -295,12 +305,7 @@
 <section id="releases" use:reveal class="relative py-6 sm:py-10">
   <div class="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10">
     <header class="broadcast">
-      {#if spotlight}
-        {@const art = spotlight.anime?.bannerImage || spotlight.episodeThumbnail || spotlight.anime?.coverImage}
-        {#key art}
-          {#if art}<img class="backdrop" src={art} alt="" fetchpriority="high" referrerpolicy="no-referrer" onerror={e => e.currentTarget.setAttribute('hidden', '')}/>{/if}
-        {/key}
-      {/if}
+      <div class="backdrop" aria-hidden="true" use:trackerBanner={trackerArtwork(spotlight)}></div>
       <div class="program">
         <div class="flex items-center gap-2 text-xs font-bold tracking-widest text-cyan-200 uppercase">
           <Radio size={17} /> Episode tracker
@@ -323,13 +328,15 @@
         {#key spotlight.id}
           <button class="next" onclick={() => handleOpenItem(spotlight!)}>
             <span class="flex items-center gap-2 text-xs font-bold tracking-widest text-cyan-200 uppercase">
-              <i></i>{spotlight.isUpcoming ? 'Up next' : 'Latest episode'}
-              <span class="ml-auto tracking-normal normal-case">{spotlight.isUpcoming ? formatCountdownBadge(spotlight.airingAt,nowMs) : formatRelativeElapsed(spotlight.publishedAt,nowMs)}</span>
+              <i></i>Latest release
+              <span class="ml-auto tracking-normal normal-case">{formatRelativeElapsed(spotlight.publishedAt,nowMs)}</span>
             </span>
             <strong class="my-2 line-clamp-2 font-display text-xl">{spotlight.animeTitle}</strong>
             <span class="text-xs text-slate-200">{spotlight.episodeLabel || 'Episode'} · {formatExactLocalReleaseTime(spotlight.publishedAt,nowMs)}</span>
           </button>
         {/key}
+      {:else if !loading}
+        <span class="text-sm text-slate-200">No aired episodes available yet.</span>
       {/if}
     </header>
     {#if notice}<p role="alert" class="mt-3 text-sm text-amber-200">{notice}</p>{/if}
@@ -692,13 +699,13 @@
 
 <style>
   .broadcast{position:relative;isolation:isolate;display:flex;align-items:end;justify-content:space-between;gap:28px;overflow:hidden;border-radius:28px;border:1px solid #81d7ff40;background:radial-gradient(ellipse at 80% 0,#17577d,transparent 66%),#07122a;padding:clamp(22px,4vw,58px);min-height:320px}
-  .backdrop,.broadcast::before,.broadcast::after{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-  .backdrop{object-fit:cover;object-position:60% 32%;z-index:-3}
-  .broadcast::before{content:"";background:linear-gradient(90deg,#030a1afc,#051127a6 43%,transparent 88%),linear-gradient(0deg,#030918cf,transparent 95%);z-index:-2}
-  .broadcast::after{content:"";background:radial-gradient(ellipse at 36% 104%,#008fde55,transparent 55%);z-index:-1}
+  .backdrop,.broadcast::before{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+  .backdrop{display:flex;justify-content:flex-end;align-items:center;z-index:-3}
+  .backdrop :global(img){object-fit:cover;object-position:60% 36%;filter:none;flex:none}
+  .broadcast::before{content:"";background:linear-gradient(90deg,#030a1afc,#05112780 34%,transparent 66%),linear-gradient(0deg,#030918ad,transparent 68%);z-index:-2}
   h1{font-size:clamp(3rem,7.2vw,6.8rem);font-weight:800;letter-spacing:-.065em;line-height:1.1;margin:10px 0 18px}
   h1 span{color:#54e7ff}
-  .next,.refresh{border:1px solid #b9eaff4a;background:#071329da;backdrop-filter:blur(14px);transition:background .25s,border-color .25s,translate .25s}
+  .next,.refresh{border:1px solid #b9eaff4a;background:#071329da;transition:background .25s,border-color .25s,translate .25s}
   .next{width:min(100%,360px);text-align:left;padding:20px;border-radius:20px;box-shadow:0 16px 40px #0004}
   .next i{width:7px;height:7px;border-radius:50%;background:#60f5e2}
   .refresh{display:flex;align-items:center;gap:8px;border-radius:100px;padding:0 15px;min-height:42px}
@@ -730,13 +737,9 @@
     .next{width:100%;padding:16px}
   }
   @media(prefers-reduced-motion:no-preference){
-    .backdrop{animation:focus-in 1.3s ease-out both}
     .next,article{animation:arrive .48s cubic-bezier(.2,.75,.25,1) var(--delay,0ms) backwards}
     .next i{animation:beacon 2.4s ease-out infinite}
-    .broadcast::after{animation:glow 8s ease-in-out infinite alternate}
   }
   @keyframes arrive{from{opacity:0;transform:translateY(16px)}}
-  @keyframes focus-in{from{opacity:0;transform:scale(1.06)}}
   @keyframes beacon{from{box-shadow:0 0 0 0 #5dffe8aa}to{box-shadow:0 0 0 9px transparent}}
-  @keyframes glow{to{transform:translateX(25%);opacity:.5}}
 </style>

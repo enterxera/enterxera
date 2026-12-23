@@ -53,3 +53,34 @@ test('four filters separate future and past, including exact cutoff and MAL matc
   assert.deepEqual(filterSchedule(past,'matched','X','studio',now).map(x=>x.id),['verified']);
   assert.deepEqual(next.map(x=>x.id),['next']);
 });
+
+import {trackerArtwork} from '../src/lib/shared/releaseTimeline.ts';
+
+test('tracker keeps the newest aired item even with upcoming or empty search results',()=>{
+  const rows=[ep('old',-5000),ep('latest',-1),ep('future',1000)];
+  const {past,next}=releaseTimeline(rows,[],now);
+  assert.equal(filterSchedule(next,'upcoming','ALL','',now)[0].id,'future');
+  assert.equal(filterSchedule(past,'all','ALL','no match',now).length,0);
+  assert.equal(past[0].id,'latest');
+  assert.equal(releaseTimeline(rows,[],now+1000).past[0].id,'future');
+});
+test('tracker prefers original TMDB still, then banner, without changing card URLs',()=>{
+  const item={isEpisodeStill:true,episodeThumbnail:'https://image.tmdb.org/t/p/w500/test.jpg',anime:{bannerImage:'https://example.org/banner.jpg'}};
+  assert.deepEqual(trackerArtwork(item),['https://image.tmdb.org/t/p/original/test.jpg',item.anime.bannerImage,item.episodeThumbnail]);
+  assert.deepEqual(trackerArtwork(),[]);
+  assert.equal(trackerArtwork({...item,episodeThumbnail:'https://example.org/small.jpg'})[0],item.anime.bannerImage);
+});
+
+import {trackerFit} from '../src/lib/shared/releaseTimeline.ts';
+test('banner never stretches pixels even on high density and cropped screens',()=>{
+  for (const [width,height,dpr,w,h] of [
+    [1360,320,1,1000,240],[1360,320,2,1920,1080],[380,380,3,1600,400],
+    [1360,320,1,3840,2160],[380,380,2,500,750]
+  ]) {
+    const fit=trackerFit(width,height,dpr,w,h);
+    assert.ok(Math.max(fit.width/w,fit.height/h)*dpr <= 1.000001);
+    assert.ok(fit.coverage <= 1);
+  }
+  assert.equal(trackerFit(1360,320,1,3840,2160).coverage,1);
+  assert.equal(trackerFit(1360,320,2,1920,1080).width,960);
+});
