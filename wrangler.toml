@@ -24,3 +24,11 @@ database_id = "8f933b73-c4ae-443e-952b-9e6bfbfd98ff"
 # [[r2_buckets]]
 # binding = "MEDIA_BUCKET"
 # bucket_name = "enterxera-media"
+
+[ai]
+binding = "AI"
+
+[[ratelimits]]
+name = "DISCOVERY_LIMIT"
+namespace_id = "4201"
+simple = { limit = 8, period = 60 }

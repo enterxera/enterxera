@@ -34,7 +34,7 @@
     type BioInlineToken,
     type CharacterBioStat,
   } from '../shared/characterMarkup';
-  import { watchImg } from '../utils/imgAction';
+  function lockPortraitScroll(_node: HTMLElement) { return { destroy: lockBodyScroll() }; }
   import AnimeSkeletonScreen from './AnimeSkeletonScreen.svelte';
   import MangaDossierModal from './MangaDossierModal.svelte';
   import type {
@@ -660,7 +660,6 @@
                 <img
                   src={activePortraitUrl}
                   alt={detail.name}
-                  use:watchImg
                   referrerpolicy="no-referrer"
                   onerror={() => (portraitFailed = true)}
                   class="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.03]"
@@ -1683,7 +1682,7 @@
 {#if portraitLightboxOpen && activePortraitUrl}
   <div
     use:portal
-    use:lockBodyScroll
+    use:lockPortraitScroll
     transition:fade={{ duration: 150 }}
     role="dialog"
     aria-modal="true"

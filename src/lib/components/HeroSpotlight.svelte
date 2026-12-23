@@ -25,6 +25,28 @@
   let thumbFailed = $state<Record<string, boolean>>({});
   let thumbLoaded = $state<Record<string, boolean>>({});
 
+  let suspended = $state(false);
+  let reduced = $state(false);
+  let visible = $state(true);
+  let stage: HTMLElement;
+  let stopped = $derived(paused || suspended || reduced || !visible);
+  $effect(() => {
+    const media = matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => {
+      reduced = media.matches;
+      suspended = document.hidden || !!(navigator as Navigator & {connection?:{saveData:boolean}}).connection?.saveData;
+    };
+    update();
+    const observer = new IntersectionObserver(([entry]) => visible = entry.isIntersecting);
+    observer.observe(stage);
+    media.addEventListener('change',update);
+    document.addEventListener('visibilitychange',update);
+    return () => {
+      observer.disconnect();
+      media.removeEventListener('change',update);
+      document.removeEventListener('visibilitychange',update);
+    };
+  });
   let touchStartX = 0;
   let touchStartY = 0;
   let remainingMs = 7000;
@@ -93,7 +115,7 @@
       lastTimedIndex = idx;
       remainingMs = 7000;
     }
-    if (heroWorks.length <= 1 || paused) return;
+    if (heroWorks.length <= 1 || stopped) return;
 
     slideStartedAt = Date.now();
     const wait = Math.max(250, remainingMs);
@@ -112,7 +134,7 @@
   $effect(() => {
     if (typeof Image === 'undefined' || typeof window === 'undefined' || heroWorks.length <= 1) return;
     const navConn = (navigator as { connection?: { saveData?: boolean } }).connection;
-    if (window.innerWidth < 768 || navConn?.saveData) return;
+    if (!visible || suspended || reduced || window.innerWidth < 768 || navConn?.saveData) return;
     if (!currentBannerSrc || !imageLoaded[currentBannerSrc]) return;
 
     const next = heroWorks[(activeIndex + 1) % heroWorks.length];
@@ -167,7 +189,7 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <section
-  id="top"
+  id="top" bind:this={stage}
   aria-label="Featured trending anime"
   aria-roledescription="carousel"
   onmouseenter={() => (paused = true)}
@@ -188,8 +210,8 @@
       {#key currentWork.id}
         {@const bannerSrc = currentWork.bannerImage || currentWork.heroPoster || currentWork.coverImage}
         <div
-          in:fade={{ duration: 700 }}
-          out:fade={{ duration: 450 }}
+          in:fade={{ duration: reduced ? 0 : 700 }}
+          out:fade={{ duration: reduced ? 0 : 450 }}
           class="absolute inset-0 overflow-hidden bg-[#040814]"
         >
           {#if bannerSrc && !imageFailed[bannerSrc]}
@@ -210,7 +232,7 @@
               alt={`${currentWork.title} key art`}
               decoding="async"
               referrerpolicy="no-referrer"
-              class="animate-ken-burns gpu-layer h-full w-full object-cover transition-opacity duration-300 {currentWork.bannerImage ? 'object-[55%_25%]' : 'object-[center_20%]'} {imageLoaded[bannerSrc] ? 'opacity-100' : 'opacity-0'}"
+              style:animation-play-state={stopped ? 'paused' : 'running'} class="animate-ken-burns gpu-layer h-full w-full object-cover transition-opacity duration-300 {currentWork.bannerImage ? 'object-[55%_25%]' : 'object-[center_20%]'} {imageLoaded[bannerSrc] ? 'opacity-100' : 'opacity-0'}"
             />
           {:else}
             <div
@@ -228,7 +250,7 @@
 
           <!-- Editorial cinema scrims for razor-sharp typography + deep bottom melt -->
           <div
-            class="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#040814] via-[#050C1F]/84 via-42% to-[#040814]/15"
+            class="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#040814] via-[#050C1F]/58 via-36% to-[#040814]/15"
             aria-hidden="true"
           ></div>
           <div
@@ -244,17 +266,17 @@
       >
         <div class="flex flex-col justify-between gap-6 lg:flex-row lg:items-end lg:gap-10">
           <!-- Left Editorial Spotlight Stack -->
-          <div class="grid max-w-2xl">
+          <div class="spotlight grid max-w-2xl" style:--tone={accentColor}>
           {#key currentWork.id}
             <div
-              in:fly={{ y: 20, duration: 500, delay: 60 }}
-              out:fade={{ duration: 220 }}
+              in:fly={{ y: 20, duration: reduced ? 0 : 500, delay: 60 }}
+              out:fade={{ duration: reduced ? 0 : 220 }}
               class="col-start-1 row-start-1 max-w-2xl"
             >
               <div
                 class="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-semibold tracking-wider text-slate-200/85 uppercase"
               >
-                <span class="inline-flex items-center gap-2 text-[#38BDF8]">
+                <span class="rank inline-flex items-center gap-2 text-cyan-100">
                   <span
                     class="inline-block h-3.5 w-1 rounded-full bg-gradient-to-b from-[#22D3EE] to-[#2563EB]"
                     aria-hidden="true"
@@ -413,7 +435,7 @@
                         {#key activeIndex}
                           <span
                             class="animate-slide-progress block h-full w-full rounded-full bg-gradient-to-r from-[#38BDF8] to-[#22D3EE]"
-                            style:animation-play-state={paused ? 'paused' : 'running'}
+                            style:animation-play-state={stopped ? 'paused' : 'running'}
                           ></span>
                         {/key}
                       {:else if idx < activeIndex}
@@ -545,7 +567,7 @@
                         <div class="h-1 w-full bg-white/20">
                           <div
                             class="animate-slide-progress h-full w-full bg-gradient-to-r from-[#2563EB] to-[#22D3EE]"
-                            style:animation-play-state={paused ? 'paused' : 'running'}
+                            style:animation-play-state={stopped ? 'paused' : 'running'}
                           ></div>
                         </div>
                       {/key}
@@ -560,3 +582,11 @@
     </div>
   {/if}
 </section>
+
+<style>
+  .spotlight{position:relative;isolation:isolate;text-shadow:0 2px 16px #000}
+  .spotlight::before{content:"";position:absolute;inset:-12% -15%;z-index:-1;background:radial-gradient(ellipse at 35% 60%,#030918cc,transparent 72%);pointer-events:none}
+  .rank{border:1px solid color-mix(in srgb,var(--tone),white 35%);border-radius:999px;padding:6px 12px;background:color-mix(in srgb,var(--tone) 30%,#050b1a);box-shadow:0 0 30px color-mix(in srgb,var(--tone) 35%,transparent)}
+  @media(min-width:1024px){.spotlight{padding:24px;border-left:3px solid var(--tone);background:linear-gradient(105deg,#040917c9,transparent 92%);border-radius:0 24px 24px 0}}
+  @media(max-width:639px){#top{touch-action:pan-y pinch-zoom}.spotlight{font-size:14px}}
+</style>

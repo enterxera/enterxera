@@ -6,6 +6,7 @@
   import CatalogSection from './lib/components/CatalogSection.svelte';
   import CharacterDetailPage from './lib/components/CharacterDetailPage.svelte';
   import CookieConsentBanner from './lib/components/CookieConsentBanner.svelte';
+  import Discovery from './lib/components/Discovery.svelte';
   import HeroSpotlight from './lib/components/HeroSpotlight.svelte';
   import HomeFaqSection from './lib/components/HomeFaqSection.svelte';
   import Navbar from './lib/components/Navbar.svelte';
@@ -750,6 +751,7 @@
           onToggleWatchlist={toggleWatchlist}
         />
 
+        <Discovery works={[...trending, ...simulcasts, ...topRated]} {watchlist} progress={episodeProgressMap} open={openAnimeDetail} />
         <StreamingPartnersMarquee />
 
         <!-- Quick Page Shortcuts Bar -->

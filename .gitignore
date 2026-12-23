@@ -1,11 +1,60 @@
+# Node, SvelteKit and Vite
 node_modules/
+.svelte-kit/
+.vite/
+.vite-temp/
 build/
 dist/
-coverage/
-.svelte-kit/
+*.tsbuildinfo
+.eslintcache
+
+# Rust Worker compilation output
+/backend-rust/target/
+
+# Cloudflare local state, D1 and development secrets
 .wrangler/
-.DS_Store
-*.log
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+!.dev.vars.template
+
+# Local environment files and private keys
 .env*
 !.env.example
+!.env.template
+*.key
+*.p12
+*.pfx
+*.private.pem
+.clasprc.json
+
+# Local data and database sidecars
 .data/
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+*.db-wal
+*.db-shm
+
+# Test output and diagnostics
+coverage/
+.nyc_output/
+playwright-report/
+test-results/
+*.log
+*.log.*
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+*~
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json.example

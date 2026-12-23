@@ -226,10 +226,15 @@
         meanScore: null,
         genres: [],
         studios: [],
-        coverImage: item.posterImage || '',
+        coverImage: item.posterImage || null,
+        popularity: 0,
+        favourites: 0,
+        trending: 0,
+        coverColor: null,
+        nextAiringEpisode: null,
+        siteUrl: `/anime/${targetId}`,
         bannerImage: null,
         source: null,
-        isAdult: false,
       });
     }
   }
@@ -656,8 +661,6 @@
           >
             {#if plat.value}
               <PlatformLogoBadge platform={plat.value} label={plat.label} compact={true} iconOnly={true} />
-            {:else if plat.badge === 'free' && selectedPlatform !== plat.value}
-              <span class="h-1.5 w-1.5 rounded-full bg-emerald-400" aria-hidden="true"></span>
             {/if}
             <span>{plat.label}</span>
           </button>

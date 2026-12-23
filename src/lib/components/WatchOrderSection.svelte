@@ -234,7 +234,40 @@
       </button>
     </div>
   {:else if watchOrder}
-    <!-- Section Header -->
+    <details class="mb-6 rounded-3xl border border-sky-300/20 bg-[#091529] p-4 sm:p-6" open>
+      <summary class="cursor-pointer text-lg font-bold text-cyan-200">XEra Universe · {watchOrder.franchiseTitle}</summary>
+      <p class="my-3 text-xs text-slate-300">Main story · {orderMode === 'release' ? 'Release order' : 'Chronological order'} · Select a title to explore</p>
+      <div class="flex snap-x items-stretch overflow-x-auto pb-3">
+        {#each activeSteps as step,i}
+          {#if i > 0}
+            <span class="flex shrink-0 items-center text-sky-400" aria-hidden="true">
+              <span class="w-5 border-t border-sky-400"></span>{step.stepNumber === activeSteps[i-1].stepNumber ? '∥' : '›'}
+            </span>
+          {/if}
+          <button class="w-36 shrink-0 snap-start rounded-xl border p-2 text-left text-xs {step.isCurrent ? 'border-cyan-300 bg-cyan-400/15' : 'border-sky-300/20 bg-slate-900 hover:border-white'}"
+            aria-current={step.isCurrent ? 'step' : undefined} disabled={step.isCurrent} onclick={()=>onSelectAnimeId(step.id)}>
+            <span class="block text-cyan-200">{step.isCurrent ? 'You are here' : '#' + step.stepNumber} · {step.format}</span>
+            {#if step.coverImage}<img class="my-2 aspect-[5/4] w-full rounded-lg object-cover object-top" loading="lazy" decoding="async" alt="" src={step.coverImage}/>{/if}
+            <strong>{step.title}</strong>
+          </button>
+        {/each}
+      </div>
+      {#if extraCategories.length}
+        <div class="ml-2 border-l border-sky-400/50 pl-4">
+          <p class="py-2 text-xs uppercase tracking-widest text-sky-200">Franchise branches</p>
+          <div class="flex flex-wrap gap-2">
+            {#each extraCategories as group}
+              <button class="rounded-xl border border-sky-300/20 px-3 py-3 text-xs aria-pressed:bg-sky-700" aria-pressed={activeExtraTab===group.key} onclick={()=>activeExtraTab=group.key}>{group.label}</button>
+            {/each}
+          </div>
+          <div class="mt-3 flex gap-2 overflow-x-auto pb-2">
+            {#each activeExtraGroup?.items ?? [] as item}
+              <button class="w-44 shrink-0 rounded-xl bg-slate-800 p-3 text-left text-xs hover:text-cyan-300 disabled:text-cyan-300" disabled={item.isCurrent} onclick={()=>handleSelectCompanion(item)}>{item.title} · {item.seasonYear ?? item.format}</button>
+            {/each}
+          </div>
+        </div>
+      {/if}
+    </details>
     <div class="flex flex-col justify-between gap-4 border-b border-sky-300/15 pb-5 md:flex-row md:items-end">
       <div>
         <div class="flex flex-wrap items-center gap-3">
