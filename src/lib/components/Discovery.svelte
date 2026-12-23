@@ -106,7 +106,7 @@
         <ScrollRail label="recommendations">
         <div class="rail no-scrollbar">
           {#each picks as {w}}
-            <button class="pick" onclick={()=>open(w.id)}>
+            <button class="pick" title={w.title} onclick={()=>open(w.id)}>
               <div>{#if w.coverImage}<img src={w.coverImage} loading="lazy" decoding="async" alt="" />{/if}</div>
               <strong class="line-clamp-2">{w.title}</strong>
               <small>{w.genres.slice(0,2).join(' · ')}</small>
@@ -135,7 +135,25 @@
   .resume img{width:54px;height:78px}
   progress{width:130px;height:5px;accent-color:cyan}
   small{display:block;color:#a6bdd6;font-size:12px;margin-top:6px}
-  .pick{width:clamp(124px,13vw,178px);background:transparent;padding:0;align-self:flex-start}
-  .pick div{aspect-ratio:2/3;margin-bottom:9px;background:#142339;border-radius:12px}
+  .rail .pick{
+    display:flex;flex-direction:column;align-items:stretch;
+    width:clamp(136px,13vw,178px);padding:0 0 12px;
+    background:linear-gradient(160deg,#193859,#10213b);
+    border:1px solid #325172;border-radius:15px;overflow:hidden;
+    transition:border-color .2s,box-shadow .2s,color .2s;
+  }
+  .pick div{aspect-ratio:2/3;overflow:hidden;background:#142339}
+  .pick div img{display:block;border-radius:0;transition:transform .35s ease}
+  .pick strong{margin:10px 10px 0;line-height:1.4;min-height:2.8em;overflow-wrap:anywhere}
+  .pick small{margin:5px 10px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#b5cce4}
+  .rail .pick:is(:hover,:focus-visible){
+    background:linear-gradient(160deg,#204972,#163454);
+    border-color:#66dafa;box-shadow:0 4px 12px #007bb933;
+  }
+  .pick:focus-visible{outline:2px solid #86edff;outline-offset:0}
+  @media (hover:hover) and (prefers-reduced-motion:no-preference){
+    .pick:hover img{transform:scale(1.035)}
+  }
+  @media (prefers-reduced-motion:reduce){.rail .pick{transition:none}}
   img{border-radius:12px;width:100%;height:100%;object-fit:cover}
 </style>
