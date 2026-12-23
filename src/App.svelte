@@ -620,11 +620,13 @@
   }
 
   async function jumpToGenre(genre: string) {
+    globalSearchQuery = null;
     footerGenre = genre;
     await navigateToView('browse');
   }
 
   async function jumpToSearch(query: string) {
+    footerGenre = null;
     globalSearchQuery = query;
     await navigateToView('browse');
   }

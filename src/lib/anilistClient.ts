@@ -985,6 +985,9 @@ export async function fetchStudiosFromBrowser(
 
 export async function fetchCatalogFromBrowser(opts: {
   q?: string;
+  year?: number;
+  status?: string;
+  signal?: AbortSignal;
   format?: string;
   genre?: string;
   platform?: string;
@@ -1005,19 +1008,14 @@ export async function fetchCatalogFromBrowser(opts: {
   const licensedBy = PLATFORM_LICENSE_MAP[platformRaw];
   const sort = ALLOWED_SORTS.has(sortRaw) ? sortRaw : 'POPULARITY_DESC';
 
-  const cacheKey = `browser_catalog_mal_v2:${q}:${format ?? ''}:${genre ?? ''}:${platformRaw}:${sort}:${page}:${perPage}`;
+  const {year, status, signal} = opts;
+  const cacheKey = 'catalog_v3:' + JSON.stringify([q,format,genre,platformRaw,sort,page,perPage,year,status]);
   const cached = getClientCached<CatalogPageResponse>(cacheKey);
   if (cached) return cached;
 
-  // Primary: Official MyAnimeList API v2 when no AniList-exclusive filters (genre / licensedBy / romaji sort) are active
-  const canUseDirectMalCatalog =
-    !genre &&
-    !licensedBy &&
-    (q.length >= 2 ||
-      sort === 'POPULARITY_DESC' ||
-      sort === 'SCORE_DESC' ||
-      sort === 'TRENDING_DESC' ||
-      sort === 'START_DATE_DESC');
+  // Only use the ranking endpoint when it can filter and sort the entire result set.
+  const canUseDirectMalCatalog = !q && !format && !genre && !licensedBy && !status && !year &&
+    (sort === 'POPULARITY_DESC' || sort === 'SCORE_DESC');
 
   if (canUseDirectMalCatalog) {
     try {
@@ -1026,11 +1024,10 @@ export async function fetchCatalogFromBrowser(opts: {
         page: String(page),
         perPage: String(perPage),
       });
-      if (q) params.set('q', q);
-      if (format) params.set('format', format);
+
 
       const malRes = await fetch(`/api/mal/catalog?${params.toString()}`, {
-        signal: AbortSignal.timeout(getAdaptiveTimeoutMs(12000)),
+        signal: AbortSignal.any([AbortSignal.timeout(getAdaptiveTimeoutMs(12000)), ...(signal ? [signal] : [])]),
       });
       if (malRes.ok) {
         const malJson = (await malRes.json()) as {
@@ -1050,7 +1047,9 @@ export async function fetchCatalogFromBrowser(opts: {
     }
   }
 
+  signal?.throwIfAborted();
   const aniToMalMap = await getClixAniToMalMap();
+  signal?.throwIfAborted();
 
   const query = `
     query BrowseAnime(
@@ -1059,6 +1058,9 @@ export async function fetchCatalogFromBrowser(opts: {
       $search: String,
       $format: MediaFormat,
       $genre: String,
+      $tag: String,
+      $status: MediaStatus,
+      $year: Int,
       $licensedBy: [String],
       $sort: [MediaSort]
     ) {
@@ -1075,6 +1077,9 @@ export async function fetchCatalogFromBrowser(opts: {
           search: $search,
           format: $format,
           genre: $genre,
+          tag: $tag,
+          status: $status,
+          seasonYear: $year,
           licensedBy_in: $licensedBy,
           sort: $sort
         ) {
@@ -1091,7 +1096,10 @@ export async function fetchCatalogFromBrowser(opts: {
   };
   if (q) variables.search = q;
   if (format) variables.format = format;
-  if (genre) variables.genre = genre;
+  if (genre === 'Mecha') variables.tag = genre;
+  else if (genre) variables.genre = genre;
+  if (status) variables.status = status;
+  if (year) variables.year = year;
   if (licensedBy) variables.licensedBy = licensedBy;
 
   const data = await queryAniListBrowser<{
@@ -1099,7 +1107,7 @@ export async function fetchCatalogFromBrowser(opts: {
       pageInfo: CatalogPageResponse['pageInfo'];
       media: RawMediaNode[];
     };
-  }>(query, variables);
+  }>(query, variables, signal);
 
   const items = data.Page.media
     .map((m) => {

@@ -1,16 +1,17 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import ScrollRail from './ScrollRail.svelte';
   import {
     Bookmark,
-    Check,
     Film,
+    Tv,
+    Check,
     LayoutGrid,
     List,
     Loader2,
     Play,
     Search,
     Star,
-    Tv,
     X,
   } from 'lucide-svelte';
   import { fly } from 'svelte/transition';
@@ -49,6 +50,8 @@
     { label: 'Movies', value: 'MOVIE' },
     { label: 'OVA', value: 'OVA' },
     { label: 'ONA', value: 'ONA' },
+    { label: 'Specials', value: 'SPECIAL' },
+    { label: 'TV Shorts', value: 'TV_SHORT' },
   ] as const;
 
   const GENRES = [
@@ -82,6 +85,12 @@
     { label: 'Netflix', value: 'Netflix', badge: null },
   ] as const;
 
+  const years = Array.from({length: new Date().getFullYear() - 1958}, (_, i) => new Date().getFullYear() + 1 - i);
+  let year = $state('');
+  let status = $state('');
+  let controller: AbortController | undefined;
+  let moreError = $state(false);
+  let feature = $state<AnimeSummary | undefined>();
   let searchQuery = $state('');
   let selectedFormat = $state('');
   let selectedGenre = $state('All Genres');
@@ -92,8 +101,8 @@
   let items = $state<AnimeSummary[]>([]);
   let currentPage = $state(1);
   let hasNextPage = $state(false);
-  let totalCount = $state(0);
-  let loading = $state(false);
+
+  let loading = $state(true);
   let loadingMore = $state(false);
   let errorMsg = $state<string | null>(null);
   let imageErrors = $state<Record<string, boolean>>({});
@@ -133,7 +142,7 @@
         const data = (await res.json()) as GlobalSearchResponse;
         if (!controller.signal.aborted) {
           searchSuggestions = Array.isArray(data.items) ? data.items : [];
-          activeSuggestionIndex = searchSuggestions.length > 0 ? 0 : -1;
+          activeSuggestionIndex = -1;
         }
       }
     } catch {
@@ -148,6 +157,9 @@
   }
 
   function handleSearchInput(val: string) {
+    suggestionAbortController?.abort();
+    searchSuggestions = [];
+    activeSuggestionIndex = -1;
     searchQuery = val;
     searchSuggestionsOpen = true;
     clearTimeout(suggestionDebounceTimer);
@@ -162,6 +174,12 @@
       activeSuggestionIndex = -1;
     }
   }
+
+  $effect(() => {
+    if (activeSuggestionIndex >= 0 && searchSuggestionsOpen) {
+      document.getElementById(`catalog-opt-${activeSuggestionIndex}`)?.scrollIntoView({block: 'nearest'});
+    }
+  });
 
   function handleSearchKeydown(e: KeyboardEvent) {
     if (e.key === 'Escape') {
@@ -183,7 +201,7 @@
       e.preventDefault();
       searchSuggestionsOpen = true;
       activeSuggestionIndex =
-        (activeSuggestionIndex - 1 + searchSuggestions.length) % searchSuggestions.length;
+        activeSuggestionIndex <= 0 ? searchSuggestions.length - 1 : activeSuggestionIndex - 1;
       return;
     }
 
@@ -203,10 +221,11 @@
 
   function selectSuggestion(item: GlobalSearchSuggestion) {
     searchSuggestionsOpen = false;
+    cancelSuggestions();
     searchQuery = item.title;
     const targetId =
       item.malId ||
-      (item.id.startsWith('mal:') ? Number(item.id.replace('mal:', '')) : item.anilistId || 0);
+      (item.id.startsWith('mal:') ? Number(item.id.replace('mal:', '')) : 0);
 
     if (targetId) {
       onSelectAnime({
@@ -241,10 +260,15 @@
   }
 
   let spotlightWork = $derived(
-    initialWorks.find((w) => w.bannerImage) ?? initialWorks[0]
+    initialWorks.find(w => w.bannerImage) ?? feature ?? initialWorks[0]
   );
 
   async function fetchCatalog(pageToLoad: number, append: boolean) {
+    if (append && (loading || loadingMore || !hasNextPage)) return;
+    controller?.abort();
+    const request = new AbortController();
+    controller = request;
+    moreError = false;
     if (append) {
       loadingMore = true;
     } else {
@@ -254,6 +278,9 @@
 
     try {
       const data = await fetchCatalogFromBrowser({
+        signal: request.signal,
+        year: year ? Number(year) : undefined,
+        status: status || undefined,
         q: searchQuery.trim() || undefined,
         format: selectedFormat || undefined,
         genre: selectedGenre !== 'All Genres' ? selectedGenre : undefined,
@@ -262,15 +289,21 @@
         page: pageToLoad,
         perPage: 20,
       });
-      items = append ? [...items, ...data.items] : data.items;
+      if (request.signal.aborted) return;
+      const merged = append ? [...items, ...data.items] : data.items;
+      items = [...new Map(merged.map(item => [item.id, item])).values()];
+      feature ??= items.find(item => item.bannerImage) ?? items[0];
       currentPage = data.pageInfo.currentPage;
-      hasNextPage = data.pageInfo.hasNextPage;
-      totalCount = data.pageInfo.total;
-    } catch (err) {
-      errorMsg = err instanceof Error ? err.message : 'Unable to query anime catalog';
+      hasNextPage = data.pageInfo.hasNextPage && currentPage < 50;
+    } catch {
+      if (request.signal.aborted) return;
+      if (append) moreError = true;
+      else errorMsg = 'The catalog is temporarily unavailable. Please retry.';
     } finally {
-      loading = false;
-      loadingMore = false;
+      if (!request.signal.aborted) {
+        loading = false;
+        loadingMore = false;
+      }
     }
   }
 
@@ -278,37 +311,53 @@
 
   $effect(() => {
     if (externalGenre && (GENRES as readonly string[]).includes(externalGenre)) {
+      searchQuery = '';
       selectedGenre = externalGenre;
     }
   });
 
   $effect(() => {
     if (externalQuery && externalQuery.trim()) {
+      selectedGenre = 'All Genres';
       searchQuery = externalQuery.trim();
     }
   });
 
+  let filterKey = $derived(JSON.stringify([searchQuery.trim(), selectedFormat, selectedGenre, selectedPlatform, sortBy, year, status]));
+  let hasFilters = $derived(Boolean(searchQuery || selectedFormat || selectedGenre !== 'All Genres' || selectedPlatform || year || status || sortBy !== 'POPULARITY_DESC'));
+
   $effect(() => {
-    const _q = searchQuery;
-    const _f = selectedFormat;
-    const _g = selectedGenre;
-    const _p = selectedPlatform;
-    const _s = sortBy;
-
-    clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(() => {
-      void _q;
-      void _f;
-      void _g;
-      void _p;
-      void _s;
-      fetchCatalog(1, false);
-    }, 260);
-
+    void filterKey;
+    controller?.abort();
+    loading = true;
+    loadingMore = false;
+    moreError = false;
+    errorMsg = null;
+    hasNextPage = false;
+    items = [];
+    debounceTimer = setTimeout(() => void fetchCatalog(1, false), searchQuery.trim() ? 280 : 0);
     return () => clearTimeout(debounceTimer);
   });
 
+  function cancelSuggestions() {
+    clearTimeout(suggestionDebounceTimer);
+    suggestionAbortController?.abort();
+    searchSuggestionsOpen = false;
+    searchSuggestionsLoading = false;
+    activeSuggestionIndex = -1;
+    searchSuggestions = [];
+  }
+
+  onDestroy(() => {
+    controller?.abort();
+    suggestionAbortController?.abort();
+    clearTimeout(suggestionDebounceTimer);
+  });
+
   function resetFilters() {
+    cancelSuggestions();
+    year = '';
+    status = '';
     searchQuery = '';
     selectedFormat = '';
     selectedGenre = 'All Genres';
@@ -326,105 +375,13 @@
   }}
 />
 
-<section id="browse" use:reveal class="relative py-8 sm:py-12 lg:py-16">
+<section id="browse" use:reveal class="relative py-6 sm:py-10">
   <div class="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10">
-    <!-- Frosted Sapphire Spotlight Card -->
-    {#if spotlightWork}
-      <div
-        class="relative mb-10 grid grid-cols-1 overflow-hidden rounded-3xl border border-sky-300/15 bg-[#0A1428]/92 shadow-[0_24px_64px_rgba(3,10,28,0.8)] md:bg-[#0A1428]/55 md:backdrop-blur-2xl sm:mb-14 lg:grid-cols-12"
-      >
-        <div class="relative aspect-[16/9] overflow-hidden bg-[#050C1D] lg:col-span-7 lg:aspect-auto lg:min-h-[340px]">
-          {#if (spotlightWork.bannerImage || spotlightWork.coverImage)}
-            {@const spotSrc = spotlightWork.bannerImage || spotlightWork.coverImage || ''}
-            {#if !imageLoaded[spotSrc]}
-              <div class="exe-shimmer absolute inset-0"></div>
-            {/if}
-            <img
-              use:watchImg={{
-                src: spotSrc,
-                onLoad: () => (imageLoaded[spotSrc] = true),
-                onError: () => (imageErrors[spotSrc] = true),
-              }}
-              src={spotSrc}
-              alt={`${spotlightWork.title} spotlight`}
-              loading="eager"
-              decoding="async"
-              referrerpolicy="no-referrer"
-              class="h-full w-full object-cover object-center transition-[transform,opacity] duration-700 hover:scale-[1.03] {imageLoaded[spotSrc] ? 'opacity-100' : 'opacity-0'}"
-            />
-          {/if}
-          <div
-            class="pointer-events-none absolute inset-0 hidden bg-gradient-to-r from-transparent via-transparent to-[#0A1428]/95 lg:block"
-          ></div>
-          <div
-            class="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0A1428] via-transparent to-transparent lg:hidden"
-          ></div>
-        </div>
-
-        <div class="flex flex-col justify-center p-5 sm:p-8 lg:col-span-5 lg:p-10">
-          <div class="text-xs font-bold tracking-wider text-[#38BDF8] uppercase">
-            Featured Spotlight · {spotlightWork.format}
-          </div>
-          <h3 class="mt-2 font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
-            {spotlightWork.title}
-          </h3>
-          <div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-300/75 tabular-nums">
-            {#if spotlightWork.averageScore}
-              <span class="font-semibold text-[#38BDF8]">
-                ★ {(spotlightWork.averageScore / 20).toFixed(1)} ({spotlightWork.averageScore}%)
-              </span>
-              <span aria-hidden="true">·</span>
-            {/if}
-            <span>{spotlightWork.genres.slice(0, 3).join(', ')}</span>
-            {#if spotlightWork.studios[0]}
-              <span aria-hidden="true">·</span>
-              <span>{spotlightWork.studios[0]}</span>
-            {/if}
-          </div>
-          <p class="mt-4 line-clamp-3 text-sm leading-relaxed text-slate-200/80">
-            {spotlightWork.description}
-          </p>
-
-          <div class="mt-6 flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onclick={() => onSelectAnime(spotlightWork)}
-              class="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] px-5 py-2.5 text-xs font-bold tracking-wide text-white uppercase shadow-[0_8px_22px_rgba(14,165,233,0.3)] transition-transform hover:brightness-110"
-            >
-              <Play class="h-3.5 w-3.5 fill-white" />
-              <span>View Full Dossier</span>
-            </button>
-            <button
-              type="button"
-              onclick={() => onToggleWatchlist(spotlightWork)}
-              class="inline-flex items-center gap-2 rounded-xl bg-[#0F2147]/85 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#173066]"
-            >
-              {#if watchlistIds.has(spotlightWork.id)}
-                <Check class="h-3.5 w-3.5 text-[#22D3EE]" />
-                <span>In Watchlist</span>
-              {:else}
-                <Bookmark class="h-3.5 w-3.5 text-[#38BDF8]" />
-                <span>Add to Watchlist</span>
-              {/if}
-            </button>
-          </div>
-        </div>
-      </div>
-    {/if}
-
-    <!-- Browse Header -->
-    <div class="flex flex-col justify-between gap-6 pb-6 lg:flex-row lg:items-end">
-      <div>
-        <h2 class="font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
-          Explore Full Anime Catalog
-        </h2>
-        <p class="mt-1 text-sm text-slate-300/65">
-          Search thousands of anime series, theatrical films, OVAs, and seasonal releases.
-        </p>
-      </div>
-
-      <div class="flex flex-wrap items-center gap-2.5 sm:gap-3">
-        <div bind:this={searchContainerEl} class="relative w-full sm:w-72 md:w-80">
+    <header class="explore">
+      <div class="intro">
+        <p class="eyebrow"><span></span> ANIME CATALOG</p>
+        <h1>Find your next <em>anime.</em></h1>
+        <div bind:this={searchContainerEl} class="relative z-40 w-full max-w-xl">
           <Search
             class="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-sky-300/60"
           />
@@ -439,22 +396,20 @@
               if (searchQuery.trim().length >= 2) searchSuggestionsOpen = true;
             }}
             onkeydown={handleSearchKeydown}
-            placeholder="Search any anime (e.g. Frieren, One Piece)..."
+            placeholder="Search by English or Japanese title…"
             aria-label="Search anime catalog"
             role="combobox"
             aria-expanded={searchSuggestionsOpen && searchQuery.trim().length >= 2}
             aria-controls="catalog-search-suggestions"
             aria-activedescendant={activeSuggestionIndex >= 0 ? `catalog-opt-${activeSuggestionIndex}` : undefined}
-            class="w-full rounded-xl border border-sky-300/15 bg-[#0A1428]/90 py-2.5 pr-9 pl-10 text-base text-white md:bg-[#0A1428]/60 md:backdrop-blur-xl placeholder:text-slate-400 focus:border-[#38BDF8] focus:outline-none sm:text-sm"
+            class="browse-input w-full rounded-xl border border-sky-300/15 bg-[#0A1428]/90 py-2.5 pr-9 pl-10 text-base text-white md:bg-[#0A1428]/60 md:backdrop-blur-xl placeholder:text-slate-400 focus:border-[#38BDF8] focus:outline-none sm:text-sm"
           />
           {#if searchQuery}
             <button
               type="button"
               onclick={() => {
+                cancelSuggestions();
                 searchQuery = '';
-                searchSuggestions = [];
-                searchSuggestionsOpen = false;
-                activeSuggestionIndex = -1;
                 searchInputEl?.focus();
               }}
               aria-label="Clear search"
@@ -573,6 +528,48 @@
           {/if}
         </div>
 
+        <div class="quick">
+          <button onclick={() => {resetFilters(); sortBy = 'TRENDING_DESC'}}>Trending</button>
+          <button onclick={() => {resetFilters(); status = 'RELEASING'}}>Airing now</button>
+          <button onclick={() => {resetFilters(); status = 'NOT_YET_RELEASED'; sortBy = 'POPULARITY_DESC'}}>Coming soon</button>
+          <button onclick={() => {resetFilters(); selectedFormat = 'MOVIE'; sortBy = 'SCORE_DESC'}}>Top movies</button>
+        </div>
+      </div>
+      {#if spotlightWork}
+        {@const work = spotlightWork}
+        {@const src = work.bannerImage || work.coverImage}
+        <div class="feature" class:poster={!work.bannerImage}>
+          {#if src && !imageErrors[src]}
+            <img src={src} alt="" referrerpolicy="no-referrer" fetchpriority="high" onerror={() => imageErrors[src] = true}/>
+          {/if}
+          <button class="feature-title" onclick={() => onSelectAnime(work)}>
+            <span>SPOTLIGHT &nbsp; / &nbsp; {work.format} {work.seasonYear ?? ''}</span>
+            <strong class="line-clamp-2">{work.title}</strong>
+            <small>{work.genres.slice(0,3).join(' · ')}</small>
+          </button>
+          <button class="save" aria-label={watchlistIds.has(work.id) ? 'Remove spotlight from watchlist' : 'Save spotlight to watchlist'}
+            aria-pressed={watchlistIds.has(work.id)} onclick={() => onToggleWatchlist(work)}>
+            {#if watchlistIds.has(work.id)}<Check size={18}/>{:else}<Bookmark size={18}/>{/if}
+          </button>
+        </div>
+      {/if}
+    </header>
+
+    <div class="filter-panel">
+      <div class="toolbar">
+        <h2>Explore titles</h2>
+        <div class="options">
+          <select aria-label="Release year" bind:value={year}>
+            <option value="">All years</option>
+            {#each years as y}<option value={String(y)}>{y}</option>{/each}
+          </select>
+          <select aria-label="Airing status" bind:value={status}>
+            <option value="">Any status</option>
+            <option value="RELEASING">Airing now</option>
+            <option value="FINISHED">Finished</option>
+            <option value="NOT_YET_RELEASED">Upcoming</option>
+            <option value="HIATUS">On hiatus</option>
+          </select>
         <select
           bind:value={sortBy}
           aria-label="Sort catalog"
@@ -588,7 +585,7 @@
         <div class="flex shrink-0 items-center rounded-xl border border-sky-300/15 bg-[#0A1428]/90 p-1 md:bg-[#0A1428]/60 md:backdrop-blur-xl">
           <button
             type="button"
-            onclick={() => (viewMode = 'grid')}
+            aria-pressed={viewMode === 'grid'} onclick={() => (viewMode = 'grid')}
             aria-label="Poster grid view"
             class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors {viewMode ===
             'grid'
@@ -600,7 +597,7 @@
           </button>
           <button
             type="button"
-            onclick={() => (viewMode = 'table')}
+            aria-pressed={viewMode === 'table'} onclick={() => (viewMode = 'table')}
             aria-label="Index table view"
             class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors {viewMode ===
             'table'
@@ -614,14 +611,14 @@
       </div>
     </div>
 
-    <!-- Glassy Format & Genre Filters -->
+    <!-- Format, genre and provider -->
     <div class="flex flex-col gap-2.5 sm:gap-3">
       <ScrollRail label="formats">
       <div class="no-scrollbar inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-sky-300/15 bg-[#0A1428]/90 p-1 md:bg-[#0A1428]/55 md:backdrop-blur-xl sm:w-fit sm:flex-wrap sm:overflow-visible">
         {#each FORMATS as format (format.label)}
           <button
             type="button"
-            onclick={() => (selectedFormat = format.value)}
+            onclick={() => (selectedFormat = format.value)} aria-pressed={selectedFormat === format.value}
             class="rounded-lg px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors {selectedFormat ===
             format.value
               ? 'bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white shadow-sm'
@@ -638,7 +635,7 @@
         {#each GENRES as genre (genre)}
           <button
             type="button"
-            onclick={() => (selectedGenre = genre)}
+            onclick={() => (selectedGenre = genre)} aria-pressed={selectedGenre === genre}
             class="rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors {selectedGenre ===
             genre
               ? 'bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white font-semibold'
@@ -657,7 +654,7 @@
         {#each PLATFORMS as plat (plat.label)}
           <button
             type="button"
-            onclick={() => (selectedPlatform = plat.value)}
+            onclick={() => (selectedPlatform = plat.value)} aria-pressed={selectedPlatform === plat.value}
             class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors {selectedPlatform ===
             plat.value
               ? plat.badge === 'free'
@@ -675,15 +672,16 @@
       </ScrollRail>
     </div>
 
-    <div class="mt-5 flex items-center justify-between text-xs text-slate-400">
+    </div>
+    <div class="mt-5 flex items-center justify-between text-sm text-slate-300" role="status">
       <span class="tabular-nums">
         {#if loading}
           Searching catalog...
         {:else}
-          Showing {items.length} of {totalCount.toLocaleString()} anime titles
+          {items.length} {items.length === 1 ? 'title' : 'titles'} loaded{hasNextPage ? ' · More available' : ''}
         {/if}
       </span>
-      {#if searchQuery || selectedFormat || selectedGenre !== 'All Genres' || selectedPlatform}
+      {#if hasFilters}
         <button
           type="button"
           onclick={resetFilters}
@@ -727,8 +725,8 @@
       </div>
     {:else if viewMode === 'grid'}
       <div class="mt-6 grid grid-cols-2 gap-3.5 sm:mt-7 sm:grid-cols-3 sm:gap-5 lg:grid-cols-4 xl:grid-cols-5">
-        {#each items as work (work.id)}
-          <article class="group relative flex flex-col">
+        {#each items as work, i (work.id)}
+          <article style:--delay={(i % 5) * 35 + "ms"} class="group relative flex flex-col">
             <div
               class="gpu-layer relative aspect-[3/4] w-full overflow-hidden rounded-2xl border border-sky-300/15 bg-[#09152E]/85 shadow-[0_12px_28px_rgba(3,10,28,0.65)] transition-transform duration-200 ease-out md:group-hover:-translate-y-1 md:group-hover:border-cyan-300/45"
             >
@@ -911,6 +909,9 @@
       </ScrollRail>
     {/if}
 
+    {#if moreError}
+      <p class="mt-6 text-center text-sm text-amber-200" role="alert">Could not load the next page. Your current results are still here.</p>
+    {/if}
     {#if hasNextPage && !loading}
       <div class="mt-10 flex justify-center">
         <button
@@ -919,9 +920,56 @@
           onclick={() => fetchCatalog(currentPage + 1, true)}
           class="rounded-xl bg-[#0E1E40] px-6 py-3 text-xs font-bold tracking-wide text-white uppercase transition-colors hover:bg-gradient-to-r hover:from-[#2563EB] hover:to-[#06B6D4] disabled:opacity-50"
         >
-          {loadingMore ? 'Loading More...' : 'Load More Anime'}
+          {loadingMore ? 'Loading…' : moreError ? 'Retry next page' : 'Load more anime'}
         </button>
       </div>
     {/if}
   </div>
 </section>
+
+<style>
+  .explore{position:relative;z-index:20;display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);border:1px solid #67caff38;border-radius:26px;background:radial-gradient(ellipse at 15% 0%,#153957,transparent 70%),#08152d}
+  .intro{padding:clamp(22px,3.5vw,50px);align-self:center}
+  .eyebrow,.feature-title span{font-size:11px;letter-spacing:.19em;font-weight:750;color:#83edff}
+  .eyebrow span{display:inline-block;width:24px;height:2px;vertical-align:middle;margin-right:8px;background:#62e6ff}
+  h1{font-size:clamp(2rem,3.65vw,3.5rem);line-height:1.07;letter-spacing:-.05em;font-weight:800;margin:14px 0 24px}
+  em{font-style:normal;color:#6ee7ff}
+  .browse-input{min-height:52px;background:#030c1ee6;border-color:#62b9ff55;font-size:16px;box-shadow:0 8px 28px #02081966}
+  .browse-input:focus{box-shadow:0 0 0 3px #38bdf82e}
+  .quick,.options,.toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .quick{margin-top:14px}
+  .quick button,.save{background:#0b203bee;border:1px solid #7dd3fc38;border-radius:32px;color:#e2f5ff;padding:9px 14px;font-size:12px;font-weight:600;transition:background .2s,border-color .2s}
+  .quick button:hover,.save:hover,.save[aria-pressed=true]{background:#165475;border-color:#56e6ff}
+  .feature{position:relative;overflow:hidden;border-radius:0 25px 25px 0;background:linear-gradient(130deg,#08152d,#145681);min-height:250px}
+  .feature img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 32%}
+  .poster img{object-fit:contain;object-position:85% center}
+  .feature-title{position:absolute;inset:0;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-end;text-align:left;padding:26px;background:linear-gradient(90deg,#08152d,transparent 32%),linear-gradient(0deg,#030916fa,transparent 85%)}
+  .feature-title strong{font:750 clamp(20px,2vw,30px)/1.14 var(--font-display);margin:6px 0}
+  .feature-title small{color:#dae9ff;font-size:12px}
+  .save{position:absolute;top:16px;right:16px;padding:12px}
+  .filter-panel{margin-top:20px;border:1px solid #79c6ff25;padding:clamp(14px,2vw,24px);border-radius:22px;background:#08152be6}
+  .toolbar{justify-content:space-between;padding-bottom:16px;margin-bottom:16px;border-bottom:1px solid #79c6ff22}
+  h2{font-size:21px;font-weight:700}
+  .options select{border:1px solid #7dd3fc35;background:#071327;color:#eff8ff;border-radius:11px;padding:0 10px;min-height:42px;font-size:13px}
+  .filter-panel button{min-height:36px}
+  button{cursor:pointer}
+  @media(max-width:850px){
+    .explore{grid-template-columns:minmax(0,1fr)}
+    .feature{min-height:170px;border-radius:0 0 25px 25px}
+    .feature-title{padding:18px;background:linear-gradient(0deg,#030916f5,transparent)}
+  }
+  @media(max-width:640px){
+    .options{display:grid;width:100%;grid-template-columns:repeat(2,minmax(0,1fr))}
+    .options select{min-width:0;width:100%;padding:0 6px}
+    .options>div{justify-content:center}
+    .options button{padding-inline:6px}
+    .quick button{padding:9px 11px}
+    .intro{padding:18px}
+    .filter-panel button{min-height:40px}
+  }
+  @media(prefers-reduced-motion:no-preference){
+    article{animation:poster-in .35s ease-out var(--delay,0ms) backwards}
+    .feature{animation:poster-in .5s ease-out}
+  }
+  @keyframes poster-in{from{opacity:0;transform:translateY(10px)}}
+</style>
