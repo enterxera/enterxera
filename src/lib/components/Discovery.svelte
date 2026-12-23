@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ScrollRail from './ScrollRail.svelte';
   import type { AnimeSummary, EpisodeWatchProgressEntry, WatchlistEntry } from '../../types/anilist';
   import { Sparkles, ArrowRight } from 'lucide-svelte';
   let { works, watchlist, progress, open }: {
@@ -57,7 +58,8 @@
 <section class="mx-auto max-w-[1440px] px-4 pb-8 sm:px-6 lg:px-10" aria-label="Personal discovery">
   {#if ongoing.length}
     <h2>Continue watching</h2>
-    <div class="rail">
+    <ScrollRail label="continue watching">
+    <div class="rail no-scrollbar">
       {#each ongoing as item}
         {@const p = progress[item.id]}
         <button class="resume" onclick={()=>open(item.id)}>
@@ -69,6 +71,7 @@
         </button>
       {/each}
     </div>
+    </ScrollRail>
   {/if}
   {#if pool.length}
     <div class="panel">
@@ -92,7 +95,8 @@
         {/if}
       </div>
       {#if !busy}
-        <div class="rail">
+        <ScrollRail label="recommendations">
+        <div class="rail no-scrollbar">
           {#each picks as {w}}
             <button class="pick" onclick={()=>open(w.id)}>
               <div>{#if w.coverImage}<img src={w.coverImage} loading="lazy" decoding="async" alt="" />{/if}</div>
@@ -101,6 +105,7 @@
             </button>
           {/each}
         </div>
+        </ScrollRail>
       {/if}
     </div>
   {/if}
@@ -116,7 +121,7 @@
   button{cursor:pointer;border-radius:12px;background:#162842;padding:9px 14px;font-size:13px}
   button:hover,button:focus-visible{color:#83edff;background:#233d5e}
   form button{background:#80e6ff;color:#051121}
-  .rail{display:flex;gap:14px;overflow-x:auto;scroll-snap-type:x proximity;padding:3px 2px 14px;scrollbar-width:thin}
+  .rail{display:flex;gap:14px;overflow-x:auto;scroll-snap-type:x proximity;padding:3px 2px 14px}
   .rail button{flex:none;text-align:left;scroll-snap-align:start}
   .resume{width:245px;display:flex;align-items:center;gap:12px}
   .resume img{width:54px;height:78px}

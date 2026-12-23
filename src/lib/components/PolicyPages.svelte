@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ScrollRail from './ScrollRail.svelte';
   import {
     Check,
     CheckCircle2,
@@ -485,6 +486,7 @@
 <section in:fade={{ duration: 160 }} class="relative py-8 sm:py-12 lg:py-16">
   <div class="mx-auto max-w-[1280px] px-4 sm:px-6 lg:px-10">
     <!-- Top Policy Tab Switcher -->
+    <ScrollRail label="policy links">
     <nav
       aria-label="Legal and compliance pages"
       class="no-scrollbar mb-6 flex flex-nowrap items-center gap-2 overflow-x-auto border-b border-sky-300/15 pb-4 sm:mb-8 sm:flex-wrap sm:overflow-visible sm:pb-5"
@@ -506,6 +508,7 @@
         </a>
       {/each}
     </nav>
+    </ScrollRail>
 
     <div class="grid grid-cols-1 gap-8 lg:grid-cols-12">
       <!-- Primary Institutional Document Column -->

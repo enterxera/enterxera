@@ -89,3 +89,39 @@ export interface CharacterPageSeo {
   path: string;
 }
 
+
+/** Keep server HTML, hydrated metadata and discovery endpoints on one origin. */
+export function canonicalOrigin(requestOrigin: string, configured?: string) {
+  if (configured?.trim()) {
+    try {
+      const url = new URL(configured.trim());
+      if (/^https?:$/.test(url.protocol) && !url.username && !url.password) return url.origin;
+    } catch {
+      // An invalid deployment setting must not break page rendering.
+    }
+  }
+  return requestOrigin;
+}
+
+export function legacyDestination(url: URL): string | null {
+  const path = url.pathname;
+  const detail = /^\/(anime|character)\/(\d+)$/.exec(path);
+  const isView = Object.values(VIEW_SEO).some(view => view.path === path);
+  if (!detail && !isView) return null;
+
+  const params = new URLSearchParams(url.search);
+  let target = path;
+  const view = params.get('view');
+  if (path === '/' && view && Object.hasOwn(VIEW_SEO, view)) {
+    target = VIEW_SEO[view as AppView].path;
+  }
+  for (const kind of ['anime', 'character']) {
+    const raw = detail?.[1] === kind ? detail[2] : params.get(kind);
+    if (raw && /^\d+$/.test(raw) && Number.isSafeInteger(Number(raw)) && Number(raw) > 0) {
+      target = '/' + kind + '/' + Number(raw);
+    }
+  }
+  if (target === path && !['anime','character','view'].some(key => params.has(key))) return null;
+  for (const key of ['anime','character','view']) params.delete(key);
+  return target + (params.size ? '?' + params.toString() : '');
+}

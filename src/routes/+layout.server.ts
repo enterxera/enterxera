@@ -1,3 +1,5 @@
+import { redirect } from '@sveltejs/kit';
+import { canonicalOrigin, legacyDestination } from '../lib/shared/seo';
 import type { LayoutServerLoad } from './$types';
 import { getSnapshotPublicConfig } from '../lib/server/snapshotStore';
 
@@ -19,7 +21,10 @@ function readServerEnv(
   return '';
 }
 
-export const load: LayoutServerLoad = ({ platform }) => {
+export const load: LayoutServerLoad = ({ platform, url }) => {
+  const destination = legacyDestination(url);
+  if (destination) redirect(308, destination);
+  const siteOrigin = canonicalOrigin(url.origin, readServerEnv(platform, ['PUBLIC_SITE_URL']));
   const googleClientId = readServerEnv(platform, [
     'PUBLIC_GOOGLE_CLIENT_ID',
     'GOOGLE_CLIENT_ID',
@@ -31,6 +36,7 @@ export const load: LayoutServerLoad = ({ platform }) => {
   });
 
   return {
+    siteOrigin,
     googleClientId,
     adminEmail,
     snapshotConfig,

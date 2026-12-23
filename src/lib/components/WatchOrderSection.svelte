@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ScrollRail from './ScrollRail.svelte';
   import {
     Bookmark,
     Check,
@@ -237,7 +238,8 @@
     <details class="mb-6 rounded-3xl border border-sky-300/20 bg-[#091529] p-4 sm:p-6" open>
       <summary class="cursor-pointer text-lg font-bold text-cyan-200">XEra Universe · {watchOrder.franchiseTitle}</summary>
       <p class="my-3 text-xs text-slate-300">Main story · {orderMode === 'release' ? 'Release order' : 'Chronological order'} · Select a title to explore</p>
-      <div class="flex snap-x items-stretch overflow-x-auto pb-3">
+      <ScrollRail label="main story">
+      <div class="no-scrollbar flex snap-x items-stretch overflow-x-auto pb-3">
         {#each activeSteps as step,i}
           {#if i > 0}
             <span class="flex shrink-0 items-center text-sky-400" aria-hidden="true">
@@ -252,6 +254,7 @@
           </button>
         {/each}
       </div>
+      </ScrollRail>
       {#if extraCategories.length}
         <div class="ml-2 border-l border-sky-400/50 pl-4">
           <p class="py-2 text-xs uppercase tracking-widest text-sky-200">Franchise branches</p>
@@ -260,11 +263,13 @@
               <button class="rounded-xl border border-sky-300/20 px-3 py-3 text-xs aria-pressed:bg-sky-700" aria-pressed={activeExtraTab===group.key} onclick={()=>activeExtraTab=group.key}>{group.label}</button>
             {/each}
           </div>
-          <div class="mt-3 flex gap-2 overflow-x-auto pb-2">
+          <ScrollRail label="franchise branches">
+          <div class="no-scrollbar mt-3 flex gap-2 overflow-x-auto pb-2">
             {#each activeExtraGroup?.items ?? [] as item}
               <button class="w-44 shrink-0 rounded-xl bg-slate-800 p-3 text-left text-xs hover:text-cyan-300 disabled:text-cyan-300" disabled={item.isCurrent} onclick={()=>handleSelectCompanion(item)}>{item.title} · {item.seasonYear ?? item.format}</button>
             {/each}
           </div>
+          </ScrollRail>
         </div>
       {/if}
     </details>
@@ -503,6 +508,7 @@
     {#if extraCategories.length > 0}
       <div class="mt-6 rounded-2xl border border-sky-300/15 bg-[#071128]/92 p-4 md:bg-[#071128]/70 md:backdrop-blur-xl sm:p-5">
         <div class="flex flex-wrap items-center justify-between gap-3">
+          <ScrollRail label="watch order categories">
           <div class="no-scrollbar flex max-w-full flex-nowrap items-center gap-2 overflow-x-auto sm:flex-wrap sm:overflow-visible">
             <span class="mr-1 inline-flex shrink-0 items-center gap-1.5 text-xs font-bold tracking-wider whitespace-nowrap text-slate-300 uppercase">
               <GitBranch class="h-3.5 w-3.5 text-[#38BDF8]" />
@@ -525,6 +531,7 @@
               </button>
             {/each}
           </div>
+          </ScrollRail>
         </div>
 
         {#if activeExtraGroup}

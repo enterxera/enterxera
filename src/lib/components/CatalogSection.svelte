@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ScrollRail from './ScrollRail.svelte';
   import {
     Bookmark,
     Check,
@@ -615,6 +616,7 @@
 
     <!-- Glassy Format & Genre Filters -->
     <div class="flex flex-col gap-2.5 sm:gap-3">
+      <ScrollRail label="formats">
       <div class="no-scrollbar inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-sky-300/15 bg-[#0A1428]/90 p-1 md:bg-[#0A1428]/55 md:backdrop-blur-xl sm:w-fit sm:flex-wrap sm:overflow-visible">
         {#each FORMATS as format (format.label)}
           <button
@@ -629,7 +631,9 @@
           </button>
         {/each}
       </div>
+      </ScrollRail>
 
+      <ScrollRail label="categories">
       <div class="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
         {#each GENRES as genre (genre)}
           <button
@@ -644,6 +648,8 @@
           </button>
         {/each}
       </div>
+      </ScrollRail>
+      <ScrollRail label="platforms">
       <div class="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
         <span class="mr-1 shrink-0 font-mono text-[10px] font-bold tracking-wider text-emerald-300 uppercase">
           Streaming:
@@ -666,6 +672,7 @@
           </button>
         {/each}
       </div>
+      </ScrollRail>
     </div>
 
     <div class="mt-5 flex items-center justify-between text-xs text-slate-400">
@@ -858,7 +865,8 @@
         {/each}
       </div>
     {:else}
-      <div class="mt-7 overflow-x-auto rounded-2xl border border-sky-300/15 bg-[#0A1428]/90 md:bg-[#0A1428]/60 md:backdrop-blur-xl">
+      <ScrollRail label="catalog table">
+      <div class="no-scrollbar mt-7 overflow-x-auto rounded-2xl border border-sky-300/15 bg-[#0A1428]/90 md:bg-[#0A1428]/60 md:backdrop-blur-xl">
         <table class="w-full min-w-[780px] border-collapse text-left text-sm">
           <thead>
             <tr class="border-b border-sky-300/15 text-xs font-semibold text-slate-400">
@@ -900,6 +908,7 @@
           </tbody>
         </table>
       </div>
+      </ScrollRail>
     {/if}
 
     {#if hasNextPage && !loading}

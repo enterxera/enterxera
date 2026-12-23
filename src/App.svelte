@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { page } from '$app/state';
   import { tick, untrack } from 'svelte';
   import { ArrowRight, Building2, CalendarDays, Compass, Radio } from 'lucide-svelte';
   import AnimeCardShelf from './lib/components/AnimeCardShelf.svelte';
@@ -59,7 +60,6 @@
     initialAnimeSeo?: AnimePageSeo | null;
     initialCharacterId?: number | null;
     initialCharacterSeo?: CharacterPageSeo | null;
-    siteOrigin?: string;
   }
 
   let {
@@ -68,7 +68,6 @@
     initialAnimeSeo = null,
     initialCharacterId = null,
     initialCharacterSeo = null,
-    siteOrigin = 'https://enterxera.xyz',
   }: Props = $props();
 
   const WATCHLIST_KEY = 'enterxera_watchlist_mal_v2';
@@ -626,9 +625,7 @@
     await navigateToView('browse');
   }
   let resolvedSeo = $derived.by(() => {
-    const origin = (
-      typeof window !== 'undefined' ? window.location.origin : siteOrigin
-    ).replace(/\/+$/, '');
+    const origin = page.data.siteOrigin ?? page.url.origin;
 
     if (selectedCharacterId !== null) {
       if (activeCharacterSeo && activeCharacterSeo.characterId === selectedCharacterId) {

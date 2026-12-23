@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ScrollRail from './ScrollRail.svelte';
   import {
     AlertTriangle,
     CalendarDays,
@@ -490,6 +491,7 @@
 
     <!-- 7-Day Interactive Selector Strip -->
     <div class="mt-6 flex flex-col gap-3 rounded-2xl border border-sky-300/15 bg-[#081228]/94 p-3.5 md:bg-[#081228]/75 md:backdrop-blur-xl lg:flex-row lg:items-center lg:justify-between">
+      <ScrollRail label="calendar">
       <div class="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0 no-scrollbar">
         <button
           type="button"
@@ -532,6 +534,7 @@
           </button>
         {/each}
       </div>
+      </ScrollRail>
 
       <!-- Search, Stream Filter, View Mode & Refresh -->
       <div class="flex flex-wrap items-center gap-2 sm:gap-2.5">

@@ -8,5 +8,4 @@
 <App
   initialCharacterId={data.characterId}
   initialCharacterSeo={data.seo}
-  siteOrigin={data.origin}
 />

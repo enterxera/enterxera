@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ScrollRail from './ScrollRail.svelte';
   import { untrack } from 'svelte';
   import { fade, fly } from 'svelte/transition';
   import {
@@ -684,6 +685,7 @@
             {/if}
 
             {#if galleryImages.length > 1}
+              <ScrollRail label="character details">
               <div class="no-scrollbar mt-2.5 flex items-center gap-2 overflow-x-auto pb-1">
                 {#each galleryImages as imgUrl, idx (imgUrl)}
                   {@const isSelected = activePortraitUrl === imgUrl}
@@ -711,6 +713,7 @@
                   </button>
                 {/each}
               </div>
+              </ScrollRail>
             {/if}
           </div>
 
@@ -1715,7 +1718,8 @@
         class="mx-auto max-h-[74vh] w-auto rounded-2xl object-contain"
       />
       {#if galleryImages.length > 1}
-        <div class="no-scrollbar mt-2 flex items-center justify-center gap-2 overflow-x-auto px-2 py-1">
+        <ScrollRail label="portraits">
+        <div class="no-scrollbar mt-2 flex items-center justify-start gap-2 overflow-x-auto px-2 py-1">
           {#each galleryImages as imgUrl, idx (imgUrl)}
             {@const isSelected = activePortraitUrl === imgUrl}
             <button
@@ -1740,6 +1744,7 @@
             </button>
           {/each}
         </div>
+        </ScrollRail>
       {/if}
       <div class="px-3 pt-2 pb-1.5 text-center">
         <div class="font-display text-sm font-bold text-white">{detail?.name}</div>

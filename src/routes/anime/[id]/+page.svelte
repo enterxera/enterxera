@@ -8,5 +8,4 @@
 <App
   initialAnimeId={data.animeId}
   initialAnimeSeo={data.seo}
-  siteOrigin={data.origin}
 />

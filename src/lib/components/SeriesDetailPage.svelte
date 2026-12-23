@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ScrollRail from './ScrollRail.svelte';
   import {
     ArrowLeft,
     ArrowUpDown,
@@ -111,6 +112,20 @@
   const EPISODE_PAGE_SIZE = 48;
   let episodeSortAsc = $state(true);
   let showAllEpisodes = $state(false);
+  let rangeRail = $state<HTMLDivElement>();
+  $effect(() => {
+    const rail = rangeRail;
+    const active = rail?.children[safeEpisodePage] as HTMLElement | undefined;
+    if (!active || !rail) return;
+    const rect = active.getBoundingClientRect();
+    const viewport = rail.getBoundingClientRect();
+    if (rect.left < viewport.left || rect.right > viewport.right) {
+      rail.scrollBy({
+        left: rect.left - viewport.left + (rect.width - viewport.width) / 2,
+        behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+      });
+    }
+  });
   let episodePage = $state(0);
   let activeSubTab = $state<'cast' | 'staff' | 'relations'>('cast');
   let activeSection = $state<string>('detail-overview');
@@ -1044,7 +1059,7 @@
   function scrollTabs(direction: 'left' | 'right') {
     if (!tabsContainer) return;
     const delta = direction === 'left' ? -260 : 260;
-    tabsContainer.scrollBy({ left: delta, behavior: 'smooth' });
+    tabsContainer.scrollBy({ left: delta, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
   }
 
   function handleTabsWheel(e: WheelEvent) {
@@ -1716,7 +1731,7 @@
             type="button"
             onclick={() => scrollTabs('left')}
             aria-label="Scroll tabs left"
-            class="absolute left-2 top-1/2 z-10 hidden -translate-y-1/2 h-8 w-8 items-center justify-center rounded-full border border-sky-300/25 bg-[#061028]/95 text-slate-200 shadow-[0_4px_16px_rgba(2,8,24,0.8)] backdrop-blur transition-all hover:border-[#38BDF8] hover:bg-[#163066] hover:text-white md:flex"
+            class="absolute left-2 top-1/2 z-10 flex -translate-y-1/2 h-8 w-8 items-center justify-center rounded-full border border-sky-300/25 bg-[#061028]/95 text-slate-200 shadow-[0_4px_16px_rgba(2,8,24,0.8)] backdrop-blur transition-all hover:border-[#38BDF8] hover:bg-[#163066] hover:text-white hover:shadow-[0_0_16px_#22d3ee66]"
           >
             <ChevronLeft class="h-4 w-4" />
           </button>
@@ -1759,7 +1774,7 @@
             type="button"
             onclick={() => scrollTabs('right')}
             aria-label="Scroll tabs right"
-            class="absolute right-2 top-1/2 z-10 hidden -translate-y-1/2 h-8 w-8 items-center justify-center rounded-full border border-sky-300/25 bg-[#061028]/95 text-slate-200 shadow-[0_4px_16px_rgba(2,8,24,0.8)] backdrop-blur transition-all hover:border-[#38BDF8] hover:bg-[#163066] hover:text-white md:flex"
+            class="absolute right-2 top-1/2 z-10 flex -translate-y-1/2 h-8 w-8 items-center justify-center rounded-full border border-sky-300/25 bg-[#061028]/95 text-slate-200 shadow-[0_4px_16px_rgba(2,8,24,0.8)] backdrop-blur transition-all hover:border-[#38BDF8] hover:bg-[#163066] hover:text-white hover:shadow-[0_0_16px_#22d3ee66]"
           >
             <ChevronRight class="h-4 w-4" />
           </button>
@@ -2804,14 +2819,14 @@
               type="button"
               onclick={() => (episodePage = Math.max(0, safeEpisodePage - 1))}
               disabled={safeEpisodePage <= 0}
-              class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-sky-300/15 bg-[#0D1E42]/90 text-slate-200 shadow-sm transition-colors hover:border-cyan-300/45 hover:bg-[#163066] hover:text-white disabled:pointer-events-none disabled:opacity-30"
+              class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-sky-300/15 bg-[#0D1E42]/90 text-slate-200 shadow-sm transition-colors hover:border-cyan-300/45 hover:bg-[#163066] hover:text-white disabled:pointer-events-none disabled:invisible"
               title="Previous Episode Range"
             >
               <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
               </svg>
             </button>
-            <div class="no-scrollbar flex flex-1 items-center gap-2 overflow-x-auto pb-1">
+            <div bind:this={rangeRail} class="no-scrollbar flex flex-1 items-center gap-2 overflow-x-auto pb-1">
               {#each episodeRangeBatches as batch (batch.pageIdx)}
                 <button
                   type="button"
@@ -2829,7 +2844,7 @@
               type="button"
               onclick={() => (episodePage = Math.min(episodeRangeBatches.length - 1, safeEpisodePage + 1))}
               disabled={safeEpisodePage >= episodeRangeBatches.length - 1}
-              class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-sky-300/15 bg-[#0D1E42]/90 text-slate-200 shadow-sm transition-colors hover:border-cyan-300/45 hover:bg-[#163066] hover:text-white disabled:pointer-events-none disabled:opacity-30"
+              class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-sky-300/15 bg-[#0D1E42]/90 text-slate-200 shadow-sm transition-colors hover:border-cyan-300/45 hover:bg-[#163066] hover:text-white disabled:pointer-events-none disabled:invisible"
               title="Next Episode Range"
             >
               <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
@@ -3283,6 +3298,7 @@
     <!-- 4. CHARACTERS, VOICE CAST, STAFF & FRANCHISE RELATIONS -->
     <section id="detail-cast" class="scroll-mt-36 mx-auto max-w-[1440px] px-4 pt-12 sm:px-6 sm:pt-16 lg:px-10">
       <div class="flex flex-wrap items-center justify-between gap-4 border-b border-sky-300/15 pb-4">
+        <ScrollRail label="series filters">
         <div class="no-scrollbar flex max-w-full flex-nowrap items-center gap-2 overflow-x-auto sm:flex-wrap sm:overflow-visible">
           {#each [
             ['cast', `Characters & Cast (${detail.characters.length})`],
@@ -3301,6 +3317,7 @@
             </button>
           {/each}
         </div>
+        </ScrollRail>
 
         <span class="hidden items-center gap-1.5 text-xs text-slate-400 sm:inline-flex">
           <Users class="h-3.5 w-3.5 text-[#38BDF8]" />

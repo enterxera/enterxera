@@ -1,3 +1,4 @@
+import { canonicalOrigin } from '../shared/seo';
 import type {
   AnimeExternalLinkItem,
   AnimeScheduleCalendarItem,
@@ -4137,7 +4138,7 @@ async function fetchAnimeScheduleCalendar(
 }
 
 export function buildRobotsTxt(requestOrigin: string, env: ApiEnv = {}): string {
-  const baseUrl = env.PUBLIC_SITE_URL?.trim().replace(/\/+$/, '') || requestOrigin;
+  const baseUrl = canonicalOrigin(requestOrigin, env.PUBLIC_SITE_URL);
   return [
     'User-agent: *',
     'Allow: /',
@@ -4151,7 +4152,7 @@ export function buildSitemapXml(
   env: ApiEnv = {},
   extraAnimeIds: number[] = []
 ): string {
-  const baseUrl = (env.PUBLIC_SITE_URL?.trim().replace(/\/+$/, '') || requestOrigin).replace(
+  const baseUrl = (canonicalOrigin(requestOrigin, env.PUBLIC_SITE_URL)).replace(
     /&/g,
     '&amp;'
   );

@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { Bookmark, Check, ChevronLeft, ChevronRight, Play } from 'lucide-svelte';
+  import ScrollRail from './ScrollRail.svelte';
+  import { Bookmark, Check, Play } from 'lucide-svelte';
   import { reveal } from '../actions/reveal';
   import { watchImg } from '../utils/imgAction';
   import { splitTitleSeasonPart } from '../utils/titleLogo';
@@ -30,14 +31,9 @@
     onToggleWatchlist,
   }: Props = $props();
 
-  let railEl: HTMLDivElement | undefined = $state();
   let imageErrors = $state<Record<string, boolean>>({});
   let imageLoaded = $state<Record<string, boolean>>({});
 
-  function scrollRail(direction: -1 | 1) {
-    if (!railEl) return;
-    railEl.scrollBy({ left: direction * 540, behavior: 'smooth' });
-  }
 </script>
 
 <section {id} use:reveal class="relative py-8 sm:py-10 lg:py-12">
@@ -50,24 +46,6 @@
         <p class="mt-1 text-xs text-slate-300/65 sm:text-sm">{subtitle}</p>
       </div>
 
-      <div class="hidden shrink-0 items-center gap-2 sm:flex">
-        <button
-          type="button"
-          onclick={() => scrollRail(-1)}
-          aria-label={`Scroll ${title} left`}
-          class="flex h-9 w-9 items-center justify-center rounded-full bg-[#0D1E42]/80 text-white/90 transition-colors hover:bg-[#0EA5E9] hover:text-white"
-        >
-          <ChevronLeft class="h-4 w-4" />
-        </button>
-        <button
-          type="button"
-          onclick={() => scrollRail(1)}
-          aria-label={`Scroll ${title} right`}
-          class="flex h-9 w-9 items-center justify-center rounded-full bg-[#0D1E42]/80 text-white/90 transition-colors hover:bg-[#0EA5E9] hover:text-white"
-        >
-          <ChevronRight class="h-4 w-4" />
-        </button>
-      </div>
     </div>
 
     {#if loading && works.length === 0}
@@ -77,8 +55,8 @@
         label={`Loading ${title}...`}
       />
     {:else}
+      <ScrollRail label={title}>
       <div
-        bind:this={railEl}
         class="no-scrollbar mt-5 flex overscroll-x-contain gap-3.5 overflow-x-auto pb-4 sm:mt-6 sm:snap-x sm:snap-mandatory sm:gap-5 lg:gap-6"
       >
         {#each works as work, idx (work.id)}
@@ -239,6 +217,7 @@
           </article>
         {/each}
       </div>
+      </ScrollRail>
     {/if}
   </div>
 </section>

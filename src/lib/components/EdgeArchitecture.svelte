@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ScrollRail from './ScrollRail.svelte';
   import { Check, Copy, Play, X } from 'lucide-svelte';
   import { fade, scale } from 'svelte/transition';
 
@@ -122,6 +123,7 @@ workers_dev = true
         </div>
 
         <div class="flex max-w-full items-center gap-2 sm:gap-3">
+          <ScrollRail label="architecture tabs">
           <div class="no-scrollbar inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-sky-300/15 bg-[#040814]/60 p-1">
             <button
               type="button"
@@ -154,6 +156,7 @@ workers_dev = true
               wrangler.toml
             </button>
           </div>
+          </ScrollRail>
 
           <button
             type="button"

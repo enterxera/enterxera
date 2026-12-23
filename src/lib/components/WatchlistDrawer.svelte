@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ScrollRail from './ScrollRail.svelte';
   import { Download, Trash2, X } from 'lucide-svelte';
   import { fade, fly } from 'svelte/transition';
   import { lockBodyScroll, portal } from '../actions/portal';
@@ -90,6 +91,7 @@
         </button>
       </div>
 
+      <ScrollRail label="watchlist filters">
       <div class="no-scrollbar flex items-center gap-1.5 overflow-x-auto border-b border-sky-300/15 px-4 py-2.5 sm:px-6 sm:py-3">
         {#each ['All', 'Watching', 'Completed', 'Plan to Watch'] as tab (tab)}
           <button
@@ -104,6 +106,7 @@
           </button>
         {/each}
       </div>
+      </ScrollRail>
 
       <div class="flex-1 overflow-y-auto overscroll-contain px-4 py-3 sm:px-6 sm:py-4">
         {#if filteredEntries.length === 0}

@@ -33,7 +33,7 @@ query ($id: Int!) {
 
 export const load: PageServerLoad = async ({ params, url, platform }) => {
   const parsedCharacterId = Number(params.id);
-  if (!Number.isInteger(parsedCharacterId) || parsedCharacterId <= 0) {
+  if (!/^\d+$/.test(params.id) || !Number.isSafeInteger(parsedCharacterId) || parsedCharacterId <= 0) {
     error(404, 'Character dossier not found');
   }
 
@@ -48,7 +48,6 @@ export const load: PageServerLoad = async ({ params, url, platform }) => {
         return {
           characterId: parsedCharacterId,
           seo: cachedSeo,
-          origin: url.origin,
         };
       }
     } catch {
@@ -156,6 +155,5 @@ export const load: PageServerLoad = async ({ params, url, platform }) => {
   return {
     characterId: parsedCharacterId,
     seo,
-    origin: url.origin,
   };
 };

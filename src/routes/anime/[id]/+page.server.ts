@@ -1,3 +1,4 @@
+import { canonicalOrigin } from '../../../lib/shared/seo';
 import { error } from '@sveltejs/kit';
 import { ANILIST_ENDPOINT } from '../../../lib/shared/anilistHelpers';
 import { readSnapshotForServer } from '../../../lib/server/snapshotStore';
@@ -43,12 +44,12 @@ function cleanDescription(raw?: string | null, title?: string): string {
 
 export const load: PageServerLoad = async ({ params, url, platform }) => {
   const parsedMalId = Number(params.id);
-  if (!Number.isInteger(parsedMalId) || parsedMalId <= 0) {
+  if (!/^\d+$/.test(params.id) || !Number.isSafeInteger(parsedMalId) || parsedMalId <= 0) {
     error(404, 'Anime series not found');
   }
 
   const cacheUrl = `https://edge-cache.enterxera.internal/ssr_mal_anime_seo_v2_${parsedMalId}`;
-  const ogCardUrl = `${url.origin}/og/anime/${parsedMalId}`;
+  const ogCardUrl = `${canonicalOrigin(url.origin, platform?.env?.PUBLIC_SITE_URL)}/og/anime/${parsedMalId}`;
   const edgeCache = (globalThis as unknown as { caches?: { default?: Cache } }).caches?.default;
 
   if (edgeCache) {
@@ -59,7 +60,6 @@ export const load: PageServerLoad = async ({ params, url, platform }) => {
         return {
           animeId: parsedMalId,
           seo: cachedSeo,
-          origin: url.origin,
         };
       }
     } catch {
@@ -209,6 +209,5 @@ export const load: PageServerLoad = async ({ params, url, platform }) => {
   return {
     animeId: parsedMalId,
     seo,
-    origin: url.origin,
   };
 };
