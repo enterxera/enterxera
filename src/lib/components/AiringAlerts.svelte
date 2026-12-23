@@ -135,10 +135,17 @@
       .then(reg=>reg.active ? reg : Promise.race([navigator.serviceWorker.ready,new Promise<undefined>(resolve=>setTimeout(resolve,3500))]))
       .catch(()=>undefined);
     const refresh = () => queueMicrotask(() => void check());
+    const openPanel = () => {
+      open = true;
+      message = '';
+      toggle.focus();
+      refresh();
+    };
     const online = () => void check(true);
     const storage = (e:StorageEvent) => { if (!e.key || [ALERT_KEY,WATCHLIST_KEY].includes(e.key)) refresh(); };
     const visible = () => { if (!document.hidden) refresh(); };
     refresh();
+    window.addEventListener('enterxera:open-alerts',openPanel);
     window.addEventListener(WATCHLIST_CHANGED,refresh);
     window.addEventListener('storage',storage);
     window.addEventListener('online',online);
@@ -146,6 +153,7 @@
     return ()=>{
       disposed = true;
       clearTimeout(timer);
+      window.removeEventListener('enterxera:open-alerts',openPanel);
       window.removeEventListener(WATCHLIST_CHANGED,refresh);
       window.removeEventListener('storage',storage);
       window.removeEventListener('online',online);

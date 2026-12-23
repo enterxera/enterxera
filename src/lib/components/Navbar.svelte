@@ -6,25 +6,24 @@
     Compass,
     Home,
     LogIn,
-    LogOut,
     Menu,
     Radio,
-    Shield,
-    User,
     X,
   } from 'lucide-svelte';
   import { fade, fly } from 'svelte/transition';
+  import AccountMenu from './AccountMenu.svelte';
   import BrandLogo from './BrandLogo.svelte';
   import GlobalSearch from './GlobalSearch.svelte';
   import { lockBodyScroll, portal } from '../actions/portal';
   import { authStore } from '../stores/authStore.svelte';
-  import type { AppView } from '../../types/anilist';
+  import type { AppView, WatchStatus, WatchlistEntry, EpisodeWatchProgressEntry } from '../../types/anilist';
 
   interface Props {
     activeView: AppView;
     solidBackground?: boolean;
-    watchlistCount: number;
-    onOpenWatchlist: () => void;
+    entries: WatchlistEntry[];
+    progress: Record<string,EpisodeWatchProgressEntry>;
+    onOpenWatchlist: (filter?: WatchStatus) => void;
     onNavigateView: (view: AppView) => void;
     onSelectAnimeId: (id: number) => void;
     onSearchCatalog: (query: string) => void;
@@ -49,7 +48,8 @@
   let {
     activeView,
     solidBackground = false,
-    watchlistCount,
+    entries,
+    progress,
     onOpenWatchlist,
     onNavigateView,
     onSelectAnimeId,
@@ -57,7 +57,7 @@
   }: Props = $props();
 
   let scrolled = $state(false);
-  let userMenuOpen = $state(false);
+  let watchlistCount = $derived(entries.length);
   let mobileMenuOpen = $state(false);
 
   $effect(() => {
@@ -81,15 +81,9 @@
 </script>
 
 <svelte:window
-  onclick={(e) => {
-    if (userMenuOpen && !(e.target as HTMLElement).closest('.user-menu-container')) {
-      userMenuOpen = false;
-    }
-  }}
   onkeydown={(e) => {
     if (e.key === 'Escape') {
       if (mobileMenuOpen) mobileMenuOpen = false;
-      if (userMenuOpen) userMenuOpen = false;
     }
   }}
 />
@@ -105,7 +99,6 @@
       <button
         type="button"
         onclick={() => {
-          userMenuOpen = false;
           mobileMenuOpen = !mobileMenuOpen;
         }}
         aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
@@ -179,69 +172,9 @@
         {#if !authStore.authReady}
           <div class="h-10 w-10 animate-pulse rounded-xl bg-sky-900/30"></div>
         {:else if authStore.user}
-          <button
-            type="button"
-            onclick={() => {
-              mobileMenuOpen = false;
-              userMenuOpen = !userMenuOpen;
-            }}
-            aria-label="Open user account menu"
-            class="flex h-10 w-10 items-center justify-center overflow-hidden rounded-xl border border-sky-300/30 bg-[#0A1836] transition-transform hover:scale-105"
-          >
-            {#if authStore.user.photoURL}
-              <img
-                src={authStore.user.photoURL}
-                alt=""
-                referrerpolicy="no-referrer"
-                class="h-full w-full object-cover"
-              />
-            {:else}
-              <User class="h-4 w-4 text-[#38BDF8]" />
-            {/if}
-          </button>
-
-          {#if userMenuOpen}
-            <div class="absolute right-0 z-50 mt-2 w-64 overflow-hidden rounded-2xl border border-sky-300/20 bg-[#08132B]/96 p-3 shadow-2xl backdrop-blur-xl">
-              <div class="flex items-center gap-3 border-b border-sky-300/15 pb-3">
-                <div class="h-10 w-10 shrink-0 overflow-hidden rounded-xl bg-[#050D22]">
-                  {#if authStore.user.photoURL}
-                    <img src={authStore.user.photoURL} alt="" class="h-full w-full object-cover" />
-                  {:else}
-                    <User class="h-5 w-5 m-auto text-[#38BDF8]" />
-                  {/if}
-                </div>
-                <div class="min-w-0 flex-1">
-                  <div class="truncate text-xs font-bold text-white">
-                    {authStore.user.displayName || 'Anime Fan'}
-                  </div>
-                  <div class="truncate font-mono text-[10px] text-slate-400">
-                    {authStore.user.email}
-                  </div>
-                </div>
-              </div>
-
-              <div class="mt-2 space-y-1">
-                {#if authStore.isAdmin}
-                  <div class="flex items-center gap-2 rounded-lg bg-emerald-500/15 px-3 py-1.5 text-[11px] font-bold text-emerald-300">
-                    <Shield class="h-3.5 w-3.5" />
-                    <span>Admin Access Granted</span>
-                  </div>
-                {/if}
-
-                <button
-                  type="button"
-                  onclick={() => {
-                    userMenuOpen = false;
-                    void authStore.signOut();
-                  }}
-                  class="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-rose-300 transition-colors hover:bg-rose-500/10"
-                >
-                  <LogOut class="h-4 w-4" />
-                  <span>Sign Out</span>
-                </button>
-              </div>
-            </div>
-          {/if}
+          {#key authStore.user.uid}
+            <AccountMenu user={authStore.user} {entries} {progress} {onOpenWatchlist} {onSelectAnimeId} {onNavigateView}/>
+          {/key}
         {:else}
           <button
             type="button"

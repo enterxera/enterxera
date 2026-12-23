@@ -113,6 +113,7 @@
   let activeAnimeDetailSeo = $state<AnimePageSeo | null>(untrack(() => initialAnimeSeo));
   let selectedCharacterId = $state<number | null>(untrack(() => initialCharacterId));
   let activeCharacterSeo = $state<CharacterPageSeo | null>(untrack(() => initialCharacterSeo));
+  let watchlistFilter = $state<WatchStatus | 'All'>('All');
   let watchlistOpen = $state(false);
   let footerGenre = $state<string | null>(null);
   let globalSearchQuery = $state<string | null>(null);
@@ -707,8 +708,12 @@
     <Navbar
       {activeView}
       solidBackground={selectedAnimeId !== null || selectedCharacterId !== null}
-      watchlistCount={watchlist.length}
-      onOpenWatchlist={() => (watchlistOpen = true)}
+      entries={watchlist}
+      progress={episodeProgressMap}
+      onOpenWatchlist={(filter) => {
+        watchlistFilter = filter ?? 'All';
+        watchlistOpen = true;
+      }}
       onNavigateView={(view) => navigateToView(view)}
       onSelectAnimeId={openAnimeDetail}
       onSearchCatalog={jumpToSearch}
@@ -1169,6 +1174,7 @@
 
   <WatchlistDrawer
     open={watchlistOpen}
+    initialFilter={watchlistFilter}
     entries={watchlist}
     progressMap={episodeProgressMap}
     onClose={() => (watchlistOpen = false)}

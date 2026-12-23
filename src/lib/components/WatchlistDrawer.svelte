@@ -8,6 +8,7 @@
 
   interface Props {
     open: boolean;
+    initialFilter?: WatchStatus | 'All';
     entries: WatchlistEntry[];
     progressMap?: Record<string, EpisodeWatchProgressEntry>;
     onClose: () => void;
@@ -15,18 +16,21 @@
     onUpdateStatus: (id: number, status: WatchStatus | null) => void;
   }
 
-  let { open, entries, progressMap = {}, onClose, onSelectAnimeId, onUpdateStatus }: Props = $props();
+  let { open, initialFilter = 'All', entries, progressMap = {}, onClose, onSelectAnimeId, onUpdateStatus }: Props = $props();
 
   $effect(() => {
     if (open) {
+      statusFilter = initialFilter;
+      search = '';
       return lockBodyScroll();
     }
   });
 
+  let search = $state('');
   let statusFilter = $state<'All' | WatchStatus>('All');
 
   let filteredEntries = $derived(
-    entries.filter((item) => statusFilter === 'All' || item.status === statusFilter)
+    entries.filter(item => (statusFilter === 'All' || item.status === statusFilter) && item.title.toLowerCase().includes(search.trim().toLowerCase()))
   );
 
   function exportWatchlist() {
@@ -44,6 +48,8 @@
     URL.revokeObjectURL(url);
   }
 </script>
+
+<svelte:window onkeydown={e => {if (open && e.key === 'Escape') onClose()}}/>
 
 {#if open}
   <div use:portal class="fixed inset-0 z-[95] flex justify-end" role="dialog" aria-modal="true" aria-label="Watchlist drawer">
@@ -65,7 +71,7 @@
           <p class="font-mono text-xs text-slate-400 tabular-nums">
             {entries.length} {entries.length === 1 ? 'series' : 'series'}
             {#if authStore.user}
-              · <span class="text-emerald-300">Cloud-Synced</span>
+              · <span class="text-emerald-300">Signed in</span>
             {:else}
               · Saved locally
             {/if}
@@ -91,6 +97,10 @@
         </button>
       </div>
 
+      <div class="px-4 py-3">
+        <input type="search" aria-label="Search watchlist" placeholder="Search your watchlist" bind:value={search}
+          class="w-full rounded-xl border border-sky-300/25 bg-slate-950/70 px-4 py-3 text-base text-white"/>
+      </div>
       <ScrollRail label="watchlist filters">
       <div class="no-scrollbar flex items-center gap-1.5 overflow-x-auto border-b border-sky-300/15 px-4 py-2.5 sm:px-6 sm:py-3">
         {#each ['All', 'Watching', 'Completed', 'Plan to Watch'] as tab (tab)}
@@ -111,9 +121,9 @@
       <div class="flex-1 overflow-y-auto overscroll-contain px-4 py-3 sm:px-6 sm:py-4">
         {#if filteredEntries.length === 0}
           <div class="py-16 text-center">
-            <p class="font-display text-base font-bold text-white">Your Watchlist is empty</p>
+            <p class="font-display text-base font-bold text-white">{entries.length ? 'No matching titles' : 'Your watchlist is empty'}</p>
             <p class="mt-1.5 text-xs text-slate-400">
-              Bookmark any anime card to save it to your local queue.
+              {entries.length ? 'Try another filter or search term.' : 'Bookmark an anime to save it here.'}
             </p>
           </div>
         {:else}
