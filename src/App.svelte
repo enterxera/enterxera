@@ -70,7 +70,7 @@
     initialCharacterSeo = null,
   }: Props = $props();
 
-  const WATCHLIST_KEY = 'enterxera_watchlist_mal_v2';
+  import { WATCHLIST_KEY, WATCHLIST_CHANGED } from './lib/shared/airingAlerts';
   const VALID_VIEWS: AppView[] = [
     'home',
     'releases',
@@ -475,6 +475,7 @@
                 watchlist = migrated;
                 try {
                   localStorage.setItem(WATCHLIST_KEY, JSON.stringify(migrated));
+                  window.dispatchEvent(new Event(WATCHLIST_CHANGED));
                 } catch {
                   // Ignore storage quota errors
                 }
@@ -533,6 +534,7 @@
       watchlist = cloudItems;
       try {
         localStorage.setItem(WATCHLIST_KEY, JSON.stringify(cloudItems));
+        window.dispatchEvent(new Event(WATCHLIST_CHANGED));
       } catch {
         // ignore
       }
@@ -559,6 +561,7 @@
     watchlist = next;
     try {
       localStorage.setItem(WATCHLIST_KEY, JSON.stringify(next));
+      window.dispatchEvent(new Event(WATCHLIST_CHANGED));
     } catch {
       // Ignore storage quota errors
     }

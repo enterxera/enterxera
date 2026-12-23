@@ -60,16 +60,17 @@ self.addEventListener('fetch', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl = (event.notification.data && event.notification.data.url) || '/';
+  const path = event.notification.data?.url;
+  const targetUrl = new URL(/^\/anime\/[1-9]\d*$/.test(path) ? path : '/', self.location.origin);
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
       for (const client of clients) {
-        if (client.url.includes(targetUrl) && 'focus' in client) {
+        if (new URL(client.url).pathname === targetUrl.pathname && 'focus' in client) {
           return client.focus();
         }
       }
       if (self.clients.openWindow) {
-        return self.clients.openWindow(targetUrl);
+        return self.clients.openWindow(targetUrl.href);
       }
     })
   );
