@@ -1,8 +1,11 @@
-const CACHE_NAME = 'enterxera-pwa-v1';
+const CACHE_NAME = 'enterxera-pwa-v2';
 const APP_SHELL = [
   '/',
   '/manifest.webmanifest',
-  '/assets/aistudio/enterxera_logo.png'
+  '/brand/enterxera.svg',
+  '/brand/icon.svg',
+  '/brand/icon-192.png',
+  '/brand/icon-512.png'
 ];
 
 self.addEventListener('install', (event) => {
@@ -15,7 +18,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((k) => k.startsWith('enterxera-pwa-') && k !== CACHE_NAME).map((k) => caches.delete(k)))
     )
   );
   self.clients.claim();

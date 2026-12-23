@@ -8,19 +8,28 @@
   "orientation": "portrait-primary",
   "background_color": "#040814",
   "theme_color": "#040814",
-  "categories": ["entertainment", "books"],
+  "categories": [
+    "entertainment",
+    "books"
+  ],
   "icons": [
     {
-      "src": "/assets/aistudio/enterxera_logo.png",
+      "src": "/brand/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
-      "src": "/assets/aistudio/enterxera_logo.png",
+      "src": "/brand/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/brand/maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

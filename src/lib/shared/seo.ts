@@ -8,7 +8,7 @@ export interface RouteSeoMeta {
 }
 
 export const DEFAULT_OG_IMAGE =
-  '/assets/aistudio/enterxera_logo.png';
+  '/brand/social.png';
 
 export const VIEW_SEO: Record<AppView, RouteSeoMeta> = {
   home: {

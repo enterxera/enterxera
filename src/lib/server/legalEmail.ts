@@ -53,7 +53,7 @@ function buildHtmlEmail(p: LegalEmailPayload): string {
         <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-bottom:12px;">
           <tr>
             <td style="vertical-align:middle;">
-              <img src="https://anime.enterxera.xyz/assets/aistudio/enterxera_logo.png" alt="EnterXEra Anime" width="38" height="38" style="display:inline-block;vertical-align:middle;border:0;outline:none;text-decoration:none;margin-right:10px;" />
+              <img src="https://anime.enterxera.xyz/brand/icon-192.png" alt="EnterXEra Anime" width="38" height="38" style="display:inline-block;vertical-align:middle;border:0;outline:none;text-decoration:none;margin-right:10px;" />
               <span style="display:inline-block;vertical-align:middle;color:#ffffff;font-size:15px;font-weight:800;letter-spacing:0.04em;">EnterXEra <span style="color:#38bdf8;">ANIME</span></span>
             </td>
             <td style="text-align:right;vertical-align:middle;">
