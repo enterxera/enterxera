@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { calendarDays, broadcastStatus } from '../shared/calendarDays';
+  import { calendarDays, broadcastStatus, airingProgress } from '../shared/calendarDays';
   import ScrollRail from './ScrollRail.svelte';
   import {
     AlertTriangle,
@@ -308,6 +308,21 @@
     return [...groups.values()];
   });
 </script>
+
+{#snippet airingBar(entry: {airingAt:number; isDelayed?:boolean | null})}
+  {@const pct = airingProgress(entry, nowMs)}
+  {#if pct !== null}
+    <div class="air-meter">
+      <div class="air-caption">
+        <span>{pct === 100 ? 'Aired' : entry.airingAt * 1000 - nowMs > 86400000 ? 'Starts 24h before airing' : 'Final 24h'}</span>
+        <span>{Math.floor(pct * 10) / 10}%</span>
+      </div>
+      <div class="air-track" role="progressbar" aria-label="Final 24 hours before airing" aria-valuenow={pct}>
+        <div class="air-fill" style:width={pct + '%'}></div>
+      </div>
+    </div>
+  {/if}
+{/snippet}
 
 <section id="calendar" use:reveal class="relative py-8 sm:py-10 lg:py-14">
   <div class="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10">
@@ -676,9 +691,6 @@
                 {#each group.items as entry (entry.id)}
                   {@const aired = !entry.isDelayed && entry.airingAt * 1000 <= nowMs}
                   {@const airingSoon = !entry.isDelayed && !aired && entry.airingAt * 1000 - nowMs <= 2 * 3600 * 1000}
-                  {@const progressPct = entry.totalEpisodes
-                    ? Math.min(100, Math.round((entry.episode / entry.totalEpisodes) * 100))
-                    : null}
                   <article
                     class="group relative flex gap-3 overflow-hidden rounded-2xl border border-sky-300/15 bg-[#081228]/94 p-3 shadow-[0_12px_30px_rgba(3,10,28,0.55)] md:bg-[#081228]/85 md:backdrop-blur-xl transition-colors duration-150 md:hover:-translate-y-0.5 hover:border-cyan-300/45 hover:bg-[#0B1936]/95 sm:gap-4 sm:p-3.5"
                   >
@@ -770,14 +782,7 @@
                           {/if}
                         </div>
 
-                        {#if progressPct !== null}
-                          <div class="mt-2 h-1 w-full overflow-hidden rounded-full bg-slate-800/90">
-                            <div
-                              class="h-full rounded-full bg-gradient-to-r from-[#2563EB] to-[#22D3EE]"
-                              style={`width: ${progressPct}%`}
-                            ></div>
-                          </div>
-                        {/if}
+                        {@render airingBar(entry)}
                       </div>
 
                       <!-- Footer: Platforms + Actions -->
@@ -902,6 +907,7 @@
                       <span class="hidden md:inline">· {entry.genres.slice(0, 2).join(', ')}</span>
                     {/if}
                   </div>
+                  {@render airingBar(entry)}
                 </div>
               </div>
 
@@ -936,6 +942,11 @@
 </section>
 
 <style>
+  .air-meter{margin-top:8px;width:100%}
+  .air-caption{display:flex;justify-content:space-between;gap:6px;color:#9edaff;font-size:11px;font-variant-numeric:tabular-nums}
+  .air-track{margin-top:4px;height:6px;border-radius:9px;background:#203859;overflow:hidden}
+  .air-fill{height:100%;border-radius:inherit;background:linear-gradient(90deg,#2563eb,#38bdf8 80%,#67e8f9)}
+  @media(prefers-reduced-motion:no-preference){.air-fill{transition:width .4s ease-out}}
   .calendar-hero{background:radial-gradient(ellipse at top right,#12496c,transparent 66%),linear-gradient(125deg,#0b1934,#060f21)}
   .calendar-controls{margin-top:24px;padding:clamp(12px,2vw,24px);display:grid;grid-template-columns:minmax(0,1fr);gap:18px;background:#09162be6;border:1px solid #7dd3fc30;border-radius:24px}
   .states,.dates{display:flex;gap:7px}

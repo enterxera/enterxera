@@ -1,3 +1,9 @@
+export function airingProgress(item: {airingAt:number; isDelayed?: boolean | null}, now:number) {
+  const remaining = item.airingAt * 1000 - now;
+  if (item.isDelayed || !Number.isFinite(remaining) || item.airingAt <= 0) return null;
+  return Math.max(0, Math.min(100, (86400000 - remaining) / 864000));
+}
+
 export function calendarDays(now: number) {
   const noon = new Date(now);
   noon.setHours(12, 0, 0, 0);
