@@ -2169,7 +2169,7 @@ export async function fetchReleasesViaBrowser(
     rawFeed = null;
   }
 
-  if (!rawFeed || (rawFeed.items.length === 0 && (rawFeed.upcomingItems?.length ?? 0) === 0)) {
+  if (!rawFeed || !Array.isArray(rawFeed.items) || (rawFeed.upcomingItems != null && !Array.isArray(rawFeed.upcomingItems)) || (rawFeed.items.length === 0 && (rawFeed.upcomingItems?.length ?? 0) === 0)) {
     try {
       const limit = Number(queryParams.get('limit')) || 48;
       rawFeed = await fetchOfficialReleasesBrowserFallback(limit);
@@ -2219,7 +2219,7 @@ export async function fetchReleasesViaBrowser(
   onEpisodeStillsReady?.(initialResponse);
 
   const initialCandidates = items
-    .slice(0, Math.max(1, initialEnrichLimit))
+    .slice(0, Math.max(0, initialEnrichLimit))
     .filter((it) => Boolean(it.anime?.id) && !(it.isEpisodeStill && it.episodeThumbnail));
 
   let finalItems = items;

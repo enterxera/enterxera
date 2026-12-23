@@ -223,3 +223,52 @@
     display: none;
   }
 }
+
+/* Shared motion and keyboard feedback */
+:where(button, a, input, select, textarea, summary):focus-visible {
+  outline: 2px solid #6ee7ff;
+  outline-offset: 3px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  main > :is(div, section, article):first-child {
+    animation: exe-page-in 320ms ease-out;
+  }
+  :where(nav, header, footer) a, nav button {
+    transition: color 180ms, background-color 180ms, translate 180ms;
+  }
+  :where(main, nav, header, footer) button:enabled:active {
+    scale: .975;
+  }
+  @media (hover: hover) {
+    :where(nav, footer) a:hover, nav button:enabled:hover {
+      translate: 0 -2px;
+    }
+    main article.group {
+      position: relative;
+      isolation: isolate;
+    }
+    main article.group::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      border-radius: 16px;
+      background: linear-gradient(110deg, transparent 35%, #b6ebff21 50%, transparent 65%) no-repeat;
+      background-size: 300% 100%;
+      background-position: 100% 0;
+    }
+    main article.group:hover::after {
+      animation: exe-light-pass 720ms ease-out;
+    }
+  }
+}
+@keyframes exe-light-pass { to { background-position: 0 0; } }
+@keyframes exe-page-in { from { opacity: .35; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

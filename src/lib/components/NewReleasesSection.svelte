@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { releaseTimeline, filterSchedule } from '../shared/releaseTimeline';
   import { untrack } from 'svelte';
   import {
     Clock,
@@ -42,7 +43,7 @@
   let releases = $state<NewReleaseItem[]>([]);
   let upcomingReleases = $state<NewReleaseItem[]>([]);
   let loading = $state(true);
-  let refreshing = $state(false);
+
   let enrichingMore = $state(false);
   let errorMsg = $state<string | null>(null);
   let viaSource = $state<ReleaseFeedSource>('anilist-airing');
@@ -59,13 +60,18 @@
   let nowMs = $state(Date.now());
   const tzInfo = getBrowserTimeZoneInfo();
 
+  let notice = $state('');
+  let pending = $state(false);
+  let timeline = $derived(releaseTimeline(releases, upcomingReleases, nowMs));
+  let spotlight = $derived(timeline.next[0] ?? timeline.past[0]);
+  let stale = $derived(!!updatedAt && nowMs - Date.parse(updatedAt) > 15 * 60000);
   let releaseReqSeq = 0;
   const attemptedEnrichIds = new Set<string>();
 
   function formatCountdownBadge(airingAtSec: number | null | undefined, refNowMs: number): string {
     if (!airingAtSec || !Number.isFinite(airingAtSec)) return 'Upcoming';
     const diffSec = Math.max(0, Math.floor(airingAtSec - refNowMs / 1000));
-    if (diffSec < 60) return 'Airing Now';
+    if (diffSec < 60) return 'In <1m';
     const mins = Math.floor(diffSec / 60);
     if (mins < 60) return `In ${mins}m`;
     const hours = Math.floor(mins / 60);
@@ -77,17 +83,22 @@
   }
 
   async function handleOpenItem(item: NewReleaseItem) {
+    notice = '';
+    if (resolvingId === item.id) return;
+    resolvingId = null;
     if (item.anime?.id) {
       onSelectAnimeId(item.anime.id);
       return;
     }
-    if (resolvingId === item.id) return;
+
     resolvingId = item.id;
     try {
       const malId = await resolveMalIdByTitle(item.animeTitle, item.mainSeriesTitle);
-      if (malId) {
-        onSelectAnimeId(malId);
-      }
+      if (resolvingId !== item.id) return;
+      if (malId) onSelectAnimeId(malId);
+      else notice = 'No title match yet for ' + item.animeTitle;
+    } catch {
+      if (resolvingId === item.id) notice = 'Could not open ' + item.animeTitle + '. Please retry.';
     } finally {
       if (resolvingId === item.id) {
         resolvingId = null;
@@ -96,6 +107,7 @@
   }
 
   async function enrichPendingVisible(targetItems: NewReleaseItem[]) {
+    const generation = releaseReqSeq;
     const pending = targetItems.filter(
       (item) =>
         Boolean(item.anime?.id) &&
@@ -110,8 +122,9 @@
     enrichingMore = true;
     try {
       const patchMap = await enrichReleaseItemsViaBrowser(batch);
+      if (generation !== releaseReqSeq) return;
       if (patchMap.size > 0) {
-        const nextItems = releases.map((it) => {
+        const patch = (it: NewReleaseItem) => {
           const ep = patchMap.get(it.id);
           if (!ep) return it;
           return {
@@ -122,8 +135,10 @@
               Boolean(ep.isEpisodeStill && ep.episodeThumbnail) || it.isEpisodeStill,
             thumbnailSource: ep.thumbnailSource ?? it.thumbnailSource ?? null,
           };
-        });
+        };
+        const nextItems = releases.map(patch);
         releases = nextItems;
+        upcomingReleases = upcomingReleases.map(patch);
         if (updatedAt) {
           persistReleasesSnapshot(BASE_RELEASE_PARAMS, {
             via: viaSource,
@@ -134,22 +149,23 @@
           });
         }
       }
+    } catch {
+      // Optional artwork must never block the feed.
     } finally {
-      enrichingMore = false;
+      if (generation === releaseReqSeq) enrichingMore = false;
     }
   }
 
   async function fetchReleases(force = false) {
+    if (pending) return;
+    pending = true;
+    enrichingMore = false;
     const reqSeq = ++releaseReqSeq;
-    if (releases.length === 0) {
+    if (!releases.length && !upcomingReleases.length) {
       loading = true;
-    } else {
-      refreshing = true;
     }
     errorMsg = null;
-    if (force) {
-      attemptedEnrichIds.clear();
-    }
+    attemptedEnrichIds.clear();
 
     try {
       const params = new URLSearchParams(BASE_RELEASE_PARAMS);
@@ -168,29 +184,17 @@
             }
           }
         },
-        RELEASE_PAGE_SIZE
+        0
       );
 
       if (reqSeq !== releaseReqSeq) return;
       releases = body.items;
       upcomingReleases = body.upcomingItems ?? [];
-      if (releases.length === 0 && upcomingReleases.length > 0 && activeFilter === 'all') {
+      if (reqSeq === 1 && !timeline.past.length && timeline.next.length && activeFilter === 'all') {
         activeFilter = 'upcoming';
       }
       viaSource = body.via;
       updatedAt = body.updatedAt;
-      for (const it of body.items.slice(0, RELEASE_PAGE_SIZE)) {
-        attemptedEnrichIds.add(it.id);
-      }
-      if (
-        activeFilter !== 'upcoming' &&
-        (visibleCount > RELEASE_PAGE_SIZE ||
-          activeFilter !== 'all' ||
-          selectedPlatform !== 'ALL' ||
-          searchFilter.trim())
-      ) {
-        void enrichPendingVisible(filteredReleases.slice(0, visibleCount));
-      }
     } catch (err) {
       if (reqSeq === releaseReqSeq) {
         errorMsg = err instanceof Error ? err.message : 'Unable to load official episode releases';
@@ -198,7 +202,8 @@
     } finally {
       if (reqSeq === releaseReqSeq) {
         loading = false;
-        refreshing = false;
+
+        pending = false;
       }
     }
   }
@@ -208,22 +213,32 @@
       void fetchReleases(false);
     });
 
-    const interval = setInterval(() => {
-      void fetchReleases(false);
-    }, 3 * 60 * 1000);
-
-    const clockTick = setInterval(() => {
+    function resume() {
+      if (document.hidden) return;
       nowMs = Date.now();
-    }, 30 * 1000);
-
+      if (!updatedAt || nowMs - Date.parse(updatedAt) >= 180000) void fetchReleases();
+    }
+    const interval = setInterval(() => {
+      if (!document.hidden && navigator.onLine) void fetchReleases();
+    }, 180000);
+    const clock = setInterval(() => {
+      if (!document.hidden) nowMs = Date.now();
+    }, 10000);
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('online', resume);
     return () => {
+      releaseReqSeq++;
+      resolvingId = null;
       clearInterval(interval);
-      clearInterval(clockTick);
+      clearInterval(clock);
+      document.removeEventListener('visibilitychange', resume);
+      window.removeEventListener('online', resume);
     };
   });
 
+  let source = $derived(activeFilter === 'upcoming' ? timeline.next : timeline.past);
   let availablePlatforms = $derived.by(() => {
-    const sourceList = activeFilter === 'upcoming' ? upcomingReleases : releases;
+    const sourceList = source;
     const counts = new Map<string, number>();
     for (const item of sourceList) {
       for (const s of item.streams ?? []) {
@@ -233,30 +248,19 @@
     }
     return [...counts.entries()]
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-      .map(([name, count]) => ({ name, count }))
-      .slice(0, 10);
+      .map(([name, count]) => ({ name, count }));
   });
 
-  let filteredReleases = $derived.by(() => {
-    const q = searchFilter.trim().toLowerCase();
-    const dayCutoff = Date.now() - 24 * 60 * 60 * 1000;
-    const sourceList = activeFilter === 'upcoming' ? upcomingReleases : releases;
-    return sourceList.filter((item) => {
-      if (activeFilter === '24h' && item.publishedAt < dayCutoff) {
-        return false;
-      }
-      if (activeFilter === 'matched' && !item.anime?.id) {
-        return false;
-      }
-      if (selectedPlatform !== 'ALL' && !(item.streams ?? []).includes(selectedPlatform)) {
-        return false;
-      }
-      if (q) {
-        const hay = `${item.mainSeriesTitle} ${item.animeTitle} ${item.anime?.title ?? ''} ${item.anime?.romajiTitle ?? ''} ${item.episodeTitle ?? ''} ${item.seasonLabel ?? ''} ${item.partLabel ?? ''} ${(item.anime?.studios ?? []).join(' ')} ${(item.streams ?? []).join(' ')} ${item.anime?.id ?? ''}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
+  let filteredReleases = $derived(filterSchedule(source, activeFilter, selectedPlatform, searchFilter, nowMs));
+
+  $effect(() => {
+    if (selectedPlatform !== 'ALL' && !availablePlatforms.some(p => p.name === selectedPlatform)) selectedPlatform = 'ALL';
+  });
+  $effect(() => {
+    if (pending || enrichingMore || activeFilter === 'upcoming') return;
+    const batch = visibleReleases;
+    const timer = setTimeout(() => void enrichPendingVisible(batch), 250);
+    return () => clearTimeout(timer);
   });
 
   let visibleReleases = $derived(filteredReleases.slice(0, visibleCount));
@@ -264,77 +268,67 @@
   function handleLoadMore() {
     const nextCount = Math.min(filteredReleases.length, visibleCount + RELEASE_PAGE_SIZE);
     visibleCount = nextCount;
-    if (activeFilter !== 'upcoming') {
-      void enrichPendingVisible(filteredReleases.slice(0, nextCount));
-    }
   }
 </script>
 
-<section id="releases" use:reveal class="relative py-8 sm:py-12 lg:py-16">
+<section id="releases" use:reveal class="relative py-6 sm:py-10">
   <div class="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10">
-    <!-- Section Header -->
-    <div class="flex flex-col justify-between gap-5 lg:flex-row lg:items-end">
-      <div>
-        <div class="flex flex-wrap items-center gap-2 text-xs font-bold tracking-[0.14em] text-[#38BDF8] uppercase">
-          <span>Official Episode Tracker</span>
-          <span aria-hidden="true">·</span>
-          <span>
-            {viaSource === 'animeschedule'
-              ? 'AnimeSchedule Sync'
-              : viaSource === 'official-hybrid'
-                ? 'AniList & AnimeSchedule Sync'
-                : 'AniList & TMDB Broadcast Sync'}
-          </span>
-          {#if releases.length > 0}
-            <span aria-hidden="true">·</span>
-            <span class="tabular-nums">{releases.length} Aired Episodes</span>
-          {/if}
+    <header class="broadcast">
+      {#if spotlight}
+        {@const art = spotlight.anime?.bannerImage || spotlight.episodeThumbnail || spotlight.anime?.coverImage}
+        {#key art}
+          {#if art}<img class="backdrop" src={art} alt="" fetchpriority="high" referrerpolicy="no-referrer" onerror={e => e.currentTarget.setAttribute('hidden', '')}/>{/if}
+        {/key}
+      {/if}
+      <div class="program">
+        <div class="flex items-center gap-2 text-xs font-bold tracking-widest text-cyan-200 uppercase">
+          <Radio size={17} /> Episode tracker
         </div>
-        <h2 class="mt-1.5 font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
-          Latest Episode Releases
-        </h2>
-        <p class="mt-1 max-w-2xl text-sm text-slate-300/65">
-          Verified official anime episode broadcasts with exact local air times, TMDB episode stills, studio credits, licensed streaming platforms, and MAL links.
-        </p>
-      </div>
-
-      <!-- Refresh Action & Status -->
-      <div class="flex flex-wrap items-center gap-2.5">
-        <div class="inline-flex items-center gap-2 rounded-xl border border-sky-300/15 bg-[#0A1428]/80 px-3.5 py-2 text-xs font-semibold text-slate-300">
-          <Radio class="h-3.5 w-3.5 text-emerald-400" />
-          <span>Broadcast Sync Active</span>
+        <h1 class="font-display">Releases<span>.</span></h1>
+        <div class="flex flex-wrap items-center gap-3 text-xs text-slate-200">
+          <span class="flex items-center gap-2"><Clock size={14}/>{tzInfo.cityLabel} · {tzInfo.shortName}</span>
+          <button class="refresh" onclick={() => fetchReleases(true)} disabled={pending}>
+            <RefreshCw size={14} class={pending ? 'animate-spin' : ''}/>
+            {pending ? 'Updating…' : 'Refresh'}
+          </button>
         </div>
-
-        <button
-          type="button"
-          onclick={() => fetchReleases(true)}
-          disabled={refreshing}
-          class="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] px-4 py-2 text-xs font-bold tracking-wide text-white uppercase shadow-[0_8px_24px_rgba(14,165,233,0.3)] transition-all hover:brightness-110 disabled:opacity-60"
-        >
-          <RefreshCw class="h-3.5 w-3.5 {refreshing ? 'animate-spin' : ''}" />
-          <span>{refreshing ? 'Updating' : 'Refresh Feed'}</span>
-        </button>
+        <div class="mt-3 text-xs text-slate-300" role="status">
+          {#if errorMsg || stale}Showing saved schedule · {/if}
+          {#if updatedAt}Updated {formatRelativeElapsed(Date.parse(updatedAt), nowMs)}
+          {:else if loading}Loading schedule…{:else}Schedule unavailable{/if}
+        </div>
       </div>
-    </div>
+      {#if spotlight}
+        {#key spotlight.id}
+          <button class="next" onclick={() => handleOpenItem(spotlight!)}>
+            <span class="flex items-center gap-2 text-xs font-bold tracking-widest text-cyan-200 uppercase">
+              <i></i>{spotlight.isUpcoming ? 'Up next' : 'Latest episode'}
+              <span class="ml-auto tracking-normal normal-case">{spotlight.isUpcoming ? formatCountdownBadge(spotlight.airingAt,nowMs) : formatRelativeElapsed(spotlight.publishedAt,nowMs)}</span>
+            </span>
+            <strong class="my-2 line-clamp-2 font-display text-xl">{spotlight.animeTitle}</strong>
+            <span class="text-xs text-slate-200">{spotlight.episodeLabel || 'Episode'} · {formatExactLocalReleaseTime(spotlight.publishedAt,nowMs)}</span>
+          </button>
+        {/key}
+      {/if}
+    </header>
+    {#if notice}<p role="alert" class="mt-3 text-sm text-amber-200">{notice}</p>{/if}
 
     <!-- Filter & Search Bar -->
-    <div class="mt-6 flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
-      <div class="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
+    <div class="mt-6 flex flex-col justify-between gap-3 xl:flex-row xl:items-center">
+      <div class="tabs flex flex-wrap items-center gap-1.5">
         {#each [
-          { key: 'all', label: `All Aired (${releases.length})` },
+          { key: 'all', label: `All Aired (${timeline.past.length})` },
           { key: '24h', label: 'Last 24 Hours' },
           { key: 'matched', label: 'MAL Verified' },
-          { key: 'upcoming', label: `Upcoming (${upcomingReleases.length})` },
+          { key: 'upcoming', label: `Upcoming (${timeline.next.length})` },
         ] as tab (tab.key)}
           <button
             type="button"
+            aria-pressed={activeFilter === tab.key}
             onclick={() => {
               activeFilter = tab.key as typeof activeFilter;
               selectedPlatform = 'ALL';
               visibleCount = RELEASE_PAGE_SIZE;
-              if (activeFilter !== 'upcoming') {
-                void enrichPendingVisible(filteredReleases.slice(0, RELEASE_PAGE_SIZE));
-              }
             }}
             class="shrink-0 whitespace-nowrap rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-colors {activeFilter ===
             tab.key
@@ -347,27 +341,11 @@
       </div>
 
       <div class="flex flex-wrap items-center gap-2.5 sm:flex-nowrap">
-        <span
-          title={`Detected browser timezone: ${tzInfo.timeZone}`}
-          class="hidden items-center gap-1.5 font-mono text-[11px] text-slate-300 xl:inline-flex"
-        >
-          <Clock class="h-3 w-3 text-[#38BDF8]" />
-          <span>{tzInfo.cityLabel} ({tzInfo.shortName})</span>
-        </span>
-        {#if updatedAt}
-          <span class="hidden items-center gap-1.5 font-mono text-[11px] text-slate-400 2xl:inline-flex">
-            · Synced {formatRelativeElapsed(Date.parse(updatedAt), nowMs)}
-          </span>
-        {/if}
-
         {#if availablePlatforms.length > 0}
           <select
             bind:value={selectedPlatform}
             onchange={() => {
               visibleCount = RELEASE_PAGE_SIZE;
-              if (activeFilter !== 'upcoming') {
-                void enrichPendingVisible(filteredReleases.slice(0, RELEASE_PAGE_SIZE));
-              }
             }}
             aria-label="Filter by streaming platform"
             class="rounded-xl border border-sky-300/20 bg-[#09152E]/80 px-3 py-2 text-xs font-semibold text-slate-200 focus:border-[#38BDF8]/60"
@@ -386,9 +364,6 @@
             bind:value={searchFilter}
             oninput={() => {
               visibleCount = RELEASE_PAGE_SIZE;
-              if (activeFilter !== 'upcoming') {
-                void enrichPendingVisible(filteredReleases.slice(0, RELEASE_PAGE_SIZE));
-              }
             }}
             placeholder="Search series, studio or platform..."
             aria-label="Filter released episodes"
@@ -411,8 +386,11 @@
       </div>
     </div>
 
+    {#if !loading && source.length}
+      <p class="mt-4 text-xs text-slate-300" aria-live="polite">{visibleReleases.length} of {filteredReleases.length} episodes · {activeFilter === 'upcoming' ? 'Soonest first' : 'Newest first'}</p>
+    {/if}
     <!-- Episode Cards Grid -->
-    {#if errorMsg && releases.length === 0}
+    {#if errorMsg && releases.length === 0 && upcomingReleases.length === 0}
       <div class="mt-6 flex flex-col items-start justify-between gap-4 rounded-2xl border border-rose-400/25 bg-[#121629]/80 p-5 sm:flex-row sm:items-center">
         <div>
           <p class="text-sm font-semibold text-rose-200">Unable to sync Official Episode Releases feed</p>
@@ -428,7 +406,7 @@
           </button>
         </div>
       </div>
-    {:else if loading && releases.length === 0}
+    {:else if loading && releases.length === 0 && upcomingReleases.length === 0}
       <AnimeSkeletonScreen variant="releases" label="Loading official anime episode broadcasts..." />
     {:else if visibleReleases.length === 0}
       <div class="mt-6 rounded-2xl border border-sky-300/15 bg-[#081228]/60 px-6 py-10 text-center">
@@ -436,7 +414,7 @@
         <button
           type="button"
           onclick={() => {
-            activeFilter = 'all';
+            activeFilter = timeline.past.length ? 'all' : 'upcoming';
             selectedPlatform = 'ALL';
             searchFilter = '';
             visibleCount = RELEASE_PAGE_SIZE;
@@ -448,11 +426,11 @@
       </div>
     {:else}
       <div class="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-        {#each visibleReleases as item (item.id)}
-          {@const thumbUrl = item.episodeThumbnail}
+        {#each visibleReleases as item, index (item.id)}
+          {@const thumbUrl = item.episodeThumbnail || item.anime?.bannerImage || item.anime?.coverImage}
           {@const imgKey = thumbUrl ? `${item.id}::${thumbUrl}` : item.id}
           {@const isResolving = resolvingId === item.id}
-          <article
+          <article style:--delay={(index % 6) * 45 + "ms"}
             class="group flex flex-col overflow-hidden rounded-2xl border border-sky-300/15 bg-[#081228]/94 shadow-[0_14px_36px_rgba(3,10,28,0.6)] transition-colors duration-200 hover:border-cyan-300/45 hover:bg-[#0B1936]/95 md:bg-[#081228]/80 md:backdrop-blur-xl"
           >
             <!-- 16:9 Episode Thumbnail -->
@@ -691,3 +669,39 @@
     {/if}
   </div>
 </section>
+
+<style>
+  .broadcast{position:relative;isolation:isolate;display:flex;align-items:end;justify-content:space-between;gap:28px;overflow:hidden;border-radius:28px;border:1px solid #81d7ff40;background:radial-gradient(ellipse at 80% 0,#17577d,transparent 66%),#07122a;padding:clamp(22px,4vw,58px);min-height:320px}
+  .backdrop,.broadcast::before,.broadcast::after{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+  .backdrop{object-fit:cover;object-position:60% 32%;z-index:-3}
+  .broadcast::before{content:"";background:linear-gradient(90deg,#030a1afc,#051127a6 43%,transparent 88%),linear-gradient(0deg,#030918cf,transparent 95%);z-index:-2}
+  .broadcast::after{content:"";background:radial-gradient(ellipse at 36% 104%,#008fde55,transparent 55%);z-index:-1}
+  h1{font-size:clamp(3rem,7.2vw,6.8rem);font-weight:800;letter-spacing:-.065em;line-height:1.1;margin:10px 0 18px}
+  h1 span{color:#54e7ff}
+  .next,.refresh{border:1px solid #b9eaff4a;background:#071329da;backdrop-filter:blur(14px);transition:background .25s,border-color .25s,translate .25s}
+  .next{width:min(100%,360px);text-align:left;padding:20px;border-radius:20px;box-shadow:0 16px 40px #0004}
+  .next i{width:7px;height:7px;border-radius:50%;background:#60f5e2}
+  .refresh{display:flex;align-items:center;gap:8px;border-radius:100px;padding:0 15px;min-height:42px}
+  .tabs button,select,input{min-height:44px}
+  .tabs button[aria-pressed=true]{box-shadow:0 5px 24px #157aff35}
+  article{transition:translate .32s,border-color .32s,box-shadow .32s}
+  @media(hover:hover){
+    .next:hover,.refresh:hover,article:hover{translate:0 -4px;border-color:#69e7ff99;box-shadow:0 12px 36px #0077ee20}
+  }
+  @media(max-width:760px){
+    .broadcast{flex-direction:column;align-items:start;min-height:380px;border-radius:20px}
+    .next{width:100%;padding:16px}
+    .tabs{display:grid;grid-template-columns:1fr 1fr;width:100%}
+    .tabs button{padding-inline:6px}
+  }
+  @media(prefers-reduced-motion:no-preference){
+    .backdrop{animation:focus-in 1.3s ease-out both}
+    .next,article{animation:arrive .48s cubic-bezier(.2,.75,.25,1) var(--delay,0ms) backwards}
+    .next i{animation:beacon 2.4s ease-out infinite}
+    .broadcast::after{animation:glow 8s ease-in-out infinite alternate}
+  }
+  @keyframes arrive{from{opacity:0;transform:translateY(16px)}}
+  @keyframes focus-in{from{opacity:0;transform:scale(1.06)}}
+  @keyframes beacon{from{box-shadow:0 0 0 0 #5dffe8aa}to{box-shadow:0 0 0 9px transparent}}
+  @keyframes glow{to{transform:translateX(25%);opacity:.5}}
+</style>

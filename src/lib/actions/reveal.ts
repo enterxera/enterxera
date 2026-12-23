@@ -1,38 +1,24 @@
+/** Animate once on entry, keeping content visible if observers are unavailable. */
 export function reveal(node: HTMLElement) {
-  if (typeof IntersectionObserver === 'undefined') return;
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  if (window.innerWidth < 768 || window.matchMedia('(pointer: coarse)').matches) {
-    return;
-  }
+  if (typeof IntersectionObserver === 'undefined' || !node.animate) return;
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+  if (reduced.matches) return;
 
-  const rect = node.getBoundingClientRect();
-  if (rect.top < window.innerHeight * 0.95) {
-    return;
-  }
-
-  node.style.opacity = '0';
-  node.style.transform = 'translate3d(0, 10px, 0)';
-  node.style.transition =
-    'opacity 240ms cubic-bezier(0.16, 1, 0.3, 1), transform 240ms cubic-bezier(0.16, 1, 0.3, 1)';
-
-  const observer = new IntersectionObserver(
-    (entries) => {
-      for (const entry of entries) {
-        if (entry.isIntersecting) {
-          node.style.opacity = '1';
-          node.style.transform = 'translate3d(0, 0, 0)';
-          observer.unobserve(node);
-        }
-      }
-    },
-    { threshold: 0.02, rootMargin: '80px 0px 0px 0px' }
-  );
-
+  let motion: Animation | undefined;
+  const observer = new IntersectionObserver(([entry]) => {
+    if (!entry.isIntersecting) return;
+    observer.disconnect();
+    if (reduced.matches || entry.boundingClientRect.top < 0) return;
+    motion = node.animate([
+      { opacity: 0.45, transform: 'translateY(14px)' },
+      { opacity: 1, transform: 'translateY(0)' }
+    ], { duration: 420, easing: 'cubic-bezier(.16,1,.3,1)' });
+  }, { threshold: 0 });
   observer.observe(node);
-
   return {
     destroy() {
       observer.disconnect();
-    },
+      motion?.cancel();
+    }
   };
 }
