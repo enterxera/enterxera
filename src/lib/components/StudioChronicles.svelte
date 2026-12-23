@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowRight, ExternalLink, Loader2, Search, X } from 'lucide-svelte';
+  import { ChevronLeft, ChevronRight, ExternalLink, Loader2, Search, X } from 'lucide-svelte';
   import { fade } from 'svelte/transition';
   import { reveal } from '../actions/reveal';
   import { watchImg } from '../utils/imgAction';
@@ -7,6 +7,7 @@
   import type { AniListStudioItem } from '../../types/anilist';
 
   interface Props {
+    error: boolean;
     studios: AniListStudioItem[];
     loading: boolean;
     loadingMore: boolean;
@@ -19,6 +20,7 @@
   }
 
   let {
+    error,
     studios,
     loading,
     loadingMore,
@@ -50,12 +52,20 @@
 
   let activeStudio = $derived(studios[activeIndex] ?? studios[0]);
 
+  let order = $state('Popular');
+  let works = $derived.by(()=>{
+    const items = activeStudio?.topMedia ?? [];
+    if (order === 'Popular') return items;
+    const key = order === 'Newest' ? 'seasonYear' : 'averageScore';
+    return [...items].sort((a,b)=>(b[key] ?? 0)-(a[key] ?? 0));
+  });
+
   function selectStudio(studioId: number) {
     selectedStudioId = studioId;
     if (spotlightEl) {
       const rect = spotlightEl.getBoundingClientRect();
       if (rect.top < 80 || rect.bottom > window.innerHeight) {
-        spotlightEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        spotlightEl.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' });
       }
     }
   }
@@ -78,7 +88,7 @@
           Animation Studios
         </h1>
         <p class="mt-1.5 text-sm text-slate-300/70">
-          Japanese animation studios ordered by popularity, official marks, and flagship works.
+          Discover the teams behind your favorite anime.
           {#if studios.length > 0}
             <span class="ml-1 font-mono text-xs text-[#38BDF8] tabular-nums">
               ({studios.length}{totalEstimated > studios.length && !searchQuery.trim()
@@ -113,8 +123,10 @@
       </div>
     </div>
 
-    {#if loading && studios.length === 0}
+    {#if loading}
       <AnimeSkeletonScreen variant="studios" label="Loading animation studios..." />
+    {:else if error && !studios.length}
+      <div class="notice" role="alert">Could not load studios. <button onclick={()=>onSearchChange(searchQuery)}>Try again</button></div>
     {:else if studios.length === 0}
       <div class="rounded-3xl border border-sky-300/15 bg-[#09152E]/92 px-6 py-16 text-center md:bg-[#09152E]/75 md:backdrop-blur-xl">
         <p class="font-display text-lg font-bold text-white">
@@ -137,10 +149,18 @@
       <!-- Prominent Selected Studio Spotlight -->
       {#if activeStudio}
         <div id="studio-spotlight" bind:this={spotlightEl} class="scroll-mt-24 pb-8">
+              <div class="switcher">
+                <b>STUDIO SPOTLIGHT</b>
+                {#if studios.length > 1}
+                  <button aria-label="Previous studio" onclick={()=>selectedStudioId=studios[(activeIndex+studios.length-1)%studios.length].id}><ChevronLeft size={18}/></button>
+                  <span aria-live="polite"><span class="sr-only">{activeStudio.name}</span>{activeIndex+1} / {studios.length}</span>
+                  <button aria-label="Next studio" onclick={()=>selectedStudioId=studios[(activeIndex+1)%studios.length].id}><ChevronRight size={18}/></button>
+                {/if}
+              </div>
           {#key activeStudio.id}
             <div
-              in:fade={{ duration: 150 }}
-              class="rounded-3xl border border-sky-300/18 bg-[#09152E]/92 p-4 shadow-[0_20px_54px_rgba(3,10,28,0.68)] md:bg-[#09152E]/80 md:backdrop-blur-xl sm:p-8"
+              in:fade={{ duration: typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 150 }}
+              class="feature rounded-3xl border border-sky-300/18 bg-[#09152E]/92 p-4 shadow-[0_20px_54px_rgba(3,10,28,0.68)] md:bg-[#09152E]/80 md:backdrop-blur-xl sm:p-8"
             >
               <div class="flex flex-wrap items-center justify-between gap-4 border-b border-sky-300/12 pb-6">
                 <div class="flex flex-wrap items-center gap-4">
@@ -210,48 +230,33 @@
               </div>
 
               <div class="pt-5">
-                <div class="text-xs font-bold tracking-wider text-[#38BDF8] uppercase">
-                  Popular Productions
-                </div>
+                  <div class="sorter">
+                    <h3>Featured anime</h3>
+                    {#if activeStudio.topMedia.length>1}
+                      <select bind:value={order} aria-label="Sort featured anime">
+                        <option>Popular</option><option>Highest rated</option><option>Newest</option>
+                      </select>
+                    {/if}
+                  </div>
                 {#if activeStudio.topMedia.length === 0}
                   <p class="mt-3 text-sm text-slate-400">
                     No flagship anime productions indexed for this studio yet.
                   </p>
                 {:else}
-                  <div class="mt-3.5 grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-                    {#each activeStudio.topMedia as media (media.id)}
-                      <button
-                        type="button"
-                        onclick={() => onSelectAnimeId(media.id)}
-                        class="group flex items-center gap-3.5 rounded-xl border border-sky-300/12 bg-[#060F24]/88 p-3 text-left transition-colors hover:border-cyan-300/40 hover:bg-[#0B1938]"
-                      >
-                        {#if media.coverImage}
-                          <img
-                            src={media.coverImage}
-                            alt={media.title}
-                            loading="lazy"
-                            decoding="async"
-                            referrerpolicy="no-referrer"
-                            class="h-16 w-12 shrink-0 rounded-lg object-cover"
-                          />
-                        {/if}
-                        <div class="min-w-0 flex-1">
-                          <div class="line-clamp-2 font-display text-sm font-bold leading-snug text-white group-hover:text-[#38BDF8]">
-                            {media.title}
-                          </div>
-                          <div class="mt-1 font-mono text-[11px] text-slate-400 tabular-nums">
-                            {media.format ?? 'TV'}
-                            {#if media.seasonYear}
-                              · {media.seasonYear}
-                            {/if}
-                            {#if media.averageScore}
-                              · ★ {(media.averageScore / 20).toFixed(1)}
-                            {/if}
-                          </div>
-                        </div>
-                        <ArrowRight
-                          class="h-4 w-4 shrink-0 text-slate-500 transition-transform duration-150 group-hover:translate-x-1 group-hover:text-[#38BDF8]"
-                        />
+                  <div class="works">
+                    {#each works as media (media.id)}
+                      {@const cover=media.coverImage}
+                      <button class="work" title={media.title} onclick={()=>onSelectAnimeId(media.id)}>
+                        <span class="poster">
+                          {#if cover && !logoErrors[cover]}
+                            <img src={cover} alt="" decoding="async" loading="lazy" referrerpolicy="no-referrer" onerror={()=>logoErrors[cover]=true}/>
+                          {:else}
+                            {studioMonogram(media.title)}
+                          {/if}
+                          {#if media.averageScore}<span class="score">&#9733; {(media.averageScore/10).toFixed(1)}</span>{/if}
+                        </span>
+                        <strong class="line-clamp-2">{media.title}</strong>
+                        <small>{[media.format?.replaceAll('_',' '),media.seasonYear].filter(Boolean).join(' / ')}</small>
                       </button>
                     {/each}
                   </div>
@@ -278,6 +283,7 @@
             {@const isSelected = activeStudio?.id === studio.id}
             <button
               type="button"
+              aria-pressed={isSelected}
               onclick={() => selectStudio(studio.id)}
               class="group flex items-center gap-3.5 rounded-2xl border p-3.5 text-left transition-all duration-150 {isSelected
                 ? 'border-cyan-300/50 bg-[#0E1E3D]/95 text-white shadow-[0_10px_28px_rgba(14,165,233,0.2)]'
@@ -345,11 +351,11 @@
                 <Loader2 class="h-4 w-4 animate-spin" />
                 <span>Loading Next 20 Studios...</span>
               {:else}
-                <span>Show More (+20 Studios)</span>
+                <span>{error ? "Retry loading studios" : "Show more studios"}</span>
               {/if}
             </button>
             <p class="font-mono text-xs text-slate-400 tabular-nums">
-              {studios.length} loaded · Sorted descending by AniList favorites
+              {error ? "Could not load more studios" : studios.length + " loaded by popularity"}
             </p>
           </div>
         {/if}
@@ -357,3 +363,28 @@
     {/if}
   </div>
 </section>
+<style>
+  .feature{background:radial-gradient(ellipse at top right,#174675,transparent 65%),#08142c;border-color:#345a83}
+  .switcher,.sorter{display:flex;align-items:center;gap:10px;flex-wrap:wrap;color:#8ee5ff;font-size:12px}
+  .switcher{margin-bottom:20px;font-variant-numeric:tabular-nums}
+  .switcher b,.sorter h3{margin-right:auto;letter-spacing:.1em}
+  .switcher button,.notice button,select{background:#0a1d38;border:1px solid #40678c;border-radius:12px;padding:9px;color:white;cursor:pointer}
+  .switcher button:hover,select:hover,.notice button:hover{background:#165183}
+  .notice{text-align:center;padding:36px;color:white}
+  .works{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,170px),1fr));gap:16px;margin-top:16px}
+  .work{display:flex;flex-direction:column;min-width:0;text-align:left;border-radius:16px;overflow:hidden;border:1px solid #27466b;background:linear-gradient(150deg,#193956,#102039);color:white}
+  .poster{position:relative;display:grid;place-items:center;width:100%;aspect-ratio:2/3;overflow:hidden;font-size:28px;color:#8adfff}
+  .poster img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+  .score{position:absolute;top:9px;right:9px;background:#051024ef;border-radius:8px;color:#ffe28b;padding:4px 8px;font-size:12px;font-weight:bold}
+  .work strong{margin:11px 11px 6px;font-size:14px;line-height:1.4;overflow-wrap:anywhere}
+  .work small{margin:auto 11px 12px;color:#a7bfda;font-size:11px}
+  .work:is(:hover,:focus-visible),button[aria-pressed=true]{border-color:#65dafa;background:#12365b;color:#96ecff}
+  button{cursor:pointer}
+  button:focus-visible{outline:2px solid #70deff;outline-offset:2px}
+  @media(max-width:600px){.works{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.switcher{gap:6px;font-size:10px}.switcher b{letter-spacing:.03em}}
+  @media(prefers-reduced-motion:no-preference){
+    .poster img,.work{transition:transform .3s,border-color .2s}
+    .work:hover img{transform:scale(1.045)}
+    .work:hover,button[aria-pressed]:hover{transform:translateY(-3px)}
+  }
+</style>

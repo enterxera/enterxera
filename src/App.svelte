@@ -103,6 +103,7 @@
   let loadingStudios = $state(true);
   let loadingMoreStudios = $state(false);
   let studioSearchTimer: ReturnType<typeof setTimeout> | null = null;
+  let studioError = $state(false);
   let latestStudioRequestToken = 0;
 
   let loadingHome = $state(true);
@@ -297,6 +298,7 @@
 
   async function loadStudiosPage(pageNum: number, query: string, append: boolean) {
     const token = ++latestStudioRequestToken;
+    studioError = false;
     if (append) {
       loadingMoreStudios = true;
     } else {
@@ -319,7 +321,12 @@
       studiosHasNext = data.hasNextPage;
       studiosTotalEstimated = data.totalEstimated;
     } catch {
-      // Preserve existing studios list on transient load-more failure
+      if (token !== latestStudioRequestToken) return;
+      studioError = true;
+      if (!append) {
+        studios = [];
+        studiosHasNext = false;
+      }
     } finally {
       if (token === latestStudioRequestToken) {
         loadingStudios = false;
@@ -335,6 +342,10 @@
 
   function handleStudioSearchChange(nextQuery: string) {
     studioSearchQuery = nextQuery;
+    latestStudioRequestToken++;
+    loadingStudios = true;
+    loadingMoreStudios = false;
+    studioError = false;
     if (studioSearchTimer) clearTimeout(studioSearchTimer);
     studioSearchTimer = setTimeout(() => {
       loadStudiosPage(1, nextQuery, false);
@@ -905,6 +916,7 @@
       {:else if activeView === 'studios'}
         <div class="pt-20 md:pt-16">
           <StudioChronicles
+            error={studioError}
             {studios}
             loading={loadingStudios}
             loadingMore={loadingMoreStudios}
