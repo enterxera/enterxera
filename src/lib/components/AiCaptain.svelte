@@ -1,48 +1,37 @@
 <script lang="ts">
-  let {busy}: {busy:boolean} = $props();
+  import portrait from '../../assets/images/discovery-captain.jpg';
+  let { busy }: { busy: boolean } = $props();
 </script>
 
-<svg class:busy viewBox="0 0 150 132" aria-hidden="true" fill="none">
-  <circle cx="74" cy="68" r="55" fill="#092444" stroke="#3baed9"/>
-  <g class="orbit" stroke="#51eaff" stroke-width="2">
-    <circle cx="74" cy="68" r="60" stroke-dasharray="36 18 2 10"/>
-    <path d="M132 52v16m-8-8h16M13 78v10m-5-5h10"/>
-  </g>
-  <g class="captain" stroke="#061529" stroke-width="3" stroke-linejoin="round">
-    <path fill="#155995" d="M35 125Q36 93 73 91Q113 89 117 125L78 130Z"/>
-    <path fill="#ffe4a0" d="M49 101l-5 13 16-9m41-4 5 13-16-9"/>
-    <path fill="#ef635b" d="M54 95L17 91 4 75Q27 80 49 75L74 94Z"/>
-    <path fill="#32c7c9" d="M38 58Q26 76 39 95L31 102 57 104 74 86 93 104 116 97 109 90Q123 60 102 38Z"/>
-    <path fill="#f9bd8c" d="M41 61Q27 54 31 73L42 81Q47 98 74 101Q101 99 106 81Q122 69 111 61L103 62 90 36 44 44Z"/>
-    <path fill="#51ecdf" d="M39 80L44 63 58 51 54 65 78 49 75 60 95 50 108 74 110 44 68 27 35 45Z"/>
-    <path fill="#142e5a" d="M31 55L15 22 43 28Q70-6 102 26L132 18 115 55Q75 41 31 55Z"/>
-    <path fill="#ffcb66" d="M29 49Q72 31 117 46L114 54Q73 43 32 57Z"/>
-    <path fill="#85fff8" d="M73 13L78 25 90 29 78 33 73 45 68 33 56 29 68 25Z"/>
-    <g class="eyes" fill="#14213d">
-      <ellipse cx="57" cy="73" rx="5" ry="8"/><ellipse cx="91" cy="73" rx="5" ry="8"/>
-      <path stroke="white" stroke-linecap="round" d="M56 69h1m33 0h1"/>
+<div class="captain" class:busy aria-hidden="true">
+  <div class="frame">
+    <img src={portrait} alt="" width="225" height="225" draggable="false" />
+  </div>
+  <svg viewBox="0 0 120 120" fill="none">
+    <g class="wave" stroke="#ffde83" stroke-width="3" stroke-linecap="round">
+      <path d="M102 27q9 3 10 12M106 19q12 4 13 16" />
     </g>
-    <path fill="#fff" d="M65 84Q74 87 85 82Q77 98 65 84Z"/>
-    <path stroke="#ed806b" stroke-linecap="round" d="M46 81l5 1m45 0 5-1"/>
-    <path fill="#ff7965" d="M47 96Q76 107 99 96L97 108 75 116 50 108Z"/>
-    <path fill="#ffd66e" d="M75 104L83 112 75 121 67 112Z"/>
-    <g class="wave">
-      <path fill="#f9bd8c" d="M115 115Q99 105 105 94L109 81Q114 77 115 94L120 72Q126 68 125 93L132 78Q139 75 132 99L139 92Q147 92 136 109L130 116Z"/>
-      <path fill="#226aa9" d="M109 109L136 113 130 128 103 124Z"/>
-    </g>
-  </g>
-</svg>
+    <path class="spark" fill="#affcff" d="M10 63l3 10 8 3-8 3-3 10-3-10-7-3 7-3z"/>
+    <path class="spark second" fill="#ffe390" d="M32 3l2 7 6 2-6 2-2 7-2-7-6-2 6-2z"/>
+  </svg>
+</div>
+
 <style>
-  svg{width:clamp(86px,10vw,130px);flex:none;overflow:visible}
-  .orbit{transform-origin:74px 68px;animation:spin 26s linear infinite}
-  .wave{transform-origin:119px 117px;animation:wave 5s ease-in-out infinite}
-  .captain{animation:bob 3s ease-in-out infinite}
-  .eyes{transform-origin:74px 73px;animation:blink 4s infinite}
-  .busy .orbit{animation-duration:1.7s}
-  .busy .wave{animation-duration:1.35s}
-  @keyframes wave{0%,28%,100%{transform:rotate(0)}7%,21%{transform:rotate(14deg)}14%{transform:rotate(-12deg)}}
-  @keyframes spin{to{transform:rotate(360deg)}}
-  @keyframes blink{0%,92%,98%,100%{transform:scaleY(1)}95%{transform:scaleY(.06)}}
-  @keyframes bob{50%{transform:translateY(-4px)}}
-  @media(prefers-reduced-motion:reduce){svg *{animation:none!important}}
+  .captain{position:relative;flex:none;width:clamp(88px,10vw,132px);aspect-ratio:1;animation:float 4s ease-in-out infinite}
+  .frame{isolation:isolate;position:absolute;inset:8%;overflow:hidden;background:#134469;border-radius:26%;padding:3px;box-shadow:0 8px 22px #020b1faa,0 0 15px #31d1ff32}
+  .frame::before{content:"";position:absolute;inset:-30%;z-index:-1;background:conic-gradient(#f9da7c,#ff805b,#203261,#4cecff,#f9da7c);animation:spin 12s linear infinite}
+  img{display:block;width:100%;height:100%;border-radius:24%;border:2px solid #071829}
+  svg{position:absolute;inset:0;width:100%;pointer-events:none;overflow:visible}
+  .wave{transform-origin:90px 60px;animation:wave 4s ease-in-out infinite}
+  .spark{transform-box:fill-box;transform-origin:center;animation:shine 2.5s ease-in-out infinite}
+  .second{animation-delay:-1.2s}
+  .busy .frame::before{animation-duration:1.5s;background:conic-gradient(#fff,#40edff,#10326c,#a98fff,#fff)}
+  .busy .frame{animation:pulse 1.2s ease-in-out infinite alternate}
+  .busy .spark{animation-duration:.85s}
+  @keyframes float{0%,100%{transform:rotate(-3deg)}50%{transform:translateY(-4px) rotate(2deg)}}
+  @keyframes spin{to{transform:rotate(1turn)}}
+  @keyframes wave{0%,24%,100%{opacity:0;transform:rotate(-8deg)}8%,19%{opacity:1;transform:rotate(6deg)}14%{opacity:.6;transform:rotate(-4deg)}}
+  @keyframes shine{50%{transform:scale(.45) rotate(40deg);opacity:.35}}
+  @keyframes pulse{to{box-shadow:0 0 22px #41d8ffaa}}
+  @media(prefers-reduced-motion:reduce){.captain,.captain *,.captain *::before{animation:none!important}}
 </style>

@@ -14,23 +14,32 @@ function request(query, env) {
   });
 }
 const allowed = {limit: async () => ({success:true})};
-test('returns only ranked known genres', async () => {
-  const AI = {run: async (model, {query, contexts}) => {
-    assert.equal(model, '@cf/baai/bge-m3');
-    assert.equal(query, 'detectives');
-    const id = contexts.findIndex(c=>c.text.startsWith('Mystery'));
-    return {response:[{id:0,score:0.2},{id,score:0.9},{id:999,score:1}]};
-  }};
-  const res = await request('detectives', {AI, DISCOVERY_LIMIT:allowed});
-  assert.deepEqual(await res.json(), {genres:['Mystery','Action']});
-});
+for (const field of ['data','response']) {
+  test('ranks Workers AI embeddings from ' + field, async () => {
+    const AI = {run: async (model, {text}) => {
+      assert.equal(model, '@cf/baai/bge-m3');
+      assert.equal(text[0], 'detectives');
+      return {[field]:text.map((label,i) => !i || label.startsWith('Mystery:') ? [1,0] :
+        label.startsWith('Action:') ? [2,1] : label.startsWith('Thriller:') ? [1,1] : [0,1])};
+    }};
+    const res = await request('detectives', {AI, DISCOVERY_LIMIT:allowed});
+    assert.deepEqual(await res.json(), {mode:'ai',genres:['Mystery','Action','Thriller']});
+  });
+}
 test('rejects invalid and excessive requests before inference', async () => {
   const env = {AI:{}, DISCOVERY_LIMIT:{limit:async()=>({success:false})}};
   for (const query of ['', 'x'.repeat(241), null]) assert.equal((await request(query, env)).status,400);
   assert.equal((await request('test', env)).status,429);
 });
-test('signals fallback for absent bindings and malformed model replies', async () => {
-  assert.equal((await request('test', {})).status,503);
-  const AI = {run:async()=>({response:[]})};
-  assert.equal((await request('test',{AI,DISCOVERY_LIMIT:allowed})).status,503);
+test('returns explicit keyword matches for each unavailable dependency', async () => {
+  for (const [env,reason] of [
+    [{},'ai_binding_missing'],
+    [{AI:{}},'limiter_missing'],
+    [{AI:{run:async()=>({response:[]})},DISCOVERY_LIMIT:allowed},'embedding_format'],
+    [{AI:{run:async()=>{throw Error()}},DISCOVERY_LIMIT:allowed},'inference']
+  ]) {
+    const res=await request('detectives',env);
+    assert.equal(res.status,200);
+    assert.deepEqual(await res.json(),{mode:'keywords',reason,genres:['Mystery']});
+  }
 });

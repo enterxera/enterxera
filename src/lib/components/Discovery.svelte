@@ -49,6 +49,7 @@
       if (!res.ok) throw Error();
       const data = await res.json();
       if (!Array.isArray(data.genres)) throw Error();
+      local = data.mode === 'keywords';
       genres = data.genres;
     } catch { local = true; }
     finally { submitted = query; busy = false; }
@@ -97,7 +98,7 @@
       <div aria-live="polite">
         {#if busy}Finding matches…
         {:else}
-          <h2>{submitted ? (local ? 'AI unavailable · Keyword results' : genres.join(' · ')) : taste.size ? 'For you' : 'Explore today'}</h2>
+          <h2>{submitted ? (local ? 'Keyword results' : genres.join(' · ')) : taste.size ? 'For you' : 'Explore today'}</h2>
           {#if !picks.length}No matches here. Try another mood or browse the catalog.{/if}
         {/if}
       </div>

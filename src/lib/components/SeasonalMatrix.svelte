@@ -60,6 +60,13 @@
   const timeZone = getBrowserTimeZone();
   const locale = getBrowserLocale();
 
+  const dateFormatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit'
+  });
+  function getLocalDayKey(unixSec: number) {
+    return dateFormatter.format(unixSec * 1000);
+  }
+
   let selectedDayKey = $state<string>(getLocalDayKey(Math.floor(Date.now() / 1000)));
   let searchQuery = $state('');
   let streamFilter = $state<string>('all');
@@ -68,12 +75,6 @@
   let imageLoaded = $state<Record<string, boolean>>({});
   let nowMs = $state(Date.now());
 
-  const dateFormatter = new Intl.DateTimeFormat('en-CA', {
-    timeZone, year: 'numeric', month: '2-digit', day: '2-digit'
-  });
-  function getLocalDayKey(unixSec: number) {
-    return dateFormatter.format(unixSec * 1000);
-  }
   const statuses = ['All', 'Upcoming', 'Aired', 'Delayed'] as const;
   let status = $state<(typeof statuses)[number]>('All');
   let dayStart = $derived(new Date(nowMs).setHours(0,0,0,0));

@@ -31,13 +31,18 @@
     const wasDismissed = localStorage.getItem(DISMISS_KEY) === '1';
 
     const onBeforeInstall = (e: Event) => {
-      e.preventDefault();
+      // Allow the browser to present its own install UI.
       deferredPrompt = e as BeforeInstallPromptEvent;
       if (!isStandalone && !wasDismissed) {
         showInstallBanner = true;
       }
     };
 
+    function clearInstall() {
+      deferredPrompt = null;
+      showInstallBanner = false;
+    }
+    window.addEventListener('appinstalled', clearInstall);
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
 
     // Check watchlist for newly aired episodes every 10 minutes if alerts are enabled
@@ -52,6 +57,7 @@
     }
 
     return () => {
+      window.removeEventListener('appinstalled', clearInstall);
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
       window.clearInterval(interval);
     };
@@ -59,12 +65,15 @@
 
   async function handleInstall() {
     if (!deferredPrompt) return;
-    await deferredPrompt.prompt();
-    const choice = await deferredPrompt.userChoice;
-    if (choice.outcome === 'accepted') {
-      showInstallBanner = false;
-    }
+    const promptEvent = deferredPrompt;
     deferredPrompt = null;
+    showInstallBanner = false;
+    try {
+      await promptEvent.prompt();
+      await promptEvent.userChoice;
+    } catch {
+      // The browser may already have consumed this single-use event.
+    }
   }
 
   function dismissBanner() {
