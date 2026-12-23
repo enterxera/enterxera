@@ -821,9 +821,10 @@ export function pickBestReleaseCandidate(
 }
 
 export const OFFICIAL_RELEASES_QUERY = `
-  query OfficialEpisodeReleases($pastStart: Int, $now: Int, $futureEnd: Int, $perPage: Int) {
-    aired: Page(page: 1, perPage: $perPage) {
-      airingSchedules(airingAt_greater: $pastStart, airingAt_lesser: $now, sort: TIME_DESC) {
+  query OfficialEpisodeReleases($pastStart: Int, $now: Int, $futureEnd: Int, $perPage: Int, $page: Int!, $before: Int!, $past: Boolean!, $future: Boolean!) {
+    aired: Page(page: $page, perPage: $perPage) @include(if: $past) {
+      pageInfo { hasNextPage }
+      airingSchedules(airingAt_greater: $pastStart, airingAt_lesser: $before, sort: TIME_DESC) {
         id
         airingAt
         episode
@@ -886,7 +887,8 @@ export const OFFICIAL_RELEASES_QUERY = `
         }
       }
     }
-    upcoming: Page(page: 1, perPage: 30) {
+    upcoming: Page(page: $page, perPage: $perPage) @include(if: $future) {
+      pageInfo { hasNextPage }
       airingSchedules(airingAt_greater: $now, airingAt_lesser: $futureEnd, sort: TIME) {
         id
         airingAt
@@ -1164,4 +1166,46 @@ export function mapOfficialAiringScheduleNodes(
     options.isUpcoming ? a.publishedAt - b.publishedAt : b.publishedAt - a.publishedAt
   );
   return list;
+}
+
+
+interface SchedulePage {
+  airingSchedules: RawOfficialAiringScheduleNode[];
+  pageInfo?: { hasNextPage: boolean };
+}
+export interface ReleasePages { aired?: SchedulePage; upcoming?: SchedulePage }
+
+export async function collectReleasePages(
+  now: number, limit: number,
+  request: (variables: Record<string, number | boolean>) => Promise<ReleasePages>
+) {
+  const airedRows: RawOfficialAiringScheduleNode[] = [];
+  const upcomingRows: RawOfficialAiringScheduleNode[] = [];
+  const perPage = Math.min(50, Math.max(24, limit));
+  let past = true;
+  let future = true;
+  let partial = false;
+  for (let page = 1; page <= Math.min(4, Math.ceil(limit / perPage)) && (past || future); page++) {
+    try {
+      const data = await request({
+        now, before: now + 1, pastStart: now - 7 * 86400 - 1, futureEnd: now + 7 * 86400 + 1,
+        page, perPage, past, future
+      });
+      if (past) {
+        if (!Array.isArray(data.aired?.airingSchedules)) partial = true;
+        else airedRows.push(...data.aired.airingSchedules);
+        past = !!data.aired?.pageInfo?.hasNextPage;
+      }
+      if (future) {
+        if (!Array.isArray(data.upcoming?.airingSchedules)) partial = true;
+        else upcomingRows.push(...data.upcoming.airingSchedules);
+        future = !!data.upcoming?.pageInfo?.hasNextPage;
+      }
+    } catch (error) {
+      if (!airedRows.length && !upcomingRows.length) throw error;
+      partial = true;
+      break;
+    }
+  }
+  return {airedRows, upcomingRows, partial: partial || past || future};
 }

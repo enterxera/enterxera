@@ -41,7 +41,8 @@ import {
   type RawExternalLinkData,
   type RawMalAnimeNode,
   type RawMediaNode,
-  type RawOfficialAiringScheduleNode,
+  type ReleasePages,
+  collectReleasePages,
   type RawStudioNode,
 } from './shared/anilistHelpers';
 import { buildEditorialSynopsis } from './shared/editorialSynopsis';
@@ -158,7 +159,7 @@ export function getCachedHomeFeedSnapshot(): HomeFeedResponse | null {
 }
 
 export function getCachedReleasesSnapshot(queryParams: URLSearchParams): NewReleasesResponse | null {
-  const swrKey = `official_releases_v1:${queryParams.toString()}`;
+  const swrKey = `official_releases_v2:${queryParams.toString()}`;
   return readSwrCache<NewReleasesResponse>(swrKey, 6 * 60 * 60 * 1000);
 }
 
@@ -2102,27 +2103,21 @@ function stripReleaseSeeds(response: NewReleasesResponse): NewReleasesResponse {
 async function fetchOfficialReleasesBrowserFallback(limit = 48): Promise<NewReleasesResponse> {
   const nowSec = Math.floor(Date.now() / 1000);
   const aniToMalMap = await getClixAniToMalMap();
-  const data = await queryAniListBrowser<{
-    aired: { airingSchedules: RawOfficialAiringScheduleNode[] };
-    upcoming: { airingSchedules: RawOfficialAiringScheduleNode[] };
-  }>(OFFICIAL_RELEASES_QUERY, {
-    pastStart: nowSec - 7 * 24 * 3600,
-    now: nowSec,
-    futureEnd: nowSec + 7 * 24 * 3600,
-    perPage: Math.min(50, Math.max(24, limit)),
-  });
-
-  const items = mapOfficialAiringScheduleNodes(data.aired?.airingSchedules ?? [], {
+  const {airedRows, upcomingRows, partial} = await collectReleasePages(nowSec, limit,
+    variables => queryAniListBrowser<ReleasePages>(OFFICIAL_RELEASES_QUERY, variables)
+  );
+  const items = mapOfficialAiringScheduleNodes(airedRows, {
     isUpcoming: false,
     aniToMalMap,
   }).slice(0, limit);
-  const upcomingItems = mapOfficialAiringScheduleNodes(data.upcoming?.airingSchedules ?? [], {
+  const upcomingItems = mapOfficialAiringScheduleNodes(upcomingRows, {
     isUpcoming: true,
     aniToMalMap,
   });
 
   return {
     via: 'anilist-airing',
+    partial,
     totalFetched: items.length + upcomingItems.length,
     updatedAt: new Date().toISOString(),
     items,
@@ -2137,7 +2132,7 @@ export async function fetchReleasesViaBrowser(
 ): Promise<NewReleasesResponse> {
   const swrParams = new URLSearchParams(queryParams);
   swrParams.delete('refresh');
-  const swrKey = `official_releases_v1:${swrParams.toString()}`;
+  const swrKey = `official_releases_v2:${swrParams.toString()}`;
   const swrCached = readSwrCache<NewReleasesResponse>(swrKey, 6 * 60 * 60 * 1000);
   if (swrCached && onEpisodeStillsReady) {
     onEpisodeStillsReady(swrCached);
@@ -2210,6 +2205,7 @@ export async function fetchReleasesViaBrowser(
 
   const initialResponse: NewReleasesResponse = {
     via: rawFeed.via,
+    partial: rawFeed.partial,
     totalFetched: rawFeed.totalFetched ?? items.length + upcomingItems.length,
     updatedAt: rawFeed.updatedAt,
     items,
@@ -2329,7 +2325,7 @@ export function persistReleasesSnapshot(
 ): void {
   const swrParams = new URLSearchParams(queryParams);
   swrParams.delete('refresh');
-  const swrKey = `official_releases_v1:${swrParams.toString()}`;
+  const swrKey = `official_releases_v2:${swrParams.toString()}`;
   writeSwrCache(swrKey, stripReleaseSeeds(response));
 }
 

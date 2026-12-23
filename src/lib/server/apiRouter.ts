@@ -24,7 +24,8 @@ import {
   normalizeOfficialStreamName,
   parseEpisodeNumberFromTitle,
   type RawMalAnimeNode,
-  type RawOfficialAiringScheduleNode,
+  type ReleasePages,
+  collectReleasePages,
 } from '../shared/anilistHelpers';
 import {
   attachInSiteEpisodeStreams,
@@ -4195,50 +4196,32 @@ async function fetchOfficialEpisodeReleases(
   waitUntil?: WaitUntilFn
 ): Promise<NewReleasesResponse> {
   const nowSec = Math.floor(Date.now() / 1000);
-  const perPage = Math.min(50, Math.max(24, limit));
-
+  const deadline = AbortSignal.timeout(9500);
   try {
-    const res = await fetch(ANILIST_ENDPOINT, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        'User-Agent': 'EnterXEra-Anime/2.0 (https://anime.enterxera.xyz)',
-      },
-      body: JSON.stringify({
-        query: OFFICIAL_RELEASES_QUERY,
-        variables: {
-          pastStart: nowSec - 3 * 24 * 3600,
-          now: nowSec,
-          futureEnd: nowSec + 7 * 24 * 3600,
-          perPage,
-        },
-      }),
-      signal: AbortSignal.timeout(7500),
+    const { airedRows, upcomingRows, partial } = await collectReleasePages(nowSec, limit, async variables => {
+      const response = await fetch(ANILIST_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ query: OFFICIAL_RELEASES_QUERY, variables }),
+        signal: deadline
+      });
+      if (!response.ok) throw new Error('Schedule unavailable');
+      const body = await response.json() as { data?: ReleasePages };
+      if (!body.data) throw new Error('Missing broadcast schedule');
+      return body.data;
     });
+    const items = mapOfficialAiringScheduleNodes(airedRows, { isUpcoming: false }).slice(0, limit);
+    const upcomingItems = mapOfficialAiringScheduleNodes(upcomingRows, { isUpcoming: true });
 
-    if (res.ok) {
-      const json = (await res.json()) as {
-        data?: {
-          aired?: { airingSchedules?: RawOfficialAiringScheduleNode[] };
-          upcoming?: { airingSchedules?: RawOfficialAiringScheduleNode[] };
-        };
+    if (items.length > 0 || upcomingItems.length > 0) {
+      return {
+        via: 'anilist-airing',
+        partial,
+        totalFetched: items.length + upcomingItems.length,
+        updatedAt: new Date().toISOString(),
+        items,
+        upcomingItems,
       };
-      const airedRows = json.data?.aired?.airingSchedules ?? [];
-      const upcomingRows = json.data?.upcoming?.airingSchedules ?? [];
-
-      const items = mapOfficialAiringScheduleNodes(airedRows, { isUpcoming: false }).slice(0, limit);
-      const upcomingItems = mapOfficialAiringScheduleNodes(upcomingRows, { isUpcoming: true });
-
-      if (items.length > 0 || upcomingItems.length > 0) {
-        return {
-          via: 'anilist-airing',
-          totalFetched: items.length + upcomingItems.length,
-          updatedAt: new Date().toISOString(),
-          items,
-          upcomingItems,
-        };
-      }
     }
   } catch {
     // Fall through to official AnimeSchedule API v3 timetable/ongoing feed
@@ -4300,6 +4283,7 @@ async function fetchOfficialEpisodeReleases(
 
   return {
     via: 'animeschedule',
+    partial: true,
     totalFetched: airedItems.length + upcomingItems.length,
     updatedAt: cal.updatedAt,
     items: airedItems.slice(0, limit),
@@ -6148,12 +6132,12 @@ async function handleApiRequestInner(
     const parsedLimit = Number(params.get('limit'));
     const limit =
       Number.isFinite(parsedLimit) && parsedLimit > 0
-        ? Math.min(60, Math.max(1, Math.trunc(parsedLimit)))
+        ? Math.min(200, Math.max(1, Math.trunc(parsedLimit)))
         : 48;
     const forceRefresh = params.get('refresh') === '1';
 
-    const cacheKey = `official_releases_v1:${limit}`;
-    const staleKey = `official_releases_stale_v1:${limit}`;
+    const cacheKey = `official_releases_v2:${limit}`;
+    const staleKey = `official_releases_stale_v2:${limit}`;
 
     if (!forceRefresh) {
       const cached = getCached<NewReleasesResponse>(cacheKey);

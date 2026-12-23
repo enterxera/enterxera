@@ -2,6 +2,8 @@
   import { releaseTimeline, filterSchedule } from '../shared/releaseTimeline';
   import { untrack } from 'svelte';
   import {
+    BadgeCheck,
+    CalendarClock,
     Clock,
     ExternalLink,
     Film,
@@ -37,7 +39,7 @@
 
   const RELEASE_PAGE_SIZE = 6;
   const BASE_RELEASE_PARAMS = new URLSearchParams({
-    limit: '48',
+    limit: '200',
   });
 
   let releases = $state<NewReleaseItem[]>([]);
@@ -63,7 +65,7 @@
   let notice = $state('');
   let pending = $state(false);
   let timeline = $derived(releaseTimeline(releases, upcomingReleases, nowMs));
-  let spotlight = $derived(timeline.next[0] ?? timeline.past[0]);
+  let partial = $state(false);
   let stale = $derived(!!updatedAt && nowMs - Date.parse(updatedAt) > 15 * 60000);
   let releaseReqSeq = 0;
   const attemptedEnrichIds = new Set<string>();
@@ -142,6 +144,7 @@
         if (updatedAt) {
           persistReleasesSnapshot(BASE_RELEASE_PARAMS, {
             via: viaSource,
+            partial,
             totalFetched: nextItems.length + upcomingReleases.length,
             updatedAt,
             items: nextItems,
@@ -179,6 +182,7 @@
             upcomingReleases = enriched.upcomingItems ?? [];
             if (enriched.items.length > 0 || (enriched.upcomingItems?.length ?? 0) > 0) {
               loading = false;
+              partial = !!enriched.partial;
               viaSource = enriched.via;
               updatedAt = enriched.updatedAt;
             }
@@ -190,9 +194,10 @@
       if (reqSeq !== releaseReqSeq) return;
       releases = body.items;
       upcomingReleases = body.upcomingItems ?? [];
-      if (reqSeq === 1 && !timeline.past.length && timeline.next.length && activeFilter === 'all') {
+      if (!timeline.past.length && timeline.next.length && activeFilter === 'all' && !searchFilter && reqSeq === 1) {
         activeFilter = 'upcoming';
       }
+      partial = !!body.partial;
       viaSource = body.via;
       updatedAt = body.updatedAt;
     } catch (err) {
@@ -236,9 +241,22 @@
     };
   });
 
-  let source = $derived(activeFilter === 'upcoming' ? timeline.next : timeline.past);
+  const tabs = [
+    {key: 'all', label: 'All Aired', icon: Radio, hint: 'Recent broadcasts', color: '#52d9ff'},
+    {key: '24h', label: 'Last 24 Hours', icon: Clock, hint: 'Rolling 24-hour window', color: '#5eeac2'},
+    {key: 'matched', label: 'MAL Verified', icon: BadgeCheck, hint: 'Aired with a MyAnimeList ID', color: '#a9bfff'},
+    {key: 'upcoming', label: 'Upcoming', icon: CalendarClock, hint: 'Scheduled broadcasts', color: '#d3aeff'}
+  ] as const;
+  let current = $derived(tabs.find(tab => tab.key === activeFilter) ?? tabs[0]);
+  let groups = $derived({
+    all: timeline.past,
+    '24h': filterSchedule(timeline.past,'24h','ALL','',nowMs),
+    matched: filterSchedule(timeline.past,'matched','ALL','',nowMs),
+    upcoming: timeline.next
+  });
+  let source = $derived(groups[activeFilter]);
   let availablePlatforms = $derived.by(() => {
-    const sourceList = source;
+    const sourceList = filterSchedule(source, 'all', 'ALL', searchFilter, nowMs);
     const counts = new Map<string, number>();
     for (const item of sourceList) {
       for (const s of item.streams ?? []) {
@@ -246,16 +264,19 @@
         if (clean) counts.set(clean, (counts.get(clean) ?? 0) + 1);
       }
     }
+    if (selectedPlatform !== 'ALL' && !counts.has(selectedPlatform)) counts.set(selectedPlatform, 0);
     return [...counts.entries()]
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
       .map(([name, count]) => ({ name, count }));
   });
 
-  let filteredReleases = $derived(filterSchedule(source, activeFilter, selectedPlatform, searchFilter, nowMs));
-
-  $effect(() => {
-    if (selectedPlatform !== 'ALL' && !availablePlatforms.some(p => p.name === selectedPlatform)) selectedPlatform = 'ALL';
+  let results = $derived.by(() => {
+    const match = (items: NewReleaseItem[]) => filterSchedule(items, 'all', selectedPlatform, searchFilter, nowMs);
+    return {all: match(groups.all), '24h': match(groups['24h']), matched: match(groups.matched), upcoming: match(groups.upcoming)};
   });
+  let filteredReleases = $derived(results[activeFilter]);
+  let spotlight = $derived(filteredReleases[0]);
+
   $effect(() => {
     if (pending || enrichingMore || activeFilter === 'upcoming') return;
     const batch = visibleReleases;
@@ -313,34 +334,37 @@
     </header>
     {#if notice}<p role="alert" class="mt-3 text-sm text-amber-200">{notice}</p>{/if}
 
-    <!-- Filter & Search Bar -->
-    <div class="mt-6 flex flex-col justify-between gap-3 xl:flex-row xl:items-center">
-      <div class="tabs flex flex-wrap items-center gap-1.5">
-        {#each [
-          { key: 'all', label: `All Aired (${timeline.past.length})` },
-          { key: '24h', label: 'Last 24 Hours' },
-          { key: 'matched', label: 'MAL Verified' },
-          { key: 'upcoming', label: `Upcoming (${timeline.next.length})` },
-        ] as tab (tab.key)}
-          <button
-            type="button"
-            aria-pressed={activeFilter === tab.key}
-            onclick={() => {
-              activeFilter = tab.key as typeof activeFilter;
-              selectedPlatform = 'ALL';
-              visibleCount = RELEASE_PAGE_SIZE;
-            }}
-            class="shrink-0 whitespace-nowrap rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-colors {activeFilter ===
-            tab.key
-              ? 'bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white shadow-[0_6px_18px_rgba(14,165,233,0.3)]'
-              : 'border border-sky-300/15 bg-[#09152E]/70 text-slate-300 hover:border-sky-300/35 hover:text-white'}"
-          >
-            {tab.label}
-          </button>
-        {/each}
+    <div class="tabs" role="group" aria-label="Release filters">
+      {#each tabs as tab (tab.key)}
+        {@const Icon = tab.icon}
+        <button type="button" style:--accent={tab.color} aria-pressed={activeFilter === tab.key}
+          onclick={() => {
+            activeFilter = tab.key;
+            visibleCount = RELEASE_PAGE_SIZE;
+            notice = '';
+          }}>
+          <span class="tab-icon"><Icon size={19}/></span>
+          <span>{tab.label}</span>
+          <strong>{loading ? '…' : results[tab.key].length}</strong>
+        </button>
+      {/each}
+    </div>
+    {#if partial && !pending}
+      <p class="mt-3 text-xs text-amber-200" role="status">Partial schedule · Counts reflect the episodes available in this feed.</p>
+    {/if}
+    <div class="tools">
+      <div>
+        <h2 class="font-display text-lg font-bold">{current.label}</h2>
+        <div class="mt-1 text-xs text-slate-300">{current.hint} · {activeFilter === 'upcoming' ? 'Soonest first' : 'Newest first'}</div>
       </div>
-
       <div class="flex flex-wrap items-center gap-2.5 sm:flex-nowrap">
+        {#if searchFilter || selectedPlatform !== 'ALL'}
+          <button class="text-xs font-semibold text-cyan-200" onclick={() => {
+            searchFilter = '';
+            selectedPlatform = 'ALL';
+            visibleCount = RELEASE_PAGE_SIZE;
+          }}>Clear filters</button>
+        {/if}
         {#if availablePlatforms.length > 0}
           <select
             bind:value={selectedPlatform}
@@ -387,7 +411,7 @@
     </div>
 
     {#if !loading && source.length}
-      <p class="mt-4 text-xs text-slate-300" aria-live="polite">{visibleReleases.length} of {filteredReleases.length} episodes · {activeFilter === 'upcoming' ? 'Soonest first' : 'Newest first'}</p>
+      <p class="mt-4 text-xs text-slate-300" aria-live="polite">{visibleReleases.length} of {filteredReleases.length} episodes</p>
     {/if}
     <!-- Episode Cards Grid -->
     {#if errorMsg && releases.length === 0 && upcomingReleases.length === 0}
@@ -410,11 +434,11 @@
       <AnimeSkeletonScreen variant="releases" label="Loading official anime episode broadcasts..." />
     {:else if visibleReleases.length === 0}
       <div class="mt-6 rounded-2xl border border-sky-300/15 bg-[#081228]/60 px-6 py-10 text-center">
-        <p class="text-sm text-slate-300">No episodes match your current filter.</p>
+        <p class="text-sm text-slate-300">{searchFilter || selectedPlatform !== 'ALL' ? 'No matches. Try a different title or platform.' : 'No episodes in this section right now.'}</p>
         <button
           type="button"
           onclick={() => {
-            activeFilter = timeline.past.length ? 'all' : 'upcoming';
+            if (!searchFilter && selectedPlatform === 'ALL') activeFilter = timeline.past.length ? 'all' : 'upcoming';
             selectedPlatform = 'ALL';
             searchFilter = '';
             visibleCount = RELEASE_PAGE_SIZE;
@@ -647,12 +671,8 @@
             <button
               type="button"
               onclick={handleLoadMore}
-              disabled={enrichingMore}
               class="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] px-6 py-2.5 text-xs font-bold tracking-wide text-white uppercase shadow-[0_8px_24px_rgba(14,165,233,0.28)] transition-all hover:brightness-110 disabled:opacity-75"
             >
-              {#if enrichingMore}
-                <Loader2 class="h-3.5 w-3.5 animate-spin" />
-              {/if}
               <span>Load More (+{nextBatchCount}) · {remainingCount} Remaining</span>
             </button>
           {:else}
@@ -683,7 +703,24 @@
   .next i{width:7px;height:7px;border-radius:50%;background:#60f5e2}
   .refresh{display:flex;align-items:center;gap:8px;border-radius:100px;padding:0 15px;min-height:42px}
   .tabs button,select,input{min-height:44px}
-  .tabs button[aria-pressed=true]{box-shadow:0 5px 24px #157aff35}
+  .tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:22px 0}
+  .tabs button{position:relative;display:flex;align-items:center;gap:10px;padding:18px 14px;cursor:pointer;border:1px solid #83bcff26;background:#0a152b;border-radius:17px;font-size:14px;font-weight:650;text-align:left;color:#c3d2e8;transition:border-color .22s,background .22s,translate .22s}
+  .tab-icon{color:var(--accent);display:grid;place-items:center;background:color-mix(in srgb,var(--accent) 10%,transparent);border-radius:12px;width:36px;height:36px}
+  .tabs strong{font-size:22px;font-variant-numeric:tabular-nums;color:var(--accent);margin-left:auto}
+  .tabs button[aria-pressed=true]{color:white;border-color:var(--accent);background:linear-gradient(115deg,color-mix(in srgb,var(--accent) 17%,#081329),#081329);box-shadow:0 6px 25px color-mix(in srgb,var(--accent) 10%,transparent)}
+  .tabs button[aria-pressed=true]::after{content:"";position:absolute;bottom:0;left:32%;right:32%;height:2px;background:var(--accent);box-shadow:0 -2px 12px var(--accent)}
+  .tools{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;border-bottom:1px solid #83bcff24;padding-bottom:18px}
+  .tools select{max-width:100%}
+  @media(hover:hover){.tabs button:hover{border-color:var(--accent);translate:0 -2px}}
+  @media(max-width:1050px){.tabs{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  @media(max-width:560px){
+    .tabs{gap:9px;margin:16px 0}
+    .tabs button{display:grid;grid-template-columns:1fr auto;padding:11px;gap:6px;font-size:13px}
+    .tab-icon{width:29px;height:29px}
+    .tabs strong{grid-column:2;grid-row:1;font-size:19px}
+    .tabs button span:nth-child(2){grid-column:1/-1}
+    .tools>div:last-child,.tools select{width:100%}
+  }
   article{transition:translate .32s,border-color .32s,box-shadow .32s}
   @media(hover:hover){
     .next:hover,.refresh:hover,article:hover{translate:0 -4px;border-color:#69e7ff99;box-shadow:0 12px 36px #0077ee20}
@@ -691,8 +728,6 @@
   @media(max-width:760px){
     .broadcast{flex-direction:column;align-items:start;min-height:380px;border-radius:20px}
     .next{width:100%;padding:16px}
-    .tabs{display:grid;grid-template-columns:1fr 1fr;width:100%}
-    .tabs button{padding-inline:6px}
   }
   @media(prefers-reduced-motion:no-preference){
     .backdrop{animation:focus-in 1.3s ease-out both}

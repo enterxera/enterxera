@@ -460,6 +460,7 @@ export interface NewReleaseItem {
 export type ReleaseFeedSource = 'anilist-airing' | 'animeschedule' | 'official-hybrid';
 
 export interface NewReleasesResponse {
+  partial?: boolean;
   via: ReleaseFeedSource;
   totalFetched?: number;
   updatedAt: string;
