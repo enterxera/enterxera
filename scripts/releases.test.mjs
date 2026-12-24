@@ -98,3 +98,18 @@ test('banner never stretches pixels even on high density and cropped screens',()
   assert.equal(trackerFit(1360,320,1,3840,2160).coverage,1);
   assert.equal(trackerFit(1360,320,2,1920,1080).width,960);
 });
+
+import { releaseMatcher } from '../src/lib/clixIndex.ts';
+
+test('calendar cards recover MAL covers and become eligible for still enrichment', () => {
+  const row = [207534, 'Aliens Among Immortals', 'Dao Yao Xing', 'ONA', 'FINISHED', 60, 7, 2026, 67, '1461/155329l.webp'];
+  const item = {broadcastSource:'animeschedule', animeTitle:'Dao Yao Xing', episodeNumber:39, anime:null};
+  const match = releaseMatcher({n:{63439:row}});
+  assert.equal(match(item).anime.id, 63439);
+  assert.equal(match(item).anime.coverImage, 'https://cdn.myanimelist.net/images/anime/1461/155329l.webp');
+  assert.equal(match({...item, episodeNumber:61}).anime, null);
+  assert.equal(match({...item, animeTitle:'Dao Yao Xing Season 2'}).anime, null);
+  assert.equal(releaseMatcher({n:{63439:row, 2:row}})(item).anime, null);
+  const known = {...item, anime:{id:99}};
+  assert.equal(match(known), known);
+});

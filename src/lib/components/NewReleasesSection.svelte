@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {loadClixIndex, releaseMatcher} from '../clixIndex';
   import {preferences} from '../preferences';
   import {dayKey,supplementSchedule} from '../shared/viewer';
   import EpisodeClock from './EpisodeClock.svelte';
@@ -82,7 +83,25 @@
   let comparison=$state('Checking calendar');
   let selectedDay=$state('');
   let extra=$derived(supplementSchedule([...releases,...upcomingReleases],calendarRows,nowMs));
-  let timeline = $derived(releaseTimeline([...releases,...extra], upcomingReleases, nowMs));
+  let matchRelease = $state.raw<ReturnType<typeof releaseMatcher> | null>(null);
+  let calendarPatches = $state.raw<Record<string, NewReleaseItem>>({});
+  $effect(() => {
+    if (matchRelease || ![...releases, ...upcomingReleases, ...extra].some(it => !it.anime && it.broadcastSource === 'animeschedule')) return;
+    let active = true;
+    void loadClixIndex().then(index => {
+      if (active && index) matchRelease = releaseMatcher(index);
+    });
+    return () => { active = false; };
+  });
+  let mapped = $derived.by(() => {
+    const match = matchRelease ?? ((item: NewReleaseItem) => item);
+    return {
+      aired: releases.map(match),
+      extra: extra.map(item => calendarPatches[item.id] ?? match(item)),
+      upcoming: upcomingReleases.map(match)
+    };
+  });
+  let timeline = $derived(releaseTimeline([...mapped.aired,...mapped.extra], mapped.upcoming, nowMs));
   let dates=$derived([...new Set(timeline.past.map(item=>dayKey(item.publishedAt)))]);
   async function compareSchedule(seq:number,force:boolean){
     try {
@@ -168,9 +187,14 @@
             thumbnailSource: ep.thumbnailSource ?? it.thumbnailSource ?? null,
           };
         };
-        const nextItems = releases.map(patch);
+        const nextItems = mapped.aired.map(patch);
+        const patches = { ...calendarPatches };
+        for (const item of mapped.extra) {
+          if (patchMap.has(item.id)) patches[item.id] = patch(item);
+        }
+        calendarPatches = patches;
         releases = nextItems;
-        upcomingReleases = upcomingReleases.map(patch);
+        upcomingReleases = mapped.upcoming.map(patch);
         if (updatedAt) {
           persistReleasesSnapshot(BASE_RELEASE_PARAMS, {
             via: viaSource,
@@ -200,6 +224,7 @@
     }
     errorMsg = null;
     attemptedEnrichIds.clear();
+    if (force) imageErrors = {};
 
     try {
       const params = new URLSearchParams(BASE_RELEASE_PARAMS);
@@ -492,7 +517,7 @@
       <div class="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
         {#each filteredReleases as item, index (item.id)}
           {@const shield = $preferences.shield && !(item.anime && item.episodeNumber && progress[item.anime.id]?.watchedEpisodes.includes(item.episodeNumber))}
-          {@const thumbUrl = [shield ? null : item.episodeThumbnail, item.anime?.bannerImage, item.anime?.coverImage, "/brand/icon-192.png"].find(src => src && !imageErrors[item.id + '::' + src])}
+          {@const thumbUrl = [shield && item.thumbnailSource !== 'series-art' ? null : item.episodeThumbnail, item.anime?.bannerImage, item.anime?.coverImage].find(src => src && !imageErrors[item.id + '::' + src])}
           {@const imgKey = thumbUrl ? `${item.id}::${thumbUrl}` : item.id}
           {@const isResolving = resolvingId === item.id}
           <article use:trackCard={item.id} style:--delay={(index % 6) * 45 + "ms"}

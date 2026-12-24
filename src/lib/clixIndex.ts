@@ -380,3 +380,32 @@ export async function enrichWatchOrderWithClix(
     companions: sideStories,
   };
 }
+
+type Release = import('../types/anilist').NewReleaseItem;
+
+// Calendar rows lack MAL IDs. Only accept unambiguous full titles, including season suffixes.
+export function releaseMatcher(index: Pick<ClixIndexPayload, 'n'>) {
+  const normalize = (title: string) => title.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  const titles = new Map<string, number>();
+  for (const [key, row] of Object.entries(index.n)) {
+    const id = Number(key);
+    for (const title of [row[1], row[2]]) {
+      if (!title) continue;
+      const name = normalize(title);
+      if (name) titles.set(name, (titles.get(name) ?? id) === id ? id : 0);
+    }
+  }
+  return (item: Release): Release => {
+    if (item.anime?.id || item.broadcastSource !== 'animeschedule') return item;
+    const id = titles.get(normalize(item.animeTitle));
+    if (!id) return item;
+    const [ani, en, ro, format, , count, , year, score, cover] = index.n[id];
+    if (count && item.episodeNumber && count < item.episodeNumber) return item;
+    return { ...item, anime: {
+      id, anilistId: ani || null, title: en || ro, romajiTitle: ro || en,
+      format: format || item.format || 'TV', seasonYear: year || null,
+      coverImage: expandCover(cover), bannerImage: null, coverColor: null,
+      averageScore: score || null, studios: []
+    }};
+  };
+}

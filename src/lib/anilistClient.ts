@@ -2208,6 +2208,16 @@ export async function fetchReleasesViaBrowser(
     }
   }
 
+  // A valid calendar fallback can still be missing most of the aired week.
+  if (rawFeed.partial && rawFeed.via === 'animeschedule') {
+    onEpisodeStillsReady?.(rawFeed);
+    try {
+      const official = await fetchOfficialReleasesBrowserFallback(Number(queryParams.get('limit')) || 48);
+      if (!official.partial && official.items.length && official.upcomingItems?.length) rawFeed = official;
+    } catch {
+      // Keep the usable calendar when AniList is unavailable in the browser too.
+    }
+  }
   rawFeed = recoverAired(rawFeed, swrCached, Date.now());
   const swrById = new Map<string, NewReleaseItem>(
     (swrCached?.items ?? []).map((item) => [item.id, item])
