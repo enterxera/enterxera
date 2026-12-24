@@ -38,9 +38,9 @@
 
   let { onSelectAnimeId }: Props = $props();
 
-  const RELEASE_PAGE_SIZE = 6;
+  const ARTWORK_BATCH_SIZE = 6;
   const BASE_RELEASE_PARAMS = new URLSearchParams({
-    limit: '200',
+    limit: '500',
   });
 
   let releases = $state<NewReleaseItem[]>([]);
@@ -55,7 +55,15 @@
   let activeFilter = $state<'all' | '24h' | 'matched' | 'upcoming'>('all');
   let selectedPlatform = $state<string>('ALL');
   let searchFilter = $state('');
-  let visibleCount = $state(RELEASE_PAGE_SIZE);
+  let nearby = $state<Record<string,boolean>>({});
+  function trackCard(node: HTMLElement, id: string) {
+    if (!('IntersectionObserver' in window)) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      nearby[id] = entry.isIntersecting;
+    }, {rootMargin:'400px 0px'});
+    observer.observe(node);
+    return {destroy(){observer.disconnect(); delete nearby[id]}};
+  }
   let resolvingId = $state<string | null>(null);
   let imageErrors = $state<Record<string, boolean>>({});
   let imageLoaded = $state<Record<string, boolean>>({});
@@ -119,7 +127,7 @@
     );
     if (pending.length === 0) return;
 
-    const batch = pending.slice(0, RELEASE_PAGE_SIZE);
+    const batch = pending.slice(0, ARTWORK_BATCH_SIZE);
     for (const it of batch) attemptedEnrichIds.add(it.id);
 
     enrichingMore = true;
@@ -195,9 +203,7 @@
       if (reqSeq !== releaseReqSeq) return;
       releases = body.items;
       upcomingReleases = body.upcomingItems ?? [];
-      if (!timeline.past.length && timeline.next.length && activeFilter === 'all' && !searchFilter && reqSeq === 1) {
-        activeFilter = 'upcoming';
-      }
+
       partial = !!body.partial;
       viaSource = body.via;
       updatedAt = body.updatedAt;
@@ -243,7 +249,7 @@
   });
 
   const tabs = [
-    {key: 'all', label: 'All Aired', icon: Radio, hint: 'Recent broadcasts', color: '#52d9ff'},
+    {key: 'all', label: 'All Aired', icon: Radio, hint: 'Past 7 days', color: '#52d9ff'},
     {key: '24h', label: 'Last 24 Hours', icon: Clock, hint: 'Rolling 24-hour window', color: '#5eeac2'},
     {key: 'matched', label: 'MAL Verified', icon: BadgeCheck, hint: 'Aired with a MyAnimeList ID', color: '#a9bfff'},
     {key: 'upcoming', label: 'Upcoming', icon: CalendarClock, hint: 'Scheduled broadcasts', color: '#d3aeff'}
@@ -281,25 +287,21 @@
 
   $effect(() => {
     const due = timeline.next[0]?.publishedAt;
-    if (!due) return;
-    const timer = setTimeout(() => nowMs = Date.now(), Math.max(0, due - Date.now()));
+    const expires = groups['24h'].at(-1)?.publishedAt;
+    const change = Math.min(due ?? Infinity, expires == null ? Infinity : expires + 86400001);
+    if (!Number.isFinite(change)) return;
+    const timer = setTimeout(() => nowMs = Date.now(), Math.max(0, change - Date.now()));
     return () => clearTimeout(timer);
   });
 
   $effect(() => {
     if (pending || enrichingMore) return;
-    const batch = activeFilter === 'upcoming' ? [] : [...visibleReleases];
+    const batch = activeFilter === 'upcoming' ? [] : filteredReleases.filter(item => nearby[item.id]);
     if (spotlight && !batch.some(item => item.id === spotlight.id)) batch.unshift(spotlight);
     const timer = setTimeout(() => void enrichPendingVisible(batch), 250);
     return () => clearTimeout(timer);
   });
 
-  let visibleReleases = $derived(filteredReleases.slice(0, visibleCount));
-
-  function handleLoadMore() {
-    const nextCount = Math.min(filteredReleases.length, visibleCount + RELEASE_PAGE_SIZE);
-    visibleCount = nextCount;
-  }
 </script>
 
 <section id="releases" use:reveal class="relative py-6 sm:py-10">
@@ -347,7 +349,6 @@
         <button type="button" style:--accent={tab.color} aria-pressed={activeFilter === tab.key}
           onclick={() => {
             activeFilter = tab.key;
-            visibleCount = RELEASE_PAGE_SIZE;
             notice = '';
           }}>
           <span class="tab-icon"><Icon size={19}/></span>
@@ -357,7 +358,7 @@
       {/each}
     </div>
     {#if partial && !pending}
-      <p class="mt-3 text-xs text-amber-200" role="status">Partial schedule · Counts reflect the episodes available in this feed.</p>
+      <p class="mt-3 text-xs text-amber-200" role="status">Partial schedule. Some episodes may be missing. Refresh to retry.</p>
     {/if}
     <div class="tools">
       <div>
@@ -369,15 +370,11 @@
           <button class="text-xs font-semibold text-cyan-200" onclick={() => {
             searchFilter = '';
             selectedPlatform = 'ALL';
-            visibleCount = RELEASE_PAGE_SIZE;
           }}>Clear filters</button>
         {/if}
         {#if availablePlatforms.length > 0}
           <select
             bind:value={selectedPlatform}
-            onchange={() => {
-              visibleCount = RELEASE_PAGE_SIZE;
-            }}
             aria-label="Filter by streaming platform"
             class="rounded-xl border border-sky-300/20 bg-[#09152E]/80 px-3 py-2 text-xs font-semibold text-slate-200 focus:border-[#38BDF8]/60"
           >
@@ -393,9 +390,6 @@
           <input
             type="text"
             bind:value={searchFilter}
-            oninput={() => {
-              visibleCount = RELEASE_PAGE_SIZE;
-            }}
             placeholder="Search series, studio or platform..."
             aria-label="Filter released episodes"
             class="w-full rounded-xl border border-sky-300/20 bg-[#09152E]/80 py-2 pr-8 pl-9 text-base text-white placeholder-slate-400 focus:border-[#38BDF8]/60 sm:text-xs"
@@ -405,7 +399,6 @@
               type="button"
               onclick={() => {
                 searchFilter = '';
-                visibleCount = RELEASE_PAGE_SIZE;
               }}
               aria-label="Clear filter"
               class="absolute top-1/2 right-2.5 -translate-y-1/2 text-slate-400 hover:text-white"
@@ -418,7 +411,7 @@
     </div>
 
     {#if !loading && source.length}
-      <p class="mt-4 text-xs text-slate-300" aria-live="polite">{visibleReleases.length} of {filteredReleases.length} episodes</p>
+      <p class="mt-4 text-xs text-slate-300" aria-live="polite">{filteredReleases.length} of {source.length} episodes</p>
     {/if}
     <!-- Episode Cards Grid -->
     {#if errorMsg && releases.length === 0 && upcomingReleases.length === 0}
@@ -439,7 +432,7 @@
       </div>
     {:else if loading && releases.length === 0 && upcomingReleases.length === 0}
       <AnimeSkeletonScreen variant="releases" label="Loading official anime episode broadcasts..." />
-    {:else if visibleReleases.length === 0}
+    {:else if filteredReleases.length === 0}
       <div class="mt-6 rounded-2xl border border-sky-300/15 bg-[#081228]/60 px-6 py-10 text-center">
         <p class="text-sm text-slate-300">{searchFilter || selectedPlatform !== 'ALL' ? 'No matches. Try a different title or platform.' : 'No episodes in this section right now.'}</p>
         <button
@@ -448,7 +441,6 @@
             if (!searchFilter && selectedPlatform === 'ALL') activeFilter = timeline.past.length ? 'all' : 'upcoming';
             selectedPlatform = 'ALL';
             searchFilter = '';
-            visibleCount = RELEASE_PAGE_SIZE;
           }}
           class="mt-3 text-xs font-bold text-[#38BDF8] uppercase hover:underline"
         >
@@ -457,11 +449,11 @@
       </div>
     {:else}
       <div class="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-        {#each visibleReleases as item, index (item.id)}
+        {#each filteredReleases as item, index (item.id)}
           {@const thumbUrl = item.episodeThumbnail || item.anime?.bannerImage || item.anime?.coverImage}
           {@const imgKey = thumbUrl ? `${item.id}::${thumbUrl}` : item.id}
           {@const isResolving = resolvingId === item.id}
-          <article style:--delay={(index % 6) * 45 + "ms"}
+          <article use:trackCard={item.id} style:--delay={(index % 6) * 45 + "ms"}
             class="group flex flex-col overflow-hidden rounded-2xl border border-sky-300/15 bg-[#081228]/94 shadow-[0_14px_36px_rgba(3,10,28,0.6)] transition-colors duration-200 hover:border-cyan-300/45 hover:bg-[#0B1936]/95 md:bg-[#081228]/80 md:backdrop-blur-xl"
           >
             <!-- 16:9 Episode Thumbnail -->
@@ -670,29 +662,7 @@
         {/each}
       </div>
 
-      {#if filteredReleases.length > RELEASE_PAGE_SIZE}
-        <div class="mt-6 flex flex-wrap items-center justify-center gap-3">
-          {#if visibleCount < filteredReleases.length}
-            {@const nextBatchCount = Math.min(RELEASE_PAGE_SIZE, filteredReleases.length - visibleCount)}
-            {@const remainingCount = filteredReleases.length - visibleCount}
-            <button
-              type="button"
-              onclick={handleLoadMore}
-              class="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] px-6 py-2.5 text-xs font-bold tracking-wide text-white uppercase shadow-[0_8px_24px_rgba(14,165,233,0.28)] transition-all hover:brightness-110 disabled:opacity-75"
-            >
-              <span>Load More (+{nextBatchCount}) · {remainingCount} Remaining</span>
-            </button>
-          {:else}
-            <button
-              type="button"
-              onclick={() => (visibleCount = RELEASE_PAGE_SIZE)}
-              class="inline-flex items-center gap-2 rounded-xl border border-sky-300/20 bg-[#0A1428]/80 px-6 py-2.5 text-xs font-bold tracking-wide text-[#38BDF8] uppercase transition-colors hover:border-[#38BDF8]/50 hover:text-white"
-            >
-              <span>Collapse to Top {RELEASE_PAGE_SIZE}</span>
-            </button>
-          {/if}
-        </div>
-      {/if}
+
     {/if}
   </div>
 </section>
@@ -728,7 +698,7 @@
     .tabs button span:nth-child(2){grid-column:1/-1}
     .tools>div:last-child,.tools select{width:100%}
   }
-  article{transition:translate .32s,border-color .32s,box-shadow .32s}
+  article{content-visibility:auto;contain-intrinsic-size:auto 450px;transition:translate .32s,border-color .32s,box-shadow .32s}
   @media(hover:hover){
     .next:hover,.refresh:hover,article:hover{translate:0 -4px;border-color:#69e7ff99;box-shadow:0 12px 36px #0077ee20}
   }

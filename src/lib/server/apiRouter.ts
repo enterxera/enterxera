@@ -4211,7 +4211,7 @@ async function fetchOfficialEpisodeReleases(
     const items = mapOfficialAiringScheduleNodes(airedRows, { isUpcoming: false }).slice(0, limit);
     const upcomingItems = mapOfficialAiringScheduleNodes(upcomingRows, { isUpcoming: true });
 
-    if (items.length > 0 || upcomingItems.length > 0) {
+    if (items.length > 0 || (upcomingItems.length > 0 && !partial)) {
       return {
         via: 'anilist-airing',
         partial,
@@ -4230,6 +4230,7 @@ async function fetchOfficialEpisodeReleases(
   const upcomingItems: NewReleaseItem[] = [];
 
   for (const entry of cal.items) {
+    if (entry.isDelayed) continue;
     const struct = extractSeriesStructure(entry.title, entry.romajiTitle, null, null);
     const epNum = Math.max(1, Number(entry.episode) || 1);
     const epPadded = String(epNum).padStart(2, '0');
@@ -6130,7 +6131,7 @@ async function handleApiRequestInner(
     const parsedLimit = Number(params.get('limit'));
     const limit =
       Number.isFinite(parsedLimit) && parsedLimit > 0
-        ? Math.min(200, Math.max(1, Math.trunc(parsedLimit)))
+        ? Math.min(500, Math.max(1, Math.trunc(parsedLimit)))
         : 48;
     const forceRefresh = params.get('refresh') === '1';
 
@@ -6151,6 +6152,10 @@ async function handleApiRequestInner(
 
     try {
       const payload = await fetchOfficialEpisodeReleases(env, limit, forceRefresh, waitUntil);
+      if (payload.partial) {
+        // A truncated response must not replace a complete fallback snapshot.
+        return jsonResponse(payload, 200, { 'Cache-Control': 'no-store' });
+      }
       setCached(cacheKey, payload, 3 * 60 * 1000);
       setCached(staleKey, payload, 6 * 60 * 60 * 1000);
       await setEdgeCachedJson(cacheKey, payload, 3 * 60, waitUntil);
@@ -6166,7 +6171,7 @@ async function handleApiRequestInner(
         getCached<NewReleasesResponse>(staleKey) ??
         (await getEdgeCachedJson<NewReleasesResponse>(staleKey));
       if (stale) {
-        return jsonResponse(stale, 200, edgeCacheHeaders(30, 120, 300));
+        return jsonResponse({ ...stale, partial: true }, 200, edgeCacheHeaders(30, 120, 300));
       }
       return jsonResponse(
         {

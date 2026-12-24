@@ -1048,7 +1048,7 @@ export function mapOfficialAiringScheduleNodes(
     const m = row?.media;
     if (!m || m.isAdult) continue;
     const malId = getEffectiveMalId(m, options.aniToMalMap);
-    const seriesId = malId ?? m.id;
+    const seriesId = malId ?? 'al-' + m.id;
     const epNum = Math.max(1, Number(row.episode) || 1);
     const dedupKey = `${seriesId}:${epNum}`;
     if (deduped.has(dedupKey)) continue;
@@ -1185,7 +1185,7 @@ export async function collectReleasePages(
   let past = true;
   let future = true;
   let partial = false;
-  for (let page = 1; page <= Math.min(4, Math.ceil(limit / perPage)) && (past || future); page++) {
+  for (let page = 1; page <= Math.min(10, Math.ceil(limit / perPage)) && (past || future); page++) {
     try {
       const data = await request({
         now, before: now + 1, pastStart: now - 7 * 86400 - 1, futureEnd: now + 7 * 86400 + 1,

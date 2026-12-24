@@ -1,4 +1,16 @@
-import type { NewReleaseItem } from '../../types/anilist';
+import type { NewReleaseItem, NewReleasesResponse } from '../../types/anilist';
+
+export function recoverAired(feed: NewReleasesResponse, previous: NewReleasesResponse | null, now: number) {
+  if (!feed.partial || !previous || previous.via !== feed.via) return feed;
+  // Only carry over confirmed past broadcasts. A fresh reschedule takes precedence.
+  const ids = new Set([...feed.items, ...(feed.upcomingItems ?? [])].map(item => item.id.replace(/^(aired|upcoming):/, '')));
+  const saved = previous.items.filter(item =>
+    item.publishedAt <= now && item.publishedAt >= now - 7 * 86400000 &&
+    !ids.has(item.id.replace(/^(aired|upcoming):/, ''))
+  );
+  const items = [...feed.items, ...saved].sort((a,b)=>b.publishedAt-a.publishedAt);
+  return {...feed, items, totalFetched: items.length + (feed.upcomingItems?.length ?? 0)};
+}
 
 export function releaseTimeline(items: NewReleaseItem[], upcoming: NewReleaseItem[], now: number) {
   const seen = new Set<string>();
@@ -9,6 +21,7 @@ export function releaseTimeline(items: NewReleaseItem[], upcoming: NewReleaseIte
     const time = item.publishedAt || (item.airingAt ?? 0) * 1000;
     if (!Number.isFinite(time) || time <= 0 || seen.has(key)) continue;
     seen.add(key);
+    if (time < now - 7 * 86400000) continue;
     const isUpcoming = time > now;
     const streams = [...new Set((item.streams ?? []).map(s => s.trim()).filter(Boolean))];
     (isUpcoming ? next : past).push({
@@ -24,7 +37,7 @@ export function releaseTimeline(items: NewReleaseItem[], upcoming: NewReleaseIte
 export function filterSchedule(items: NewReleaseItem[], mode: string, platform: string, query: string, now: number) {
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   return items.filter(item => {
-    if (mode === '24h' && item.publishedAt < now - 86400000) return false;
+    if (mode === '24h' && (item.publishedAt < now - 86400000 || item.publishedAt > now)) return false;
     if (mode === 'matched' && !item.anime?.id) return false;
     if (platform !== 'ALL' && !item.streams?.includes(platform)) return false;
     if (!terms.length) return true;

@@ -1,3 +1,4 @@
+import { recoverAired } from './shared/releaseTimeline';
 import type {
   AiringScheduleItem,
   AniListStudioItem,
@@ -2179,13 +2180,15 @@ export async function fetchReleasesViaBrowser(
       rawFeed = await fetchOfficialReleasesBrowserFallback(limit);
     } catch (err) {
       if (swrCached) {
-        onEpisodeStillsReady?.(swrCached);
-        return swrCached;
+        const cached = {...swrCached, partial: true};
+        onEpisodeStillsReady?.(cached);
+        return cached;
       }
       throw err instanceof Error ? err : new Error('Unable to load official episode releases');
     }
   }
 
+  rawFeed = recoverAired(rawFeed, swrCached, Date.now());
   const swrById = new Map<string, NewReleaseItem>(
     (swrCached?.items ?? []).map((item) => [item.id, item])
   );

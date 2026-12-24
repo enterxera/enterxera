@@ -1,8 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {releaseTimeline, filterSchedule} from '../src/lib/shared/releaseTimeline.ts';
+import {releaseTimeline, filterSchedule, recoverAired} from '../src/lib/shared/releaseTimeline.ts';
 
 const now = 172800000;
+test('partial responses retain aired episodes but respect fresh reschedules',()=>{
+  const previous={via:'anilist-airing',items:[ep('aired:a',-2000),ep('aired:b',-3000)]};
+  const feed={via:previous.via,partial:true,items:[ep('aired:c',-1000)],upcomingItems:[ep('upcoming:a',5000)]};
+  assert.deepEqual(recoverAired(feed,previous,now).items.map(i=>i.id),['aired:c','aired:b']);
+  assert.equal(recoverAired({...feed,partial:false},previous,now).items.length,1);
+});
+test('busy weeks include page five and the exact rolling day excludes future broadcasts',async()=>{
+  const data=await collectReleasePages(1728000,500,async ({page})=>({
+    aired:{airingSchedules:Array.from({length:50},(_,i)=>ep(String(page*50+i),-page)),pageInfo:{hasNextPage:page<5}},
+    upcoming:{airingSchedules:[]}
+  }));
+  assert.equal(data.partial,false);
+  assert.equal(filterSchedule([...data.airedRows,ep('soon',1)],'24h','ALL','',now).length,250);
+});
 const ep = (id, delta) => ({id, publishedAt:now+delta, streams:[' X ','X'], animeTitle:'Blue River', episodeLabel:'EP 03'});
 test('moves due broadcasts out of upcoming and drops duplicate and invalid entries',()=>{
   const {past,next} = releaseTimeline([ep('aired:1',-1)], [ep('upcoming:1',1), ep('b',30),ep('c',10),ep('d',0),ep('bad',NaN)], now);
