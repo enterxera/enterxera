@@ -2871,6 +2871,7 @@
             {@const isCurrentlyPlaying = activeEpisodeIndex === ep.originalIndex}
             {@const isWatched = watchedEpisodeSet.has(ep.epNum)}
             {@const hiddenEpisode = $preferences.shield && !isWatched}
+            {@const still = hiddenEpisode ? null : [ep.thumbnail, displayedSeasonFallbackImage, detail?.coverImage].find(src => src && !episodeFailedMap[src])}
             {#if ep.inSiteEmbedUrl}
               <div
                 class="gpu-layer group flex flex-col overflow-hidden rounded-2xl border text-left transition-transform duration-200 ease-out hover:-translate-y-1 {isCurrentlyPlaying
@@ -2884,14 +2885,14 @@
                   onclick={() => playEpisodeInSite(ep.originalIndex)}
                   class="relative aspect-[16/9] w-full overflow-hidden bg-[#040814] text-left"
                 >
-                  {#if !hiddenEpisode && ep.thumbnail && !episodeFailedMap[ep.thumbnail]}
-                    {@const epThumb = ep.thumbnail}
+                  {#if still}
+                    {@const epThumb = still}
                     {#if !episodeLoadedMap[epThumb]}
                       <div class="exe-shimmer absolute inset-0"></div>
                     {/if}
                     <img
                       use:watchImg={{
-                        src: epThumb,
+                        src: epThumb, retryStill: true,
                         onLoad: () => (episodeLoadedMap[epThumb] = true),
                         onError: () => (episodeFailedMap[epThumb] = true),
                       }}
@@ -3011,14 +3012,14 @@
               >
                 {#if ep.isUpcoming}
                   <div class="relative aspect-[16/9] w-full overflow-hidden bg-[#040814] cursor-not-allowed">
-                    {#if !hiddenEpisode && ep.thumbnail && !episodeFailedMap[ep.thumbnail]}
-                      {@const epThumbOut = ep.thumbnail}
+                    {#if still}
+                      {@const epThumbOut = still}
                       {#if !episodeLoadedMap[epThumbOut]}
                         <div class="exe-shimmer absolute inset-0"></div>
                       {/if}
                       <img
                         use:watchImg={{
-                          src: epThumbOut,
+                          src: epThumbOut, retryStill: true,
                           onLoad: () => (episodeLoadedMap[epThumbOut] = true),
                           onError: () => (episodeFailedMap[epThumbOut] = true),
                         }}
@@ -3061,14 +3062,14 @@
                     rel="noopener noreferrer"
                     class="relative aspect-[16/9] w-full overflow-hidden bg-[#040814]"
                   >
-                    {#if !hiddenEpisode && ep.thumbnail && !episodeFailedMap[ep.thumbnail]}
-                      {@const epThumbOut = ep.thumbnail}
+                    {#if still}
+                      {@const epThumbOut = still}
                       {#if !episodeLoadedMap[epThumbOut]}
                         <div class="exe-shimmer absolute inset-0"></div>
                       {/if}
                       <img
                         use:watchImg={{
-                          src: epThumbOut,
+                          src: epThumbOut, retryStill: true,
                           onLoad: () => (episodeLoadedMap[epThumbOut] = true),
                           onError: () => (episodeFailedMap[epThumbOut] = true),
                         }}

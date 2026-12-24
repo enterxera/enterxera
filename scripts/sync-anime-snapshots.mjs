@@ -126,7 +126,7 @@ async function buildAndSaveSnapshot(malId, baseUrl, outDir) {
             node { id idMal type isAdult title { english romaji } format episodes coverImage { large } }
           }
         }
-        streamingEpisodes { title url site }
+        streamingEpisodes { title thumbnail url site }
         externalLinks { id url site type language color icon }
       }
     }
@@ -178,7 +178,7 @@ async function buildAndSaveSnapshot(malId, baseUrl, outDir) {
       startDate: malNode?.start_date ?? null,
       airedEpisodes,
       nextAiringEpisode: m?.nextAiringEpisode ?? null,
-      streamingEpisodes: (m?.streamingEpisodes ?? []).map((ep) => ({ ...ep, thumbnail: null })),
+      streamingEpisodes: m?.streamingEpisodes ?? [],
       externalLinks: m?.externalLinks ?? [],
     }),
   });

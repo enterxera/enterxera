@@ -2701,6 +2701,7 @@ function resolveAccurateEpisodes(
   airedEpisodesHint?: number | null,
   nextAiringEpisode?: { airingAt: number; episode: number; timeUntilAiring?: number } | null
 ): { episodes: StreamingEpisodeItem[]; sourceLabel: string } {
+  const secureThumbnail = (src?: string | null) => src?.startsWith('https://') ? src : null;
   const normalizedAl = anilistRaw
     .map((ep) => ({
       ...ep,
@@ -2801,8 +2802,7 @@ function resolveAccurateEpisodes(
 
       return {
         title: epItem.title,
-        // Strictly 100% TMDB still thumbnail — never inherit AniList/Crunchyroll/AniZip thumbnails
-        thumbnail: epItem.thumbnail ?? null,
+        thumbnail: epItem.thumbnail || secureThumbnail(alByNum.get(resolvedEpNum)?.thumbnail ?? matched?.thumbnail),
         url: resolvedUrl,
         site: matched?.site || epItem.site,
         overview: epItem.overview,
@@ -2813,11 +2813,11 @@ function resolveAccurateEpisodes(
     });
 
     const withUpcoming = appendUpcomingIfNeeded(merged);
-    const hasTmdbStills = withUpcoming.some((m) => Boolean(m.thumbnail));
+    const hasEpisodeStills = withUpcoming.some((m) => Boolean(m.thumbnail));
     return {
       episodes: withUpcoming,
-      sourceLabel: hasTmdbStills
-        ? 'Verified TMDB Episode Stills & Streaming Links'
+      sourceLabel: hasEpisodeStills
+        ? 'Episode Stills & Streaming Links'
         : 'Verified Season Episode Guide',
     };
   }
@@ -2826,7 +2826,7 @@ function resolveAccurateEpisodes(
     const baseList = normalizedAl.map(({ epNum: _epNum, titleKey: _titleKey, url, ...rest }) => ({
       ...rest,
       url: normalizeStreamingUrl(url),
-      thumbnail: null,
+      thumbnail: secureThumbnail(rest.thumbnail),
     }));
     return {
       episodes: appendUpcomingIfNeeded(baseList),
@@ -5336,7 +5336,7 @@ async function handleApiRequestInner(
       const hasTmdbCreds = Boolean(
         env.TMDB_READ_ACCESS_TOKEN?.trim() || env.TMDB_API_KEY?.trim()
       );
-      const detailCacheKey = `enrich_detail_v6:${malId}:${hasTmdbCreds ? 'tmdb' : 'std'}:${body.status ?? ''}:${body.episodes ?? 0}:${body.airedEpisodes ?? 0}:${body.nextAiringEpisode?.episode ?? 0}:${body.streamingEpisodes?.length ?? 0}:${body.externalLinks?.length ?? 0}`;
+      const detailCacheKey = `enrich_detail_v7:${malId}:${hasTmdbCreds ? 'tmdb' : 'std'}:${body.status ?? ''}:${body.episodes ?? 0}:${body.airedEpisodes ?? 0}:${body.nextAiringEpisode?.episode ?? 0}:${body.streamingEpisodes?.length ?? 0}:${body.externalLinks?.length ?? 0}`;
       const memDetail = getCached<Record<string, unknown>>(detailCacheKey);
       if (memDetail) {
         return jsonResponse(memDetail, 200, edgeCacheHeaders(600, 7200, 1800));
@@ -5496,7 +5496,7 @@ async function handleApiRequestInner(
       const hasTmdbCreds = Boolean(
         env.TMDB_READ_ACCESS_TOKEN?.trim() || env.TMDB_API_KEY?.trim()
       );
-      const epsCacheKey = `enrich_episodes_v4:${malId}:${hasTmdbCreds ? 'tmdb' : 'std'}:${body.status ?? ''}:${body.episodes ?? 0}:${body.airedEpisodes ?? 0}:${body.nextAiringEpisode?.episode ?? 0}:${body.streamingEpisodes?.length ?? 0}`;
+      const epsCacheKey = `enrich_episodes_v5:${malId}:${hasTmdbCreds ? 'tmdb' : 'std'}:${body.status ?? ''}:${body.episodes ?? 0}:${body.airedEpisodes ?? 0}:${body.nextAiringEpisode?.episode ?? 0}:${body.streamingEpisodes?.length ?? 0}`;
       const memEps = getCached<SeasonEpisodesResponse>(epsCacheKey);
       if (memEps) {
         return jsonResponse(memEps, 200, edgeCacheHeaders(600, 7200, 1800));

@@ -493,7 +493,7 @@
       <div class="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
         {#each filteredReleases as item, index (item.id)}
           {@const shield = $preferences.shield && !(item.anime && item.episodeNumber && progress[item.anime.id]?.watchedEpisodes.includes(item.episodeNumber))}
-          {@const thumbUrl = (!shield && item.episodeThumbnail) || item.anime?.bannerImage || item.anime?.coverImage}
+          {@const thumbUrl = [shield ? null : item.episodeThumbnail, item.anime?.bannerImage, item.anime?.coverImage].find(src => src && !imageErrors[item.id + '::' + src])}
           {@const imgKey = thumbUrl ? `${item.id}::${thumbUrl}` : item.id}
           {@const isResolving = resolvingId === item.id}
           <article use:trackCard={item.id} style:--delay={(index % 6) * 45 + "ms"}
@@ -512,7 +512,7 @@
                 {/if}
                 <img
                   use:watchImg={{
-                    src: thumbUrl,
+                    src: thumbUrl, retryStill: true,
                     onLoad: () => (imageLoaded[imgKey] = true),
                     onError: () => (imageErrors[imgKey] = true),
                   }}

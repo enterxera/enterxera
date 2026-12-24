@@ -1,4 +1,5 @@
 export interface WatchImgHandlers {
+  retryStill?: boolean;
   src?: string | null;
   onLoad: () => void;
   onError?: () => void;
@@ -31,6 +32,23 @@ export function watchImg(node: HTMLImageElement, handlers: WatchImgHandlers) {
   let retried='';
   const handleError = () => {
     const src=node.getAttribute('src')||'';
+    if (current.retryStill && current.src) {
+      const original = current.src;
+      if (/^https:\/\/image\.tmdb\.org\/t\/p\/(original|w\d+)\//.test(original)) {
+        const alternate = original.replace(/\/t\/p\/[^/]+\//, original.includes('/w500/') ? '/t/p/w780/' : '/t/p/w500/');
+        if (src === original) {
+          node.src = alternate;
+          return;
+        }
+        if (src === alternate) {
+          node.src = '/api/img?url=' + encodeURIComponent(original);
+          return;
+        }
+      }
+      loadedForSrc = null;
+      current.onError?.();
+      return;
+    }
     if (retried!==src && /^https:\/\/image\.tmdb\.org\/t\/p\/original\//.test(src)){
       retried=src;
       node.src=src.replace('/original/','/w500/');

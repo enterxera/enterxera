@@ -1367,8 +1367,8 @@ export async function fetchAnimeDetailFromBrowser(
   options?: { bypassCache?: boolean }
 ): Promise<AnimeDetail> {
   const bypassCache = Boolean(options?.bypassCache);
-  const cacheKey = `browser_detail_mal_v5:${malId}`;
-  const swrKey = `detail_mal_v5:${malId}`;
+  const cacheKey = `browser_detail_mal_v6:${malId}`;
+  const swrKey = `detail_mal_v6:${malId}`;
   if (!bypassCache) {
     const cached = getClientCached<AnimeDetail>(cacheKey);
     if (cached) return cached;
@@ -1461,6 +1461,7 @@ export async function fetchAnimeDetailFromBrowser(
           }
           streamingEpisodes {
             title
+            thumbnail
             url
             site
           }
@@ -1528,6 +1529,7 @@ export async function fetchAnimeDetailFromBrowser(
         }>;
       };
       streamingEpisodes?: Array<{
+        thumbnail?: string | null;
         title: string;
         url: string;
         site: string;
@@ -1666,7 +1668,7 @@ export async function fetchAnimeDetailFromBrowser(
     const baseStreamingLinks = attachPlatformFallbackToEpisodes(
       (m?.streamingEpisodes ?? []).map((ep) => ({
         title: ep.title,
-        thumbnail: null,
+        thumbnail: ep.thumbnail ?? null,
         url: normalizeStreamingUrl(ep.url),
         site: ep.site,
       })),
@@ -1964,7 +1966,7 @@ export async function fetchAnimeDetailFromBrowser(
 export async function fetchSeasonEpisodesFromBrowser(
   seasonMalId: number
 ): Promise<SeasonEpisodesResponse> {
-  const cacheKey = `browser_season_eps_mal_v3:${seasonMalId}`;
+  const cacheKey = `browser_season_eps_mal_v4:${seasonMalId}`;
   const cached = getClientCached<SeasonEpisodesResponse>(cacheKey);
   if (cached) return cached;
 
@@ -1995,6 +1997,7 @@ export async function fetchSeasonEpisodesFromBrowser(
         }
         streamingEpisodes {
           title
+          thumbnail
           url
           site
         }
@@ -2024,6 +2027,7 @@ export async function fetchSeasonEpisodesFromBrowser(
     startDate?: { year: number | null; month: number | null; day: number | null } | null;
     nextAiringEpisode?: { airingAt: number; episode: number; timeUntilAiring: number } | null;
     streamingEpisodes?: Array<{
+      thumbnail?: string | null;
       title: string;
       url: string;
       site: string;
@@ -2097,7 +2101,7 @@ export async function fetchSeasonEpisodesFromBrowser(
       siteUrl: `https://myanimelist.net/anime/${seasonMalId}`,
       streamingEpisodes: (m?.streamingEpisodes ?? []).map((ep) => ({
         ...ep,
-        thumbnail: null,
+        thumbnail: ep.thumbnail ?? null,
       })),
       externalLinks: m?.externalLinks ?? [],
     }),
@@ -2395,7 +2399,7 @@ function seedClientCachesFromSnapshot(snapshot: AnimePageSnapshot): void {
     );
   }
   for (const [seasonIdStr, seasonData] of Object.entries(snapshot.seasonEpisodes ?? {})) {
-    setClientCached(`browser_season_eps_mal_v3:${seasonIdStr}`, seasonData, 6 * 60 * 60 * 1000);
+    setClientCached(`browser_season_eps_mal_v4:${seasonIdStr}`, seasonData, 6 * 60 * 60 * 1000);
   }
 }
 
@@ -2675,8 +2679,8 @@ async function backfillMissingEpisodeStills(
       ...detail,
       streamingEpisodes: workingEpisodes,
     };
-    setClientCached(`browser_detail_mal_v5:${malId}`, upgraded);
-    writeSwrCache(`detail_mal_v5:${malId}`, upgraded);
+    setClientCached(`browser_detail_mal_v6:${malId}`, upgraded);
+    writeSwrCache(`detail_mal_v6:${malId}`, upgraded);
     return upgraded;
   })().finally(() => {
     inflightStillBackfills.delete(malId);
