@@ -92,3 +92,14 @@ test('detail cards preserve spoiler protection without repeating the series post
   assert.equal(episodeCardImage(b,false,duplicate,{}),b);
   assert.equal(episodeCardImage(b,false,duplicate,{[b]:true}),null);
 });
+
+test('existing spoiler shield settings keep text hidden and allow distinct episode art', async () => {
+  const {parsePreferences} = await import('../src/lib/shared/plus.ts');
+  const {episodeCardImage} = await import('../src/lib/shared/episodeArt.ts');
+  const settings = parsePreferences('{"shield":true}');
+  assert.equal(settings.shield,true);
+  const urls = ['first.jpg','second.jpg'].map(buildTmdbStillUrl);
+  assert.deepEqual(urls.map(src=>episodeCardImage(src,settings.hideThumbnails===true,new Set(),{})),urls);
+  const hidden = parsePreferences('{"shield":false,"hideThumbnails":true}');
+  assert.equal(episodeCardImage(urls[0],hidden.hideThumbnails,new Set(),{}),null);
+});

@@ -352,7 +352,7 @@
 <section id="releases" use:reveal class="relative py-6 sm:py-10">
   <div class="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10">
     <header class="broadcast">
-      <div class="backdrop" aria-hidden="true" use:trackerBanner={trackerArtwork($preferences.shield && spotlight ? {...spotlight,episodeThumbnail:null,isEpisodeStill:false}:spotlight)}></div>
+      <div class="backdrop" aria-hidden="true" use:trackerBanner={trackerArtwork($preferences.hideThumbnails && spotlight && !(spotlight.anime && spotlight.episodeNumber && progress[spotlight.anime.id]?.watchedEpisodes.includes(spotlight.episodeNumber)) ? {...spotlight,episodeThumbnail:null,isEpisodeStill:false}:spotlight)}></div>
       <div class="program">
         <div class="flex items-center gap-2 text-xs font-bold tracking-widest text-cyan-200 uppercase">
           <Radio size={17} /> Episode tracker
@@ -515,8 +515,9 @@
     {:else}
       <div class="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
         {#each filteredReleases as item, index (item.id)}
-          {@const shield = $preferences.shield && !(item.anime && item.episodeNumber && progress[item.anime.id]?.watchedEpisodes.includes(item.episodeNumber))}
-          {@const thumbUrl = shield || item.isUpcoming
+          {@const watched = Boolean(item.anime && item.episodeNumber && progress[item.anime.id]?.watchedEpisodes.includes(item.episodeNumber))}
+          {@const shield = $preferences.shield && !watched}
+          {@const thumbUrl = ($preferences.hideThumbnails && !watched) || item.isUpcoming
             ? [item.anime?.bannerImage, item.anime?.coverImage, item.thumbnailSource === 'series-art' ? item.episodeThumbnail : null].find(src => src && !imageErrors[item.id + '::' + src])
             : item.isEpisodeStill ? (tmdbStill(item.episodeThumbnail) ?? item.episodeThumbnail) : null}
           {@const imgKey = thumbUrl ? `${item.id}::${thumbUrl}` : item.id}

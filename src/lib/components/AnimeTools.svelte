@@ -54,7 +54,8 @@
     <summary>{si?'පෙනුම සහ පෞද්ගලිකත්වය':'Appearance & privacy'}</summary>
     <label>Language <LanguagePicker /></label>
     <label>{si?'වර්ණ':'Theme'}<select bind:value={$preferences.theme}><option value="blue">Midnight Blue</option><option value="black">AMOLED Black</option></select></label>
-    <label>{si?'නොබැලූ කොටස්වල විස්තර සඟවන්න':'Spoiler shield'}<input type="checkbox" bind:checked={$preferences.shield}/></label>
+    <label>{si?'නොබැලූ කොටස්වල විස්තර සඟවන්න':'Hide unwatched titles and summaries'}<input type="checkbox" bind:checked={$preferences.shield}/></label>
+    <label>{si?'නොබැලූ කථාංගවල රූප සඟවන්න':'Hide unwatched episode images'}<input type="checkbox" bind:checked={$preferences.hideThumbnails}/></label>
     <p>Alt + H Home · Alt + R Releases · Alt + C Calendar · Alt + M My Anime</p>
   </details>
   <details>

@@ -2435,7 +2435,7 @@
 
     <!-- 3. CRUNCHYROLL-STYLE EPISODES & SEASON SWITCHER SECTION -->
     <section id="detail-episodes" class="scroll-mt-36 mx-auto max-w-[1440px] px-4 pt-10 sm:px-6 sm:pt-14 lg:px-10">
-      <label class="mb-4 flex items-center gap-3 text-sm text-cyan-200"><input type="checkbox" bind:checked={$preferences.shield}/> Spoiler shield · Hide unwatched episode details</label>
+      <label class="mb-4 flex items-center gap-3 text-sm text-cyan-200"><input type="checkbox" bind:checked={$preferences.shield}/> Spoiler shield · Hide unwatched titles and summaries</label>
       <div class="flex flex-col justify-between gap-4 border-b border-sky-300/15 pb-5 sm:flex-row sm:items-center">
         <div>
           <div class="flex flex-wrap items-center gap-3">
@@ -2834,9 +2834,10 @@
           </div>
         {/if}
 
-        {#if $preferences.shield && orderedStreamingEpisodes.some(ep => !watchedEpisodeSet.has(ep.epNum))}
-          <p class="mt-4 text-sm text-sky-200">Spoiler shield hides unwatched episode images.</p>
-        {/if}
+        <label class="mt-4 flex items-center gap-2 text-sm text-sky-200">
+          <input type="checkbox" bind:checked={$preferences.hideThumbnails} />
+          Hide unwatched episode images
+        </label>
 
         {#if isPaginatedEpisodes && episodeRangeBatches.length > 1}
           <div class="mt-5 flex items-center gap-2">
@@ -2884,7 +2885,7 @@
             {@const isCurrentlyPlaying = activeEpisodeIndex === ep.originalIndex}
             {@const isWatched = watchedEpisodeSet.has(ep.epNum)}
             {@const hiddenEpisode = $preferences.shield && !isWatched}
-            {@const still = episodeCardImage(ep.thumbnail, hiddenEpisode, duplicateArt, episodeFailedMap)}
+            {@const still = episodeCardImage(ep.thumbnail, $preferences.hideThumbnails === true && !isWatched, duplicateArt, episodeFailedMap)}
             {#if ep.inSiteEmbedUrl}
               <div
                 class="gpu-layer group flex flex-col overflow-hidden rounded-2xl border text-left transition-transform duration-200 ease-out hover:-translate-y-1 {isCurrentlyPlaying
