@@ -1,4 +1,6 @@
 <script lang="ts">
+  import {preferences} from '../preferences';
+  const translated:Record<string,string>={home:'මුල් පිටුව',browse:'සොයන්න',calendar:'දින දසුන',releases:'නිකුතු',studios:'ස්ටුඩියෝ'};
   import {
     Bookmark,
     BellRing,
@@ -145,7 +147,7 @@
             ? 'font-semibold text-white after:scale-x-100'
             : 'text-slate-200/75 hover:text-white after:scale-x-0 hover:after:scale-x-100'}"
         >
-          {tab.label}
+          {$preferences.lang==='si'?translated[tab.view]??tab.label:tab.label}
         </a>
       {/each}
     </nav>
@@ -275,7 +277,7 @@
                   <Icon class="h-4 w-4" />
                 </span>
                 <span class="min-w-0 flex-1">
-                  <span class="block text-sm font-semibold whitespace-nowrap">{tab.label}</span>
+                  <span class="block text-sm font-semibold whitespace-nowrap">{$preferences.lang==='si'?translated[tab.view]??tab.label:tab.label}</span>
                   <span class="block truncate text-xs text-slate-400">{tab.subtitle}</span>
                 </span>
               </a>

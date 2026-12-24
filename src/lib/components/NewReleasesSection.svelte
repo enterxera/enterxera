@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {preferences} from '../preferences';
   import {dayKey,supplementSchedule} from '../shared/viewer';
   import EpisodeClock from './EpisodeClock.svelte';
   import type {AnimeScheduleCalendarItem} from '../../types/anilist';
@@ -37,10 +38,11 @@
   import type { NewReleaseItem, ReleaseFeedSource } from '../../types/anilist';
 
   interface Props {
+    progress:Record<string,import('../../types/anilist').EpisodeWatchProgressEntry>;
     onSelectAnimeId: (id: number) => void;
   }
 
-  let { onSelectAnimeId }: Props = $props();
+  let { progress, onSelectAnimeId }: Props = $props();
 
   const ARTWORK_BATCH_SIZE = 6;
   const BASE_RELEASE_PARAMS = new URLSearchParams({
@@ -269,12 +271,12 @@
     };
   });
 
-  const tabs = [
-    {key: 'all', label: 'All Aired', icon: Radio, hint: 'Past 7 days', color: '#52d9ff'},
-    {key: '24h', label: 'Last 24 Hours', icon: Clock, hint: 'Rolling 24-hour window', color: '#5eeac2'},
+  const tabs = $derived([
+    {key: 'all', label: $preferences.lang==='si'?'විකාශය වූ සියල්ල':'All Aired', icon: Radio, hint: 'Past 7 days', color: '#52d9ff'},
+    {key: '24h', label: $preferences.lang==='si'?'පසුගිය පැය 24':'Last 24 Hours', icon: Clock, hint: 'Rolling 24-hour window', color: '#5eeac2'},
     {key: 'matched', label: 'MAL Verified', icon: BadgeCheck, hint: 'Aired with a MyAnimeList ID', color: '#a9bfff'},
-    {key: 'upcoming', label: 'Upcoming', icon: CalendarClock, hint: 'Scheduled broadcasts', color: '#d3aeff'}
-  ] as const;
+    {key: 'upcoming', label: $preferences.lang==='si'?'ඉදිරියට':'Upcoming', icon: CalendarClock, hint: 'Scheduled broadcasts', color: '#d3aeff'}
+  ] as const);
   let current = $derived(tabs.find(tab => tab.key === activeFilter) ?? tabs[0]);
   let groups = $derived({
     all: timeline.past,
@@ -328,7 +330,7 @@
 <section id="releases" use:reveal class="relative py-6 sm:py-10">
   <div class="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10">
     <header class="broadcast">
-      <div class="backdrop" aria-hidden="true" use:trackerBanner={trackerArtwork(spotlight)}></div>
+      <div class="backdrop" aria-hidden="true" use:trackerBanner={trackerArtwork($preferences.shield && spotlight ? {...spotlight,episodeThumbnail:null,isEpisodeStill:false}:spotlight)}></div>
       <div class="program">
         <div class="flex items-center gap-2 text-xs font-bold tracking-widest text-cyan-200 uppercase">
           <Radio size={17} /> Episode tracker
@@ -490,7 +492,8 @@
     {:else}
       <div class="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
         {#each filteredReleases as item, index (item.id)}
-          {@const thumbUrl = item.episodeThumbnail || item.anime?.bannerImage || item.anime?.coverImage}
+          {@const shield = $preferences.shield && !(item.anime && item.episodeNumber && progress[item.anime.id]?.watchedEpisodes.includes(item.episodeNumber))}
+          {@const thumbUrl = (!shield && item.episodeThumbnail) || item.anime?.bannerImage || item.anime?.coverImage}
           {@const imgKey = thumbUrl ? `${item.id}::${thumbUrl}` : item.id}
           {@const isResolving = resolvingId === item.id}
           <article use:trackCard={item.id} style:--delay={(index % 6) * 45 + "ms"}
@@ -578,7 +581,7 @@
                   {/if}
                 </div>
                 <p class="mt-0.5 line-clamp-1 font-display text-sm font-bold text-white drop-shadow-sm">
-                  {#if item.episodeTitle}
+                  {#if !shield && item.episodeTitle}
                     {item.episodeTitle}
                   {:else if item.episodeNumber !== null}
                     Episode {String(item.episodeNumber).padStart(2, '0')}

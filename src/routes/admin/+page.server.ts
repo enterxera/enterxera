@@ -1,3 +1,4 @@
+import {catalogAudit} from '../../lib/server/animeMergedMap';
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import {
@@ -65,6 +66,7 @@ export const load: PageServerLoad = async ({ cookies, url, platform }) => {
 
   if (!session.authenticated) {
     return {
+      audit:null,
       authenticated: false,
       configured: session.configured,
       username: null,
@@ -178,6 +180,7 @@ export const load: PageServerLoad = async ({ cookies, url, platform }) => {
   }
 
   return {
+    audit:url.searchParams.get('audit')==='1'?await catalogAudit().catch(()=>null):null,
     authenticated: true,
     configured: true,
     username: session.username,

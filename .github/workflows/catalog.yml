@@ -1,0 +1,29 @@
+name: Catalog refresh
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 0,12 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: catalog-refresh
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify public feeds
+        run: node scripts/check-feeds.mjs
+      - name: Check missing and conflicting catalog IDs
+        if: ${{ !cancelled() }}
+        run: node scripts/check-ids.mjs
+      - name: Refresh trending metadata
+        if: ${{ !cancelled() }}
+        run: node scripts/sync-anime-snapshots.mjs --top=15 --delay=2500 --base=https://anime.enterxera.xyz

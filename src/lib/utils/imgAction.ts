@@ -28,9 +28,17 @@ export function watchImg(node: HTMLImageElement, handlers: WatchImgHandlers) {
     current.onLoad();
   };
 
+  let retried='';
   const handleError = () => {
+    const src=node.getAttribute('src')||'';
+    if (retried!==src && /^https:\/\/image\.tmdb\.org\/t\/p\/original\//.test(src)){
+      retried=src;
+      node.src=src.replace('/original/','/w500/');
+      return;
+    }
     loadedForSrc = null;
-    current.onError?.();
+    if(current.onError)current.onError();
+    else if(node.getAttribute('src')!=='/brand/icon.svg')node.src='/brand/icon.svg';
   };
 
   node.addEventListener('load', handleLoad);

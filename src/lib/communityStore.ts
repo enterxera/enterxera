@@ -1,3 +1,5 @@
+import {updateLog,type Log} from './shared/plus';
+import {dayKey} from './shared/viewer';
 import {
   ensureGoogleAuthToken,
   getGoogleAuthToken,
@@ -480,6 +482,9 @@ export async function saveEpisodeWatchProgress(
   if (Number.isInteger(cleanId) && cleanId > 0) {
     const key = getProgressKey(effectiveUid);
     const map = readJson<Record<string, EpisodeWatchProgressEntry>>(key, {});
+    const logKey='exe:activity:'+effectiveUid;
+    const log=readJson<Log>(logKey,{});
+    writeJson(logKey,updateLog(log,cleanId,map[String(cleanId)]?.watchedEpisodes??[],watchedEpisodes,dayKey(Date.now())));
     if (watchedEpisodes.length === 0) {
       delete map[String(cleanId)];
     } else {

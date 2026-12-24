@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AdminAnalytics from '../../lib/components/AdminAnalytics.svelte';
   import type { ActionData, PageData } from './$types';
   import RichSynopsis from '../../lib/components/RichSynopsis.svelte';
 
@@ -108,6 +109,7 @@
         </div>
       </div>
 
+      <AdminAnalytics audit={data.audit}/>
       <!-- Load Anime by MAL ID -->
       <form method="GET" action="/admin" class="mb-8 flex gap-3 rounded-2xl border border-slate-800 bg-[#0b1224] p-5">
         <input

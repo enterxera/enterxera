@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {preferences} from '../preferences';
   import { onDestroy } from 'svelte';
   import ScrollRail from './ScrollRail.svelte';
   import {
@@ -380,7 +381,7 @@
     <header class="explore">
       <div class="intro">
         <p class="eyebrow"><span></span> ANIME CATALOG</p>
-        <h1>Find your next <em>anime.</em></h1>
+        <h1>{#if $preferences.lang==='si'}ඊළඟ <em>ඇනිමේ එක සොයන්න.</em>{:else}Find your next <em>anime.</em>{/if}</h1>
         <div bind:this={searchContainerEl} class="relative z-40 w-full max-w-xl">
           <Search
             class="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-sky-300/60"
@@ -529,10 +530,10 @@
         </div>
 
         <div class="quick">
-          <button onclick={() => {resetFilters(); sortBy = 'TRENDING_DESC'}}>Trending</button>
-          <button onclick={() => {resetFilters(); status = 'RELEASING'}}>Airing now</button>
-          <button onclick={() => {resetFilters(); status = 'NOT_YET_RELEASED'; sortBy = 'POPULARITY_DESC'}}>Coming soon</button>
-          <button onclick={() => {resetFilters(); selectedFormat = 'MOVIE'; sortBy = 'SCORE_DESC'}}>Top movies</button>
+          <button onclick={() => {resetFilters(); sortBy = 'TRENDING_DESC'}}>{$preferences.lang==='si'?'ජනප්‍රිය':'Trending'}</button>
+          <button onclick={() => {resetFilters(); status = 'RELEASING'}}>{$preferences.lang==='si'?'දැනට විකාශය වේ':'Airing now'}</button>
+          <button onclick={() => {resetFilters(); status = 'NOT_YET_RELEASED'; sortBy = 'POPULARITY_DESC'}}>{$preferences.lang==='si'?'ළඟදීම':'Coming soon'}</button>
+          <button onclick={() => {resetFilters(); selectedFormat = 'MOVIE'; sortBy = 'SCORE_DESC'}}>{$preferences.lang==='si'?'හොඳම චිත්‍රපට':'Top movies'}</button>
         </div>
       </div>
       {#if spotlightWork}
@@ -557,7 +558,7 @@
 
     <div class="filter-panel">
       <div class="toolbar">
-        <h2>Explore titles</h2>
+        <h2>{$preferences.lang==='si'?'ඇනිමේ සොයන්න':'Explore titles'}</h2>
         <div class="options">
           <select aria-label="Release year" bind:value={year}>
             <option value="">All years</option>
@@ -565,7 +566,7 @@
           </select>
           <select aria-label="Airing status" bind:value={status}>
             <option value="">Any status</option>
-            <option value="RELEASING">Airing now</option>
+            <option value="RELEASING">{$preferences.lang==='si'?'දැනට විකාශය වේ':'Airing now'}</option>
             <option value="FINISHED">Finished</option>
             <option value="NOT_YET_RELEASED">Upcoming</option>
             <option value="HIATUS">On hiatus</option>

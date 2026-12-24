@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {preferences} from '../preferences';
   import { ChevronLeft, ChevronRight, ExternalLink, Loader2, Search, X } from 'lucide-svelte';
   import { fade } from 'svelte/transition';
   import { reveal } from '../actions/reveal';
@@ -231,10 +232,10 @@
 
               <div class="pt-5">
                   <div class="sorter">
-                    <h3>Featured anime</h3>
+                    <h3>{$preferences.lang==='si'?'තෝරාගත් ඇනිමේ':'Featured anime'}</h3>
                     {#if activeStudio.topMedia.length>1}
                       <select bind:value={order} aria-label="Sort featured anime">
-                        <option>Popular</option><option>Highest rated</option><option>Newest</option>
+                        <option value="Popular">{$preferences.lang==='si'?'ජනප්‍රිය':'Popular'}</option><option value="Highest rated">{$preferences.lang==='si'?'ඉහළ ඇගයීම්':'Highest rated'}</option><option value="Newest">{$preferences.lang==='si'?'අලුත්ම':'Newest'}</option>
                       </select>
                     {/if}
                   </div>

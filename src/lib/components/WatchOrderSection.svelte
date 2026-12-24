@@ -24,6 +24,7 @@
     watchOrder: WatchOrderResponse | null;
     loading: boolean;
     error: string | null;
+    progress?:Record<string,import('../../types/anilist').EpisodeWatchProgressEntry>;
     currentTitle: string;
     watchlistIds: Set<number>;
     onSelectAnimeId: (id: number) => void;
@@ -34,6 +35,7 @@
     watchOrder,
     loading,
     error,
+    progress={},
     currentTitle,
     watchlistIds,
     onSelectAnimeId,
@@ -251,6 +253,10 @@
             <span class="block text-cyan-200">{step.isCurrent ? 'You are here' : '#' + step.stepNumber} · {step.format}</span>
             {#if step.coverImage}<img class="my-2 aspect-[5/4] w-full rounded-lg object-cover object-top" loading="lazy" decoding="async" alt="" src={step.coverImage}/>{/if}
             <strong>{step.title}</strong>
+            {#if step.episodes}
+              <progress class="mt-2 w-full accent-cyan-400" aria-label={step.title} value={progress[step.id]?.watchedEpisodes.length??0} max={step.episodes}></progress>
+              <span>{progress[step.id]?.watchedEpisodes.length??0} / {step.episodes} watched</span>
+            {/if}
           </button>
         {/each}
       </div>

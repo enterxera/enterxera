@@ -1,4 +1,6 @@
 <script lang="ts">
+  import RegionGuide from './RegionGuide.svelte';
+  import {preferences} from '../preferences';
   import ScrollRail from './ScrollRail.svelte';
   import {
     ArrowLeft,
@@ -1185,9 +1187,9 @@
             </span>
           </div>
 
-          <div class="relative aspect-[16/9] max-h-[620px] w-full overflow-hidden rounded-3xl border border-sky-300/25 bg-black shadow-[0_28px_80px_rgba(3,12,35,0.9)]">
+          <div class="cinema relative aspect-[16/9] max-h-[620px] w-full overflow-hidden rounded-3xl border border-sky-300/25 bg-black shadow-[0_28px_80px_rgba(3,12,35,0.9)]">
             <iframe
-              src={`https://www.youtube.com/embed/${detail.trailer.id}?autoplay=1`}
+              src={`https://www.youtube-nocookie.com/embed/${detail.trailer.id}?rel=0`}
               title={`${detail.title} Official Trailer`}
               allow="autoplay; encrypted-media; picture-in-picture"
               allowfullscreen
@@ -1199,7 +1201,7 @@
         {@const detailBannerSrc = detail.bannerImage || detail.heroPoster || detail.coverImage}
         {@const detailPosterSrc = detail.heroPoster || detail.coverImage}
         {@const detailAccent = detail.coverColor || '#2563EB'}
-        <div class="relative min-h-[540px] w-full lg:min-h-[620px]">
+        <div class="relative min-h-[540px] w-full lg:min-h-[620px]" style:box-shadow={'0 16px 60px '+(/^#[a-f0-9]{6}$/i.test(detailAccent)?detailAccent:'#2563eb')+'40'}>
           <!-- Clipped GPU-composited hero backdrop & scrims -->
           <div class="pointer-events-none absolute inset-0 overflow-hidden bg-[#040814]">
             {#if detailBannerSrc && !bannerFailedMap[detailBannerSrc]}
@@ -2400,6 +2402,7 @@
 
     <!-- 2b. COMPLETE FRANCHISE WATCH ORDER SECTION -->
     <WatchOrderSection
+      progress={episodeProgressMap}
       {watchOrder}
       loading={loadingWatchOrder}
       error={watchOrderError}
@@ -2410,6 +2413,7 @@
     />
 
     <!-- 2c. OFFICIAL FREE & LICENSED STREAMING PLATFORMS -->
+    <RegionGuide id={activeEpisodeSeasonId || detail.id}/>
     <WhereToWatchSection
       providers={activeStreamingProviders}
       seriesTitle={displayedSeasonTitle || detail.title}
@@ -2422,6 +2426,7 @@
 
     <!-- 3. CRUNCHYROLL-STYLE EPISODES & SEASON SWITCHER SECTION -->
     <section id="detail-episodes" class="scroll-mt-36 mx-auto max-w-[1440px] px-4 pt-10 sm:px-6 sm:pt-14 lg:px-10">
+      <label class="mb-4 flex items-center gap-3 text-sm text-cyan-200"><input type="checkbox" bind:checked={$preferences.shield}/> Spoiler shield · Hide unwatched episode details</label>
       <div class="flex flex-col justify-between gap-4 border-b border-sky-300/15 pb-5 sm:flex-row sm:items-center">
         <div>
           <div class="flex flex-wrap items-center gap-3">
@@ -2693,7 +2698,7 @@
                 <span class="font-mono text-[#22D3EE]">· Episode {activeEpisodePlayer.epNum}</span>
               </div>
               <div class="mt-0.5 truncate text-sm font-semibold text-white">
-                {activeEpisodePlayer.title}
+                {($preferences.shield&&!watchedEpisodeSet.has(activeEpisodePlayer.epNum))?'Episode '+activeEpisodePlayer.epNum:activeEpisodePlayer.title}
               </div>
             </div>
 
@@ -2768,7 +2773,7 @@
             <YouTubeRegionPlayer
               embedUrl={activeEpisodePlayer.inSiteEmbedUrl}
               youtubeWatchUrl={activeEpisodePlayer.url}
-              title={`${displayedSeasonTitle} — ${activeEpisodePlayer.title}`}
+              title={`${displayedSeasonTitle} — ${($preferences.shield&&!watchedEpisodeSet.has(activeEpisodePlayer.epNum))?'Episode '+activeEpisodePlayer.epNum:activeEpisodePlayer.title}`}
               providerName={activeEpisodePlayer.inSiteProvider || activeEpisodePlayer.site}
             />
           {/if}
@@ -2865,6 +2870,7 @@
           {#each orderedStreamingEpisodes as ep (`${activeEpisodeSeasonId}-${ep.epNum}-${ep.title}`)}
             {@const isCurrentlyPlaying = activeEpisodeIndex === ep.originalIndex}
             {@const isWatched = watchedEpisodeSet.has(ep.epNum)}
+            {@const hiddenEpisode = $preferences.shield && !isWatched}
             {#if ep.inSiteEmbedUrl}
               <div
                 class="gpu-layer group flex flex-col overflow-hidden rounded-2xl border text-left transition-transform duration-200 ease-out hover:-translate-y-1 {isCurrentlyPlaying
@@ -2878,7 +2884,7 @@
                   onclick={() => playEpisodeInSite(ep.originalIndex)}
                   class="relative aspect-[16/9] w-full overflow-hidden bg-[#040814] text-left"
                 >
-                  {#if ep.thumbnail && !episodeFailedMap[ep.thumbnail]}
+                  {#if !hiddenEpisode && ep.thumbnail && !episodeFailedMap[ep.thumbnail]}
                     {@const epThumb = ep.thumbnail}
                     {#if !episodeLoadedMap[epThumb]}
                       <div class="exe-shimmer absolute inset-0"></div>
@@ -2890,7 +2896,7 @@
                         onError: () => (episodeFailedMap[epThumb] = true),
                       }}
                       src={epThumb}
-                      alt={ep.title}
+                      alt={hiddenEpisode ? 'Episode '+ep.epNum : ep.title}
                       loading="lazy"
                       decoding="async"
                       referrerpolicy="no-referrer"
@@ -2944,10 +2950,10 @@
                       class="mt-1.5 block w-full text-left"
                     >
                       <h3 class="line-clamp-2 text-sm font-semibold text-white transition-colors group-hover:text-emerald-300">
-                        {ep.title}
+                        {hiddenEpisode ? 'Episode '+ep.epNum : ep.title}
                       </h3>
                     </button>
-                    {#if ep.overview}
+                    {#if !hiddenEpisode && ep.overview}
                       <p class="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-slate-300/70">
                         {ep.overview}
                       </p>
@@ -3005,7 +3011,7 @@
               >
                 {#if ep.isUpcoming}
                   <div class="relative aspect-[16/9] w-full overflow-hidden bg-[#040814] cursor-not-allowed">
-                    {#if ep.thumbnail && !episodeFailedMap[ep.thumbnail]}
+                    {#if !hiddenEpisode && ep.thumbnail && !episodeFailedMap[ep.thumbnail]}
                       {@const epThumbOut = ep.thumbnail}
                       {#if !episodeLoadedMap[epThumbOut]}
                         <div class="exe-shimmer absolute inset-0"></div>
@@ -3017,7 +3023,7 @@
                           onError: () => (episodeFailedMap[epThumbOut] = true),
                         }}
                         src={epThumbOut}
-                        alt={ep.title}
+                        alt={hiddenEpisode ? 'Episode '+ep.epNum : ep.title}
                         loading="lazy"
                         decoding="async"
                         referrerpolicy="no-referrer"
@@ -3055,7 +3061,7 @@
                     rel="noopener noreferrer"
                     class="relative aspect-[16/9] w-full overflow-hidden bg-[#040814]"
                   >
-                    {#if ep.thumbnail && !episodeFailedMap[ep.thumbnail]}
+                    {#if !hiddenEpisode && ep.thumbnail && !episodeFailedMap[ep.thumbnail]}
                       {@const epThumbOut = ep.thumbnail}
                       {#if !episodeLoadedMap[epThumbOut]}
                         <div class="exe-shimmer absolute inset-0"></div>
@@ -3067,7 +3073,7 @@
                           onError: () => (episodeFailedMap[epThumbOut] = true),
                         }}
                         src={epThumbOut}
-                        alt={ep.title}
+                        alt={hiddenEpisode ? 'Episode '+ep.epNum : ep.title}
                         loading="lazy"
                         decoding="async"
                         referrerpolicy="no-referrer"
@@ -3117,7 +3123,7 @@
                     </div>
                     {#if ep.isUpcoming}
                       <h3 class="mt-1.5 line-clamp-2 text-sm font-semibold text-slate-400">
-                        {ep.title}
+                        {hiddenEpisode ? 'Episode '+ep.epNum : ep.title}
                       </h3>
                     {:else}
                       <a
@@ -3127,11 +3133,11 @@
                         class="mt-1.5 block"
                       >
                         <h3 class="line-clamp-2 text-sm font-semibold text-white transition-colors hover:text-[#38BDF8]">
-                          {ep.title}
+                          {hiddenEpisode ? 'Episode '+ep.epNum : ep.title}
                         </h3>
                       </a>
                     {/if}
-                    {#if ep.overview}
+                    {#if !hiddenEpisode && ep.overview}
                       <p class="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-slate-300/70">
                         {ep.overview}
                       </p>
@@ -3563,6 +3569,8 @@
 />
 
 <style>
+  .cinema{box-shadow:0 0 90px #1e73be44;border-radius:18px}
+  @media(prefers-reduced-motion:no-preference){.cinema{animation:theater .35s ease-out}@keyframes theater{from{opacity:0;transform:scale(.98)}}}
   @media(max-width:639px){
     h1,h2,dd{overflow-wrap:anywhere}
     dl>div{min-width:0}

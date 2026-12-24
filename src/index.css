@@ -301,3 +301,9 @@
 .light-effects :is(.exe-shimmer,.exe-shimmer-soft,.animate-pulse,.animate-bounce){animation:none!important}
 .light-effects :is(.gpu-layer,[class*="backdrop-blur"]){will-change:auto!important;backdrop-filter:none!important}
 .light-effects main[data-view]>:is(section,div){animation:none}
+
+html.amoled, .amoled body, .amoled main, .amoled footer, .amoled header, .amoled dialog,
+.amoled main article,.amoled main section:not(#top){background-color:#000!important;background-image:none!important}
+.amoled body>div>.pointer-events-none.fixed.inset-0,.amoled .pointer-events-none.fixed.inset-0.z-0{display:none}
+.amoled :is(input,select,details){background-color:#080808}
+html[lang=si] :is(button,h1,h2,h3,summary){letter-spacing:normal;line-height:1.5}

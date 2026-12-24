@@ -42,7 +42,9 @@ interface CompactDiskCache {
   rows: CompactMappingRow[];
 }
 
+type Audit={missingMal:number;missingAniList:number;missingTMDB:number;duplicates:number;examples:number[]};
 interface MergedIndexState {
+  audit: Audit;
   byMalId: Map<number, MergedAnimeTmdbMapping>;
   byAnilistId: Map<number, MergedAnimeTmdbMapping>;
   fetchedAt: number;
@@ -158,6 +160,7 @@ function buildIndexFromRows(
   const byAnilistId = new Map<number, MergedAnimeTmdbMapping>();
   let tmdbMappedEntries = 0;
 
+  const audit:Audit={missingMal:0,missingAniList:0,missingTMDB:0,duplicates:0,examples:[]};
   for (const row of rows) {
     const entry: MergedAnimeTmdbMapping = {
       malId: row[0],
@@ -170,6 +173,13 @@ function buildIndexFromRows(
       imdbId: row[7],
       format: row[8],
     };
+    if(!entry.malId)audit.missingMal++;
+    if(!entry.anilistId)audit.missingAniList++;
+    if(!entry.tmdbTvId && !entry.tmdbMovieId){
+      audit.missingTMDB++;
+      if(entry.malId && audit.examples.length<20)audit.examples.push(entry.malId);
+    }
+    if((entry.malId && byMalId.has(entry.malId))||(entry.anilistId && byAnilistId.has(entry.anilistId)))audit.duplicates++;
     if (entry.tmdbTvId || entry.tmdbMovieId) {
       tmdbMappedEntries++;
     }
@@ -186,6 +196,7 @@ function buildIndexFromRows(
     byAnilistId,
     fetchedAt,
     expiresAt,
+    audit,
     totalEntries: rows.length,
     tmdbMappedEntries,
     fromCache,
@@ -425,6 +436,12 @@ export function resolveMergedTmdbTarget(
   }
 
   return null;
+}
+
+export async function catalogAudit(){
+  const index=await ensureMergedIndex();
+  if(!index)return null;
+  return {...index.audit,total:index.totalEntries,updated:new Date(index.fetchedAt).toISOString(),source:index.fromCache};
 }
 
 export function getAnimeMergedMapStats() {

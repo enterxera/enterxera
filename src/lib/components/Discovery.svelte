@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {preferences} from '../preferences';
   import {episodeState} from '../shared/viewer';
   import AiCaptain from './AiCaptain.svelte';
   import ScrollRail from './ScrollRail.svelte';
@@ -63,7 +64,7 @@
 {#if pool.length || ongoing.length}
 <section class="mx-auto max-w-[1440px] px-4 pb-8 sm:px-6 lg:px-10" aria-label="Personal discovery">
   {#if ongoing.length}
-    <h2>Continue watching</h2>
+    <h2>{$preferences.lang==='si'?'දිගටම නරඹන්න':'Continue watching'}</h2>
     <ScrollRail label="continue watching">
     <div class="rail no-scrollbar">
       {#each ongoing as item}
@@ -94,7 +95,7 @@
       </form>
       <div class="flex flex-wrap gap-2">
         {#if favorites.length}
-          <button disabled={busy} onclick={()=>discover(favorites.join(', '),true)}>Recommend from my genres</button>
+          <button disabled={busy} onclick={()=>discover(favorites.join(', '),true)}>{$preferences.lang==='si'?'මට ගැළපෙන ඇනිමේ':'Recommend from my genres'}</button>
         {/if}
         {#each ['Cozy comedy','Dark fantasy','Space adventure'] as mood}
           <button disabled={busy} onclick={()=>discover(mood)}>{mood}</button>

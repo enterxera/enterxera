@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {preferences} from '../preferences';
   import { ArrowUp, BellRing, Bookmark, Settings2 } from 'lucide-svelte';
   import BrandLogo from './BrandLogo.svelte';
   import type { AppView } from '../../types/anilist';
@@ -40,26 +41,26 @@
         <a href="/" onclick={e=>follow(e,'home')}><BrandLogo variant="showcase"/></a>
         <p>Find your next anime, track episodes and see what airs next.</p>
         <div class="actions">
-          <button onclick={()=>window.dispatchEvent(new Event('enterxera:dashboard'))}>My dashboard</button>
+          <button onclick={()=>window.dispatchEvent(new Event('enterxera:dashboard'))}>{$preferences.lang==='si'?'මගේ ඇනිමේ':'My dashboard'}</button>
           <button class="saved" onclick={watchlist}><Bookmark size={16}/>Watchlist <b>{count}</b></button>
           <button onclick={()=>window.dispatchEvent(new Event('enterxera:open-alerts'))}><BellRing size={16}/>Airing alerts</button>
         </div>
       </div>
       <nav aria-label="Explore anime">
-        <h2>Explore</h2>
+        <h2>{$preferences.lang==='si'?'සොයන්න':'Explore'}</h2>
         {#each explore as [view,label,section]}
           <a href={section ? '/#'+section : '/'+view} onclick={e=>follow(e,view,section)}>{label}</a>
         {/each}
       </nav>
       <nav aria-label="Information">
-        <h2>Information</h2>
+        <h2>{$preferences.lang==='si'?'තොරතුරු':'Information'}</h2>
         {#each info as [view,label]}
           <a href={'/'+view} onclick={e=>follow(e,view)}>{label}</a>
         {/each}
         <button class="cookies" onclick={()=>window.dispatchEvent(new CustomEvent('open-cookie-preferences'))}><Settings2 size={14}/>Cookie Preferences</button>
       </nav>
       <div class="genres">
-        <h2>Popular genres</h2>
+        <h2>{$preferences.lang==='si'?'ජනප්‍රිය වර්ග':'Popular genres'}</h2>
         <div class="tags">
           {#each genres as name}
             <button onclick={()=>genre(name)}>{name}</button>

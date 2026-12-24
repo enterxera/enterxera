@@ -272,6 +272,10 @@ async function buildAndSaveSnapshot(malId, baseUrl, outDir) {
     signal: AbortSignal.timeout(15000),
   });
   const saveJson = await saveRes.json();
+  if(!saveRes.ok || !saveJson.ok)throw new Error('Snapshot save failed: '+(saveJson.reason||saveRes.status));
+  if(!saveJson.saved && ['created','updated'].includes(saveJson.reason)) {
+    throw new Error('No configured snapshot store accepted the update');
+  }
 
   if (outDir && saveJson.ok) {
     const absDir = path.resolve(outDir);
@@ -298,8 +302,10 @@ async function main() {
   }
   if (ids.length === 0) {
     console.log('Usage: node scripts/sync-anime-snapshots.mjs --ids=52991,57334 [--top=20] [--base=http://127.0.0.1:3000]');
-    process.exit(0);
+    process.exit(args.top ? 1 : 0);
   }
+
+  let failures=0;
 
   console.log(`[snapshot-sync] Syncing ${ids.length} anime entries via ${args.base}...`);
   for (const malId of ids) {
@@ -307,10 +313,12 @@ async function main() {
       const result = await buildAndSaveSnapshot(malId, args.base, args.outDir);
       console.log(`[snapshot-sync] #${malId}:`, JSON.stringify(result));
     } catch (err) {
+      failures++;
       console.error(`[snapshot-sync] #${malId} failed:`, err instanceof Error ? err.message : err);
     }
     await sleep(args.delayMs);
   }
+  if(failures)process.exitCode=1;
 }
 
 main().catch((err) => {

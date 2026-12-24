@@ -1,3 +1,4 @@
+import {providerGroups} from '../shared/plus';
 import { calendarWeeks } from '../shared/calendarDays';
 import { canonicalOrigin } from '../shared/seo';
 import type {
@@ -4458,6 +4459,50 @@ async function handleApiRequestInner(
         ...edgeCacheHeaders(604800, 2592000, 604800),
       },
     });
+  }
+
+  if(pathname==='/api/anime-news' && request.method==='GET'){
+    const key='news:toei:1';
+    type Story={title:string;url:string};
+    const cached=getCached<Story[]>(key);
+    if(cached)return jsonResponse({articles:cached},200,edgeCacheHeaders(900,1800,3600));
+    const articles:Story[]=[];
+    try{
+      const res=await fetch('https://www.toei-animation.com/feed/',{signal:AbortSignal.timeout(6000)});
+      if(res.ok){
+        const xml=await res.text();
+        for(const match of xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)){
+          const title=match[1].match(/<title>([\s\S]*?)<\/title>/i)?.[1]?.replace(/<!\[CDATA\[|\]\]>/g,'').replace(/&amp;/g,'&').trim();
+          const url=match[1].match(/<link>\s*(https:\/\/www\.toei-animation\.com\/[^<\s]+)\s*<\/link>/i)?.[1];
+          if(title&&url)articles.push({title:title.slice(0,160),url});
+          if(articles.length===6)break;
+        }
+      }
+    }catch{/* The news panel keeps official publisher links when offline. */}
+    setCached(key,articles,articles.length?1800000:60000);
+    return jsonResponse({articles},200);
+  }
+
+  if(pathname==='/api/availability' && request.method==='GET'){
+    const id=Number(params.get('mal'));
+    const country=params.get('country')||'';
+    if(!Number.isSafeInteger(id)||id<1||id>10000000||!/^[A-Z]{2}$/.test(country))return jsonResponse({error:'Invalid title or country'},400);
+    if(!env.TMDB_API_KEY && !env.TMDB_READ_ACCESS_TOKEN)return jsonResponse({state:'unconfigured'},200);
+    const target=await lookupMergedTmdbMapping(id);
+    const mapped=resolveMergedTmdbTarget(target,target?.format||'TV');
+    if(!mapped)return jsonResponse({state:'unmapped'},200);
+    const key='regions:'+mapped.mediaType+':'+mapped.tmdbId;
+    type Regions=Record<string,Record<string,unknown>>;
+    let regions=getCached<Regions>(key);
+    if(!regions){
+      const data=await fetchTmdbJson<{results:Regions}>('/'+mapped.mediaType+'/'+mapped.tmdbId+'/watch/providers',env);
+      if(!data?.results)return jsonResponse({state:'unavailable'},200);
+      regions=data.results;
+      setCached(key,regions,3600000);
+    }
+    const region=regions[country]??{};
+    const link=typeof region.link==='string' && region.link.startsWith('https://www.themoviedb.org/')?region.link:null;
+    return jsonResponse({state:'ok',country,link,groups:providerGroups(region)},200,edgeCacheHeaders(1800,3600,3600));
   }
 
   // /api/health

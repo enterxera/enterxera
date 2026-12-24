@@ -3,6 +3,9 @@
   import { tick, untrack } from 'svelte';
   import { ArrowRight, Building2, CalendarDays, Compass, Radio } from 'lucide-svelte';
   import AnimeCardShelf from './lib/components/AnimeCardShelf.svelte';
+  import {onMount} from 'svelte';
+  import {initializePreferences,preferences} from './lib/preferences';
+  onMount(initializePreferences);
   import ViewerHub from './lib/components/ViewerHub.svelte';
   import SiteFooter from './lib/components/SiteFooter.svelte';
   import CatalogSection from './lib/components/CatalogSection.svelte';
@@ -858,7 +861,7 @@
 
         <AnimeCardShelf
           id="trending"
-          title="Currently Trending Now"
+          title={$preferences.lang==='si'?'දැන් ජනප්‍රිය':'Currently Trending Now'}
           subtitle="Live trending anime series, new seasons, and parts gaining momentum right now."
           showRank={true}
           loading={loadingHome}
@@ -870,7 +873,7 @@
 
         <AnimeCardShelf
           id="simulcasts"
-          title="Currently Airing Simulcasts"
+          title={$preferences.lang==='si'?'දැනට විකාශය වන ඇනිමේ':'Currently Airing Simulcasts'}
           subtitle="Weekly episodes currently broadcasting across Japan."
           loading={loadingHome}
           works={simulcasts}
@@ -893,7 +896,7 @@
         <HomeFaqSection />
       {:else if activeView === 'releases'}
         <div class="pt-20 md:pt-14">
-          <NewReleasesSection onSelectAnimeId={openAnimeDetail} />
+          <NewReleasesSection progress={episodeProgressMap} onSelectAnimeId={openAnimeDetail} />
         </div>
       {:else if activeView === 'browse'}
         <div class="pt-20 md:pt-14">

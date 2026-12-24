@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {preferences} from '../preferences';
   import { ArrowRight, Bookmark, Check, ChevronLeft, ChevronRight, Play } from 'lucide-svelte';
   import { fade, fly } from 'svelte/transition';
   import { watchImg } from '../utils/imgAction';
@@ -189,7 +190,7 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <section
-  id="top" bind:this={stage}
+  id="top" style:--anime-accent={/^#[0-9a-f]{6}$/i.test(currentWork?.coverColor??"")?currentWork?.coverColor:"#38bdf8"} bind:this={stage}
   aria-label="Featured trending anime"
   aria-roledescription="carousel"
   onmouseenter={() => (paused = true)}
@@ -394,7 +395,7 @@
                   class="group inline-flex min-h-[46px] items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] px-6 py-3 text-xs font-bold tracking-wide text-white uppercase whitespace-nowrap shrink-0 shadow-[0_12px_32px_rgba(14,165,233,0.42)] transition-all duration-150 hover:brightness-110 active:scale-[0.98] sm:text-sm"
                 >
                   <Play class="h-4 w-4 fill-white transition-transform duration-150 group-hover:scale-110" />
-                  <span>Explore Series</span>
+                  <span>{$preferences.lang==='si'?'විස්තර බලන්න':'Explore Series'}</span>
                   <ArrowRight class="h-4 w-4 opacity-80 transition-transform duration-150 group-hover:translate-x-0.5" />
                 </button>
 
@@ -584,6 +585,9 @@
 </section>
 
 <style>
+  #top .exe-carved-logo{filter:drop-shadow(0 6px 20px color-mix(in srgb,var(--anime-accent) 32%,transparent))}
+  #top .exe-carved-title{text-shadow:0 5px 24px color-mix(in srgb,var(--anime-accent) 42%,black)}
+
   .spotlight{position:relative;isolation:isolate;text-shadow:0 2px 16px #000}
   .spotlight::before{content:"";position:absolute;inset:-12% -15%;z-index:-1;background:radial-gradient(ellipse at 35% 60%,#030918cc,transparent 72%);pointer-events:none}
   .rank{border:1px solid color-mix(in srgb,var(--tone),white 35%);border-radius:999px;padding:6px 12px;background:color-mix(in srgb,var(--tone) 30%,#050b1a);box-shadow:0 0 30px color-mix(in srgb,var(--tone) 35%,transparent)}
