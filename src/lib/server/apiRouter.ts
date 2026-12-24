@@ -1863,7 +1863,7 @@ function selectCandidateTmdbSeasons(
 
 function buildTmdbStillUrl(stillPath: string | null | undefined): string | null {
   if (!stillPath) return null;
-  return `https://image.tmdb.org/t/p/w500${stillPath}`;
+  return "https://image.tmdb.org/t/p/w300/" + stillPath.replace(/^\/+/, "");
 }
 
 interface MatchTmdbEpisodeParams {

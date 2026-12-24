@@ -62,34 +62,47 @@ export function watchImg(node: HTMLImageElement, handlers: WatchImgHandlers) {
   };
 }
 
-// Each keyed episode image owns its retry sequence.
+// Keep retries local to the keyed image, including URLs from older snapshots.
+function episodeRetries(original: string): string[] {
+  const proxy = '/api/img?url=';
+  if (original.startsWith(proxy)) {
+    const direct = new URLSearchParams(original.slice(original.indexOf('?'))).get('url');
+    return direct && /^https:\/\/(artworks\.thetvdb\.com|image\.tmdb\.org|images\.metahub\.space|img\.animeschedule\.net)\//i.test(direct)
+      ? [direct] : [];
+  }
+  if (/^https:\/\/image\.tmdb\.org\/t\/p\/(original|w\d+)\//.test(original)) {
+    const full = original.replace(/\/t\/p\/[^/]+\//, '/t/p/original/');
+    const small = full.replace('/t/p/original/', '/t/p/w300/');
+    return [small, full, proxy + encodeURIComponent(small)].filter(url => url !== original);
+  }
+  return /^https:\/\/(artworks\.thetvdb\.com|s4\.anilist\.co|cdn\.myanimelist\.net|images\.metahub\.space|img\.animeschedule\.net)\//i.test(original)
+    ? [proxy + encodeURIComponent(original)] : [];
+}
+
 export function episodeImage(node: HTMLImageElement, failed: () => void) {
-  const original = node.getAttribute("src") || "";
+  let finished = false;
+  const attempts = episodeRetries(node.getAttribute('src') || '');
   const handleError = () => {
-    const src = node.getAttribute("src");
-    if (/^https:\/\/image\.tmdb\.org\/t\/p\/(original|w\d+)\//.test(original)) {
-      const alternate = original.replace(/\/t\/p\/[^/]+\//, original.includes('/w500/') ? '/t/p/w780/' : '/t/p/w500/');
-      if (src === original) {
-        node.src = alternate;
-        return;
-      }
-      if (src === alternate) {
-        node.src = '/api/img?url=' + encodeURIComponent(original);
-        return;
-      }
+    if (finished) return;
+    const next = attempts.shift();
+    if (next) {
+      node.src = next;
+      return;
     }
+    finished = true;
     failed();
   };
   node.addEventListener('error', handleError);
-  // A server-rendered image may have failed before hydration.
+  // Hydration can miss an error. Cancel this check on the first real event.
   const timer = setTimeout(() => {
-    if (node.complete && node.currentSrc && !node.naturalWidth && node.getAttribute('src') === original) {
-      handleError();
-    }
+    if (node.complete && node.getAttribute('src') && !node.naturalWidth) handleError();
   }, 0);
+  const cancelCheck = () => clearTimeout(timer);
+  node.addEventListener('error', cancelCheck, { once: true });
   return {
     destroy() {
-      clearTimeout(timer);
+      cancelCheck();
+      node.removeEventListener('error', cancelCheck);
       node.removeEventListener('error', handleError);
     },
   };
