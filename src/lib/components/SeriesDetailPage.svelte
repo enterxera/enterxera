@@ -3554,3 +3554,11 @@
   initialTitle={sourceMangaTarget?.title ?? null}
   onClose={() => (sourceMangaModalOpen = false)}
 />
+
+<style>
+  @media(max-width:639px){
+    h1,h2,dd{overflow-wrap:anywhere}
+    dl>div{min-width:0}
+    #detail-overview dl{column-gap:12px}
+  }
+</style>

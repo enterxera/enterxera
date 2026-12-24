@@ -961,4 +961,11 @@
   .dates button[aria-pressed=true] small{color:white}
   @media(hover:hover){.dates button:hover,.states button:hover{translate:0 -2px;border-color:#72dfff}}
   @media(max-width:540px){.states{gap:4px}.states button{padding:10px 7px;font-size:11px}.dates button{flex-basis:76px}}
+  @media(max-width:540px){
+    .states{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;width:100%}
+    .states button{min-height:44px;font-size:13px}
+    .calendar-controls{gap:12px;border-radius:18px}
+    .calendar-hero,article{min-width:0;overflow-wrap:anywhere}
+    .air-caption{flex-wrap:wrap}
+  }
 </style>

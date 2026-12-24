@@ -742,4 +742,13 @@
   }
   @keyframes arrive{from{opacity:0;transform:translateY(16px)}}
   @keyframes beacon{from{box-shadow:0 0 0 0 #5dffe8aa}to{box-shadow:0 0 0 9px transparent}}
+  @media(max-width:760px){
+    .broadcast{padding:clamp(14px,4vw,22px);min-height:0;gap:20px}
+    .broadcast>*{min-width:0;max-width:100%}
+    .broadcast h1{font-size:clamp(2.1rem,10vw,3.2rem)}
+    .next{padding:13px;overflow-wrap:anywhere}
+    .tools>*{min-width:0;max-width:100%}
+    .tabs{gap:8px}
+    .tabs button{min-width:0;overflow-wrap:anywhere}
+  }
 </style>

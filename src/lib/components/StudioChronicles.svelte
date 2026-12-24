@@ -387,4 +387,13 @@
     .work:hover img{transform:scale(1.045)}
     .work:hover,button[aria-pressed]:hover{transform:translateY(-3px)}
   }
+  @media(max-width:600px){
+    .feature{padding:12px;overflow-wrap:anywhere}
+    .switcher button,select{min-height:44px}
+    .switcher button{min-width:44px;display:grid;place-items:center}
+    .works{gap:9px}
+    .work strong{margin-inline:8px;font-size:13px}
+    .work small{margin-inline:8px}
+    .sorter{letter-spacing:normal}
+  }
 </style>

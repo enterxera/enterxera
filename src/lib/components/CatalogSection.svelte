@@ -424,7 +424,7 @@
             <div
               id="catalog-search-suggestions"
               transition:fly={{ y: -6, duration: 150 }}
-              class="absolute top-full left-0 z-50 mt-2 w-full min-w-[300px] sm:min-w-[360px] md:min-w-[400px] overflow-hidden rounded-2xl border border-sky-300/20 bg-[#071126]/95 shadow-[0_20px_50px_rgba(2,6,23,0.95)] backdrop-blur-xl"
+              class="absolute top-full left-0 z-50 mt-2 w-full min-w-0 max-w-full overflow-hidden rounded-2xl border border-sky-300/20 bg-[#071126]/95 shadow-[0_20px_50px_rgba(2,6,23,0.95)] backdrop-blur-xl"
             >
               {#if searchSuggestionsLoading && searchSuggestions.length === 0}
                 <div class="flex items-center gap-2.5 px-4 py-5 text-xs text-slate-300">
@@ -972,4 +972,12 @@
     .feature{animation:poster-in .5s ease-out}
   }
   @keyframes poster-in{from{opacity:0;transform:translateY(10px)}}
+  @media(max-width:640px){
+    .intro,.feature,.options>*{min-width:0}
+    .intro{padding:14px}
+    .options select,.filter-panel button{min-height:44px}
+    .quick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+    .quick button{min-height:44px}
+    .feature-title{overflow-wrap:anywhere}
+  }
 </style>

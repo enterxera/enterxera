@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { Bell, BellRing, X, Radio, RefreshCw } from 'lucide-svelte';
   import { ALERT_KEY, WATCHLIST_KEY, WATCHLIST_CHANGED, readWatchlist, matchAirings, deliverOnce, type Airing } from '../shared/airingAlerts';
   import type { NewReleaseItem } from '../../types/anilist';
@@ -138,7 +138,7 @@
     const openPanel = () => {
       open = true;
       message = '';
-      toggle.focus();
+      void tick().then(()=>panel.querySelector<HTMLButtonElement>('[aria-label="Close alerts"]')?.focus({preventScroll:true}));
       refresh();
     };
     const online = () => void check(true);
@@ -222,7 +222,11 @@
   .trigger{border-radius:32px;border:1px solid #6dd6ff55;background:#081832f5;box-shadow:0 6px 24px #0005}
   i{width:7px;height:7px;border-radius:100%;background:#93a3bc}
   .enabled i{background:#63ffc8;box-shadow:0 0 9px #42ffc4}
-  @media(max-width:520px){.trigger span{display:none}}
+  @media(max-width:1279px){
+    .trigger{display:none}
+    section{max-height:calc(100dvh - 100px - env(safe-area-inset-bottom));padding:15px}
+    footer{flex-wrap:wrap}
+  }
   @media(prefers-reduced-motion:no-preference){section{animation:appear .22s ease-out}}
   @keyframes appear{from{opacity:0;transform:translateY(8px)}}
 </style>

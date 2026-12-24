@@ -57,21 +57,21 @@
 
 </script>
 
-<div class="fixed bottom-4 right-4 z-50 flex flex-col items-end gap-2">
+<div class="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-4 max-w-[calc(100vw-2rem)] z-50 flex flex-col items-end gap-2">
   <AiringAlerts />
 
   {#if showInstallBanner}
-    <div class="flex items-center gap-3 rounded-2xl border border-sky-500/30 bg-[#0b1224]/95 px-4 py-3 text-sm text-slate-100 shadow-2xl backdrop-blur-md">
+    <div class="flex max-w-full flex-wrap items-center gap-2 rounded-2xl border border-sky-500/30 bg-[#0b1224]/95 px-4 py-3 text-sm text-slate-100 shadow-2xl backdrop-blur-md">
       <img
         src="/brand/icon-192.png"
         alt="EnterXEra"
         class="h-9 w-9 rounded-xl object-cover ring-1 ring-white/10"
       />
-      <div class="flex flex-col">
+      <div class="flex min-w-0 flex-1 flex-col">
         <span class="font-semibold text-white">Install EnterXEra App</span>
         <span class="text-xs text-slate-400">Fast access &amp; airing alerts</span>
       </div>
-      <div class="ml-2 flex items-center gap-2">
+      <div class="ml-auto flex items-center gap-2">
         <button
           type="button"
           onclick={handleInstall}

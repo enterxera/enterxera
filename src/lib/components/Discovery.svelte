@@ -156,4 +156,14 @@
   }
   @media (prefers-reduced-motion:reduce){.rail .pick{transition:none}}
   img{border-radius:12px;width:100%;height:100%;object-fit:cover}
+  @media(max-width:640px){
+    .panel{padding:14px;border-radius:18px;min-width:0}
+    .panel>.flex{gap:8px;overflow-wrap:anywhere}
+    .panel button:not(.pick){min-height:44px;padding-inline:10px}
+    .rail{gap:10px}
+    .rail .pick{width:calc((100% - 10px)/2)}
+    .resume{max-width:100%}
+    .resume span{min-width:0}
+    progress{max-width:100%}
+  }
 </style>

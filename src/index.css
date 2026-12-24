@@ -272,3 +272,12 @@
     scroll-behavior: auto !important;
   }
 }
+
+@media (max-width: 767px) {
+  main, main > section { min-width: 0; }
+  :where(main, header, footer, dialog, aside) :is(input:not([type=checkbox],[type=radio]),textarea,select) {
+    font-size: max(16px,1rem);
+  }
+  :where(main,header,footer,aside,dialog) :is(button,a) { touch-action: manipulation; }
+  main :is(h1,h2,h3) { overflow-wrap: anywhere; }
+}

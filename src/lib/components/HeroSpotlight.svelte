@@ -589,4 +589,9 @@
   .rank{border:1px solid color-mix(in srgb,var(--tone),white 35%);border-radius:999px;padding:6px 12px;background:color-mix(in srgb,var(--tone) 30%,#050b1a);box-shadow:0 0 30px color-mix(in srgb,var(--tone) 35%,transparent)}
   @media(min-width:1024px){.spotlight{padding:24px;border-left:3px solid var(--tone);background:linear-gradient(105deg,#040917c9,transparent 92%);border-radius:0 24px 24px 0}}
   @media(max-width:639px){#top{touch-action:pan-y pinch-zoom}.spotlight{font-size:14px}}
+  @media(max-width:639px){
+    #top h1{overflow-wrap:anywhere;font-size:clamp(1.75rem,8vw,2.2rem)}
+    #top .exe-carved-logo{max-width:min(100%,290px)}
+    [role=tablist] button{min-height:40px}
+  }
 </style>
