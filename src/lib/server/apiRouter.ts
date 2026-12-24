@@ -1,3 +1,4 @@
+import { buildTmdbStillUrl } from '../shared/episodeArt';
 import {providerGroups} from '../shared/plus';
 import { calendarWeeks } from '../shared/calendarDays';
 import { canonicalOrigin } from '../shared/seo';
@@ -1861,10 +1862,7 @@ function selectCandidateTmdbSeasons(
   };
 }
 
-function buildTmdbStillUrl(stillPath: string | null | undefined): string | null {
-  if (!stillPath) return null;
-  return "https://image.tmdb.org/t/p/w300/" + stillPath.replace(/^\/+/, "");
-}
+
 
 interface MatchTmdbEpisodeParams {
   seasonHint: number;
@@ -2987,14 +2985,16 @@ async function resolveEpisodeStillAndTitle(
   isEpisodeStill: boolean;
   thumbnailSource: ReleaseThumbnailSource;
 }> {
-  const relCacheKey = `rel_ep_still_v4:${series.animeId}:${episodeNumber ?? 0}`;
+  const hasMal = series.animeId > 0;
+  const identity = hasMal ? series.animeId : JSON.stringify([series.title, series.format, series.seasonYear]);
+  const relCacheKey = 'rel_ep_still_v5:' + identity + ':' + series.resolvedSeasonNum + ':' + episodeNumber;
   const cachedStill = getCached<{
     episodeTitle: string | null;
     episodeThumbnail: string | null;
     isEpisodeStill: boolean;
     thumbnailSource: ReleaseThumbnailSource;
   }>(relCacheKey);
-  if (cachedStill && (cachedStill.isEpisodeStill || !allowNetworkEnrichment)) {
+  if (cachedStill && (cachedStill.thumbnailSource === 'tmdb' || !allowNetworkEnrichment)) {
     return cachedStill;
   }
   const edgeStill = await getEdgeCachedJson<{
@@ -3003,7 +3003,7 @@ async function resolveEpisodeStillAndTitle(
     isEpisodeStill: boolean;
     thumbnailSource: ReleaseThumbnailSource;
   }>(relCacheKey);
-  if (edgeStill && edgeStill.isEpisodeStill) {
+  if (edgeStill?.thumbnailSource === 'tmdb') {
     return setCached(relCacheKey, edgeStill, 6 * 60 * 60 * 1000);
   }
 
@@ -3020,14 +3020,14 @@ async function resolveEpisodeStillAndTitle(
   const [azMap, mergedMapping] = await Promise.all([
     cachedAz
       ? Promise.resolve(cachedAz)
-      : consumeBudget(1)
+      : hasMal && consumeBudget(1)
         ? fetchAniZipEpisodeMap(series.animeId, waitUntil)
         : Promise.resolve({
             tmdbId: null,
             imdbId: null,
             episodes: {},
           } as AniZipEpisodeMapRecord),
-    lookupMergedTmdbMapping(series.animeId),
+    hasMal ? lookupMergedTmdbMapping(series.animeId) : null,
   ]);
 
   const mergedTarget = resolveMergedTmdbTarget(mergedMapping, series.format ?? 'TV');
@@ -3262,7 +3262,7 @@ async function resolveEpisodeStillAndTitle(
   }
 
   const out = { episodeTitle, episodeThumbnail, isEpisodeStill, thumbnailSource };
-  if (isEpisodeStill) {
+  if (thumbnailSource === 'tmdb') {
     setCached(relCacheKey, out, 6 * 60 * 60 * 1000);
     await setEdgeCachedJson(relCacheKey, out, 6 * 60 * 60, waitUntil);
   } else if (allowNetworkEnrichment) {
@@ -5611,13 +5611,14 @@ async function handleApiRequestInner(
       };
 
       const requests = Array.isArray(body.requests) ? body.requests.slice(0, 75) : [];
-      const enrichedSeriesBudget = new Set<number>();
+      const enrichedSeriesBudget = new Set<string>();
       // Keep outbound fetches well within Cloudflare Workers Free Tier's 50-subrequest ceiling
       const subrequestBudget = { remaining: 28 };
 
       const enrichments = await Promise.all(
         requests.map(async (item) => {
-          if (!item || !Number.isFinite(item.animeId) || item.animeId <= 0) {
+          if (!item || !Number.isSafeInteger(item.animeId) || item.animeId < 0 ||
+              (!item.animeId && (typeof item.title !== 'string' || !item.title.trim() || item.title.length > 300))) {
             return {
               episodeTitle: null,
               episodeThumbnail: null,
@@ -5626,17 +5627,9 @@ async function handleApiRequestInner(
             };
           }
           try {
-            const alreadyCached = Boolean(
-              getCached(`anizip_mal_ep_map_v4:${item.animeId}`) ||
-                getCached(`rel_ep_still_v4:${item.animeId}:${item.episodeNumber ?? 0}`)
-            );
-            let allowFetch = alreadyCached;
-            if (!allowFetch && enrichedSeriesBudget.size < 6) {
-              enrichedSeriesBudget.add(item.animeId);
-              allowFetch = true;
-            } else if (enrichedSeriesBudget.has(item.animeId)) {
-              allowFetch = true;
-            }
+            const key = item.animeId ? String(item.animeId) : 'title:' + item.title;
+            const allowFetch = enrichedSeriesBudget.has(key) || enrichedSeriesBudget.size < 6;
+            if (allowFetch) enrichedSeriesBudget.add(key);
             return await resolveEpisodeStillAndTitle(
               env,
               item,
@@ -5656,7 +5649,9 @@ async function handleApiRequestInner(
         })
       );
 
-      return jsonResponse({ enrichments });
+      return jsonResponse({ enrichments, tmdbConfigured: Boolean(
+        env.TMDB_API_KEY?.trim() || env.TMDB_READ_ACCESS_TOKEN?.trim()
+      ) });
     } catch {
       return jsonResponse({ error: 'Invalid release episode enrichment payload' }, 400);
     }

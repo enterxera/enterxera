@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {tmdbStill} from '../shared/episodeArt';
   import RegionGuide from './RegionGuide.svelte';
   import {preferences} from '../preferences';
   import ScrollRail from './ScrollRail.svelte';
@@ -2869,7 +2870,7 @@
             {@const isCurrentlyPlaying = activeEpisodeIndex === ep.originalIndex}
             {@const isWatched = watchedEpisodeSet.has(ep.epNum)}
             {@const hiddenEpisode = $preferences.shield && !isWatched}
-            {@const still = [hiddenEpisode ? null : ep.thumbnail, displayedSeasonFallbackImage, detail?.coverImage, detail?.heroPoster, "/brand/icon-192.png"].find(src => src && !episodeFailedMap[src])}
+            {@const still = [hiddenEpisode ? null : (tmdbStill(ep.thumbnail) ?? ep.thumbnail), displayedSeasonFallbackImage, detail?.coverImage, detail?.heroPoster, "/brand/icon-192.png"].find(src => src && !episodeFailedMap[src])}
             {#if ep.inSiteEmbedUrl}
               <div
                 class="gpu-layer group flex flex-col overflow-hidden rounded-2xl border text-left transition-transform duration-200 ease-out hover:-translate-y-1 {isCurrentlyPlaying

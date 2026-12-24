@@ -12,10 +12,10 @@ function mount(src, complete = false) {
   return { img, action, error: () => img.dispatchEvent(new Event('error')), failures: () => failures };
 }
 
-test('old TMDB snapshots retry still size, original and proxy, then fail once', () => {
+test('old TMDB snapshots retry original and its proxy before smaller versions, then fail once', () => {
   const base = 'https://image.tmdb.org/t/p/';
   const { img, error, failures, action } = mount(base + 'w500/a.jpg');
-  for (const expected of [base + 'w300/a.jpg', base + 'original/a.jpg',
+  for (const expected of [base + 'original/a.jpg', '/api/img?url=' + encodeURIComponent(base + 'original/a.jpg'), base + 'w300/a.jpg',
     '/api/img?url=' + encodeURIComponent(base + 'w300/a.jpg')]) {
     error();
     assert.equal(img.src, expected);
@@ -45,4 +45,32 @@ test('failed proxy can recover directly without looping', () => {
   error();
   assert.equal(failures(), 1);
   action.destroy();
+});
+
+import { buildTmdbStillUrl, tmdbStill, hasTmdbStill, applyEpisodeArt } from '../src/lib/shared/episodeArt.ts';
+
+test('new and cached episode stills request the original file', () => {
+  const full = 'https://image.tmdb.org/t/p/original/episode.jpg';
+  assert.equal(buildTmdbStillUrl('/episode.jpg'), full);
+  assert.equal(buildTmdbStillUrl('episode.jpg'), full);
+  assert.equal(buildTmdbStillUrl(null), null);
+  for (const size of ['w300', 'w500', 'original']) {
+    const src = full.replace('original', size);
+    assert.equal(tmdbStill(src), full);
+    assert.equal(tmdbStill('/api/img?url=' + encodeURIComponent(src)), full);
+  }
+  const mounted = mount(full);
+  mounted.error();
+  assert.equal(mounted.img.src, '/api/img?url=' + encodeURIComponent(full));
+  mounted.action.destroy();
+});
+
+test('AniList stills allow TMDB upgrades and survive failed lookups', () => {
+  const item = {isEpisodeStill:true, episodeThumbnail:'https://example.org/a.jpg', thumbnailSource:'anilist'};
+  assert.equal(hasTmdbStill(item), false);
+  const poster = {isEpisodeStill:false,episodeThumbnail:'poster.jpg',thumbnailSource:'series-art'};
+  assert.equal(applyEpisodeArt(item,poster).episodeThumbnail,item.episodeThumbnail);
+  const upgraded = applyEpisodeArt(item, {isEpisodeStill:true,episodeThumbnail:buildTmdbStillUrl('/ep.jpg'),thumbnailSource:'tmdb'});
+  assert.equal(hasTmdbStill(upgraded), true);
+  assert.equal(applyEpisodeArt(upgraded,item).thumbnailSource,'tmdb');
 });

@@ -73,7 +73,7 @@ function episodeRetries(original: string): string[] {
   if (/^https:\/\/image\.tmdb\.org\/t\/p\/(original|w\d+)\//.test(original)) {
     const full = original.replace(/\/t\/p\/[^/]+\//, '/t/p/original/');
     const small = full.replace('/t/p/original/', '/t/p/w300/');
-    return [small, full, proxy + encodeURIComponent(small)].filter(url => url !== original);
+    return [full, proxy + encodeURIComponent(full), small, proxy + encodeURIComponent(small)].filter(url => url !== original);
   }
   return /^https:\/\/(artworks\.thetvdb\.com|s4\.anilist\.co|cdn\.myanimelist\.net|images\.metahub\.space|img\.animeschedule\.net)\//i.test(original)
     ? [proxy + encodeURIComponent(original)] : [];

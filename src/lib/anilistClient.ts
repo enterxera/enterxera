@@ -1,3 +1,4 @@
+import {applyEpisodeArt, hasTmdbStill, tmdbStill} from './shared/episodeArt';
 import { recoverAired } from './shared/releaseTimeline';
 import type {
   AiringScheduleItem,
@@ -2229,7 +2230,7 @@ export async function fetchReleasesViaBrowser(
     }
     const prev = swrById.get(item.id);
     const { streamingEpisodesSeed: _seed, ...cleanItem } = item;
-    if (prev && prev.isEpisodeStill && prev.episodeThumbnail && !cleanItem.isEpisodeStill) {
+    if (prev && prev.isEpisodeStill && prev.episodeThumbnail && (!cleanItem.isEpisodeStill || (hasTmdbStill(prev) && !hasTmdbStill(cleanItem)))) {
       return {
         ...cleanItem,
         episodeTitle: cleanItem.episodeTitle ?? prev.episodeTitle,
@@ -2258,7 +2259,7 @@ export async function fetchReleasesViaBrowser(
 
   const initialCandidates = items
     .slice(0, Math.max(0, initialEnrichLimit))
-    .filter((it) => Boolean(it.anime?.id) && !(it.isEpisodeStill && it.episodeThumbnail));
+    .filter((it) => Boolean(it.anime?.id || it.animeTitle) && !hasTmdbStill(it));
 
   let finalItems = items;
 
@@ -2268,13 +2269,7 @@ export async function fetchReleasesViaBrowser(
       finalItems = items.map((it) => {
         const ep = patchMap.get(it.id);
         if (!ep) return it;
-        return {
-          ...it,
-          episodeTitle: ep.episodeTitle ?? it.episodeTitle,
-          episodeThumbnail: ep.episodeThumbnail ?? it.episodeThumbnail,
-          isEpisodeStill: Boolean(ep.isEpisodeStill && ep.episodeThumbnail) || it.isEpisodeStill,
-          thumbnailSource: ep.thumbnailSource ?? it.thumbnailSource ?? null,
-        };
+        return applyEpisodeArt(it, ep);
       });
     }
   }
@@ -2290,7 +2285,8 @@ export async function fetchReleasesViaBrowser(
 }
 
 export async function enrichReleaseItemsViaBrowser(
-  itemsToEnrich: NewReleaseItem[]
+  itemsToEnrich: NewReleaseItem[],
+  onUnavailable?: () => void
 ): Promise<
   Map<
     string,
@@ -2312,21 +2308,21 @@ export async function enrichReleaseItemsViaBrowser(
     }
   >();
 
-  const targets = itemsToEnrich.filter((it) => Boolean(it.anime?.id)).slice(0, 6);
+  const targets = itemsToEnrich.filter((it) => Boolean(it.anime?.id || it.animeTitle)).slice(0, 6);
   if (targets.length === 0) return resultMap;
 
-  const enrichPayload = targets.map((it) => ({
-    animeId: it.anime!.id,
-    title: it.anime!.title,
-    romajiTitle: it.anime!.romajiTitle,
-    format: it.anime!.format,
-    seasonYear: it.anime!.seasonYear ?? null,
+  const enrichPayload = targets.map(it => ({
+    animeId: it.anime?.id ?? 0,
+    title: it.anime?.title || it.animeTitle,
+    romajiTitle: it.anime?.romajiTitle ?? null,
+    format: it.anime?.format ?? it.format,
+    seasonYear: it.anime?.seasonYear ?? null,
     publishedAt: it.publishedAt,
-    bannerImage: it.anime!.bannerImage,
-    coverImage: it.anime!.coverImage,
+    bannerImage: it.anime?.bannerImage ?? null,
+    coverImage: it.anime?.coverImage ?? null,
     resolvedSeasonNum: it.seasonNumber ?? 1,
     episodeNumber: it.episodeNumber,
-    streamingEpisodes: releaseStreamingEpisodesCache.get(it.anime!.id) ?? [],
+    streamingEpisodes: it.anime ? releaseStreamingEpisodesCache.get(it.anime.id) ?? [] : [],
   }));
 
   try {
@@ -2338,6 +2334,7 @@ export async function enrichReleaseItemsViaBrowser(
     });
     if (res.ok) {
       const json = (await res.json()) as {
+        tmdbConfigured?: boolean,
         enrichments?: Array<{
           episodeTitle: string | null;
           episodeThumbnail: string | null;
@@ -2345,6 +2342,7 @@ export async function enrichReleaseItemsViaBrowser(
           thumbnailSource?: NewReleaseItem['thumbnailSource'];
         }>;
       };
+      if (json.tmdbConfigured === false) onUnavailable?.();
       if (json.enrichments) {
         targets.forEach((it, idx) => {
           const ep = json.enrichments?.[idx];
@@ -2559,7 +2557,7 @@ function findMissingAiredEpisodeNumbers(detail: AnimeDetail): number[] {
   const episodes = detail.streamingEpisodes ?? [];
   for (let i = 0; i < episodes.length; i++) {
     const ep = episodes[i];
-    if (!ep || ep.isUpcoming || ep.thumbnail) continue;
+    if (!ep || ep.isUpcoming || tmdbStill(ep.thumbnail)) continue;
     const epNum = parseSnapshotEpisodeNumber(ep.title, i);
     if (!seen.has(epNum)) {
       seen.add(epNum);
@@ -2579,7 +2577,7 @@ async function backfillMissingEpisodeStills(
   const initialMissing = findMissingAiredEpisodeNumbers(detail);
   if (initialMissing.length === 0) return null;
 
-  const cooldownKey = `stills_backfill_v2:${malId}`;
+  const cooldownKey = `stills_backfill_v3:${malId}`;
   const recentCheck = readSwrCache<{ checkedAt: number }>(
     cooldownKey,
     STILL_BACKFILL_COOLDOWN_MS
@@ -2656,10 +2654,10 @@ async function backfillMissingEpisodeStills(
       let passRecovered = 0;
 
       workingEpisodes = workingEpisodes.map((ep, idx) => {
-        if (ep.thumbnail) return ep;
+        if (tmdbStill(ep.thumbnail)) return ep;
         const epNum = parseSnapshotEpisodeNumber(ep.title, idx);
         const patch = recoveredMap[String(epNum)];
-        if (!patch?.thumbnail) return ep;
+        if (!patch?.thumbnail || (ep.thumbnail && !tmdbStill(patch.thumbnail))) return ep;
         passRecovered += 1;
         const isGenericTitle =
           /^Episode\s+\d+(?:\s*[-–:]\s*Episode\s+\d+)?$/i.test(ep.title.trim());

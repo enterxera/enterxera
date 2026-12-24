@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {applyEpisodeArt, hasTmdbStill, tmdbStill} from '../shared/episodeArt';
   import {loadClixIndex, releaseMatcher} from '../clixIndex';
   import {preferences} from '../preferences';
   import {dayKey,supplementSchedule} from '../shared/viewer';
@@ -54,6 +55,7 @@
   let upcomingReleases = $state<NewReleaseItem[]>([]);
   let loading = $state(true);
 
+  let tmdbUnavailable = $state(false);
   let enrichingMore = $state(false);
   let errorMsg = $state<string | null>(null);
   let viaSource = $state<ReleaseFeedSource>('anilist-airing');
@@ -161,8 +163,8 @@
     const generation = releaseReqSeq;
     const pending = targetItems.filter(
       (item) =>
-        Boolean(item.anime?.id) &&
-        !(item.isEpisodeStill && item.episodeThumbnail) &&
+        Boolean(item.anime?.id || item.animeTitle) &&
+        !hasTmdbStill(item) &&
         !attemptedEnrichIds.has(item.id)
     );
     if (pending.length === 0) return;
@@ -172,20 +174,15 @@
 
     enrichingMore = true;
     try {
-      const patchMap = await enrichReleaseItemsViaBrowser(batch);
+      const patchMap = await enrichReleaseItemsViaBrowser(batch, () => {
+        if (generation === releaseReqSeq) tmdbUnavailable = true;
+      });
       if (generation !== releaseReqSeq) return;
       if (patchMap.size > 0) {
         const patch = (it: NewReleaseItem) => {
           const ep = patchMap.get(it.id);
           if (!ep) return it;
-          return {
-            ...it,
-            episodeTitle: ep.episodeTitle ?? it.episodeTitle,
-            episodeThumbnail: ep.episodeThumbnail ?? it.episodeThumbnail,
-            isEpisodeStill:
-              Boolean(ep.isEpisodeStill && ep.episodeThumbnail) || it.isEpisodeStill,
-            thumbnailSource: ep.thumbnailSource ?? it.thumbnailSource ?? null,
-          };
+          return applyEpisodeArt(it, ep);
         };
         const nextItems = mapped.aired.map(patch);
         const patches = { ...calendarPatches };
@@ -223,6 +220,7 @@
       loading = true;
     }
     errorMsg = null;
+    tmdbUnavailable = false;
     attemptedEnrichIds.clear();
     if (force) imageErrors = {};
 
@@ -395,6 +393,7 @@
         <EpisodeClock at={next.publishedAt}/>
       </button>
     {/if}
+    {#if tmdbUnavailable}<p role="status" class="mt-3 text-sm text-amber-200">TMDB episode images are unavailable. The server has no TMDB credentials configured.</p>{/if}
     {#if notice}<p role="alert" class="mt-3 text-sm text-amber-200">{notice}</p>{/if}
 
     <div class="tabs" role="group" aria-label="Release filters">
@@ -517,7 +516,7 @@
       <div class="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
         {#each filteredReleases as item, index (item.id)}
           {@const shield = $preferences.shield && !(item.anime && item.episodeNumber && progress[item.anime.id]?.watchedEpisodes.includes(item.episodeNumber))}
-          {@const thumbUrl = [shield && item.thumbnailSource !== 'series-art' ? null : item.episodeThumbnail, item.anime?.bannerImage, item.anime?.coverImage].find(src => src && !imageErrors[item.id + '::' + src])}
+          {@const thumbUrl = [shield && item.thumbnailSource !== 'series-art' ? null : (tmdbStill(item.episodeThumbnail) ?? item.episodeThumbnail), item.anime?.bannerImage, item.anime?.coverImage].find(src => src && !imageErrors[item.id + '::' + src])}
           {@const imgKey = thumbUrl ? `${item.id}::${thumbUrl}` : item.id}
           {@const isResolving = resolvingId === item.id}
           <article use:trackCard={item.id} style:--delay={(index % 6) * 45 + "ms"}
