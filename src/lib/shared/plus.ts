@@ -1,9 +1,10 @@
-export type Preferences = {theme:'blue'|'black'; lang:'en'|'si'; shield:boolean; region:string};
+import {isLanguage} from './languages.ts';
+export type Preferences = {theme:'blue'|'black'; lang:string; shield:boolean; region:string};
 export const defaults:Preferences={theme:'blue',lang:'en',shield:false,region:'LK'};
 export function parsePreferences(raw:string|null):Preferences{
   try{
     const p=JSON.parse(raw||'{}');
-    return {theme:p.theme==='black'?'black':'blue',lang:p.lang==='si'?'si':'en',shield:p.shield===true,
+    return {theme:p.theme==='black'?'black':'blue',lang:isLanguage(p.lang)?p.lang:'en',shield:p.shield===true,
       region:typeof p.region==='string' && /^[A-Z]{2}$/.test(p.region)?p.region:'LK'};
   }catch{return {...defaults}}
 }

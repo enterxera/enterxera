@@ -32,3 +32,8 @@ binding = "AI"
 name = "DISCOVERY_LIMIT"
 namespace_id = "4201"
 simple = { limit = 8, period = 60 }
+
+[[ratelimits]]
+name = "TRANSLATION_LIMIT"
+namespace_id = "4202"
+simple = { limit = 30, period = 60 }

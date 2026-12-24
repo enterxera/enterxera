@@ -307,3 +307,9 @@ html.amoled, .amoled body, .amoled main, .amoled footer, .amoled header, .amoled
 .amoled body>div>.pointer-events-none.fixed.inset-0,.amoled .pointer-events-none.fixed.inset-0.z-0{display:none}
 .amoled :is(input,select,details){background-color:#080808}
 html[lang=si] :is(button,h1,h2,h3,summary){letter-spacing:normal;line-height:1.5}
+
+html:not([lang="en"]) body { letter-spacing: normal; overflow-wrap: anywhere }
+html:not([lang="en"]) :is(button, label, summary, h1, h2, h3, h4, p, nav, span) { letter-spacing: normal; text-transform: none }
+html:is([lang="si"],[lang="ta"],[lang="hi"]) :is(button, label, summary, h1, h2, h3, h4, p) { line-height: 1.5 }
+html[dir="rtl"] .text-left { text-align: start }
+html[dir="rtl"] .text-right { text-align: end }

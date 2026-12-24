@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LanguagePicker from "./LanguagePicker.svelte";
   import {preferences} from '../preferences';
   const translated:Record<string,string>={home:'මුල් පිටුව',browse:'සොයන්න',calendar:'දින දසුන',releases:'නිකුතු',studios:'ස්ටුඩියෝ'};
   import {
@@ -154,6 +155,7 @@
 
     <!-- Zone 3: Global Search + Watchlist CTA + Google Auth -->
     <div class="flex items-center gap-1.5 shrink-0 sm:gap-2.5 lg:gap-3">
+      <LanguagePicker compact />
       <GlobalSearch {onSelectAnimeId} {onSearchCatalog} />
 
       <button

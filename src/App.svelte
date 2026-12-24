@@ -4,8 +4,8 @@
   import { ArrowRight, Building2, CalendarDays, Compass, Radio } from 'lucide-svelte';
   import AnimeCardShelf from './lib/components/AnimeCardShelf.svelte';
   import {onMount} from 'svelte';
-  import {initializePreferences,preferences} from './lib/preferences';
-  onMount(initializePreferences);
+  import {preferences} from './lib/preferences';
+
   import ViewerHub from './lib/components/ViewerHub.svelte';
   import SiteFooter from './lib/components/SiteFooter.svelte';
   import CatalogSection from './lib/components/CatalogSection.svelte';

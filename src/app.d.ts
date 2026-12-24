@@ -5,7 +5,9 @@ declare global {
   namespace App {
     interface Platform {
       env?: ApiEnv & {
+        TRANSLATION_LIMIT?: { limit(input: {key:string}): Promise<{success:boolean}> };
         AI?: {
+          run(model:string, input:{messages:{role:string;content:string}[];max_tokens:number;temperature:number}):Promise<{response?:string;choices?:{message:{content:string}}[]}>;
           run(model: string, input: {text: string[]}): Promise<{data?: number[][]; response?: number[][]}>;
         };
         DISCOVERY_LIMIT?: { limit(input: {key: string}): Promise<{success: boolean}> };

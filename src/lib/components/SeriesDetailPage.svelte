@@ -1808,11 +1808,11 @@
 
             {#if hasCustomRichSynopsis(detail.description)}
               <div class="mt-3 text-sm leading-[1.8] text-slate-200/85 sm:text-[15px]">
-                <RichSynopsis content={detail.description} />
+                <RichSynopsis publicCopy content={detail.description} />
               </div>
             {:else if detail.editorialSynopsis}
               <div class="mt-3.5 space-y-3.5 text-sm leading-[1.82] text-slate-200/90 sm:text-[15px]">
-                <RichSynopsis content={detail.editorialSynopsis.summary} />
+                <RichSynopsis publicCopy content={detail.editorialSynopsis.summary} />
                 {#if detail.editorialSynopsis.productionBrief}
                   <p>{detail.editorialSynopsis.productionBrief}</p>
                 {/if}
@@ -1855,14 +1855,14 @@
                   </button>
                   {#if showReferenceBlurb}
                     <div class="mt-2.5 rounded-xl border border-sky-300/10 bg-[#050C1E]/65 p-3.5 text-xs leading-relaxed text-slate-300/80">
-                      <RichSynopsis content={detail.description} />
+                      <RichSynopsis publicCopy content={detail.description} />
                     </div>
                   {/if}
                 </div>
               {/if}
             {:else}
               <div class="mt-3 text-sm leading-[1.8] text-slate-200/85 sm:text-[15px]">
-                <RichSynopsis content={detail.description} />
+                <RichSynopsis publicCopy content={detail.description} />
               </div>
             {/if}
 

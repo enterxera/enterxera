@@ -1,3 +1,4 @@
+import { localize } from './scripts/localize.mjs';
 import cloudflareAdapter from '@sveltejs/adapter-cloudflare';
 import nodeAdapter from '@sveltejs/adapter-node';
 import { sveltekit } from '@sveltejs/kit/vite';
@@ -45,7 +46,7 @@ export default defineConfig({
     patchSvelteKitFetcher(),
     sveltekit({
       adapter: isCloudflare ? cloudflareAdapter() : nodeAdapter(),
-      preprocess: vitePreprocess(),
+      preprocess: [localize, vitePreprocess()],
     }),
     tailwindcss(),
   ],

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import LanguagePicker from "./LanguagePicker.svelte";
   import type {AnimeSummary,WatchlistEntry} from '../../types/anilist';
   import {preferences} from '../preferences';
   import {authStore} from '../stores/authStore.svelte';
@@ -51,7 +52,7 @@
 <div class="tools">
   <details open>
     <summary>{si?'පෙනුම සහ පෞද්ගලිකත්වය':'Appearance & privacy'}</summary>
-    <label>Language · භාෂාව <select bind:value={$preferences.lang}><option value="en">English</option><option value="si">සිංහල</option></select></label>
+    <label>Language <LanguagePicker /></label>
     <label>{si?'වර්ණ':'Theme'}<select bind:value={$preferences.theme}><option value="blue">Midnight Blue</option><option value="black">AMOLED Black</option></select></label>
     <label>{si?'නොබැලූ කොටස්වල විස්තර සඟවන්න':'Spoiler shield'}<input type="checkbox" bind:checked={$preferences.shield}/></label>
     <p>Alt + H Home · Alt + R Releases · Alt + C Calendar · Alt + M My Anime</p>
@@ -79,7 +80,7 @@
     <summary>Anime Roulette</summary>
     <label>{si?'කැමති වර්ගය':'Mood'}<select bind:value={mood} onchange={()=>{pick=null;message=''}}>
       <option value="">Surprise me</option>
-      {#each [...new Set(pool.flatMap(w=>w.genres))].sort() as g}<option>{g}</option>{/each}
+      {#each [...new Set(pool.flatMap(w=>w.genres))].sort() as g}<option value={g}>{g}</option>{/each}
     </select></label>
     <button onclick={roll}>{si?'තෝරන්න':'Pick a series'}</button>
     {#if pick}<button onclick={()=>open(pick!.id)}>{pick.title} →</button>{:else}<small>{message}</small>{/if}

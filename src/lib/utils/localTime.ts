@@ -13,6 +13,7 @@ export function getBrowserTimeZone(): string {
 }
 
 export function getBrowserLocale(): string | undefined {
+  if (typeof document !== 'undefined' && document.documentElement.lang) return document.documentElement.lang;
   if (typeof navigator !== 'undefined' && navigator.language) {
     return navigator.language;
   }
@@ -101,7 +102,7 @@ export function formatLocalAirTime(unixSeconds: number): string {
 export function getLocalDayShort(unixSeconds: number): string {
   if (!Number.isFinite(unixSeconds)) return 'TBA';
   const timeZone = getBrowserTimeZone();
-  return new Intl.DateTimeFormat('en-US', {
+  return new Intl.DateTimeFormat(getBrowserLocale(), {
     timeZone,
     weekday: 'short',
   }).format(new Date(unixSeconds * 1000));

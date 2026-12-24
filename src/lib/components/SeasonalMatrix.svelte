@@ -24,7 +24,7 @@
   import { watchImg } from '../utils/imgAction';
   import {
     formatRelativeElapsed,
-    getBrowserLocale,
+
     getBrowserTimeZone,
     getBrowserTimeZoneInfo,
   } from '../utils/localTime';
@@ -58,7 +58,8 @@
 
   const tzInfo = getBrowserTimeZoneInfo();
   const timeZone = getBrowserTimeZone();
-  const locale = getBrowserLocale();
+  import {preferences} from '../preferences';
+  const locale = $derived($preferences.lang);
 
   const dateFormatter = new Intl.DateTimeFormat('en-CA', {
     timeZone, year: 'numeric', month: '2-digit', day: '2-digit'
@@ -113,8 +114,8 @@
 
   function formatDayShortLabel(unixSec: number): { weekday: string; dayNum: string; full: string } {
     const d = new Date(unixSec * 1000);
-    const weekday = new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short' }).format(d);
-    const dayNum = new Intl.DateTimeFormat('en-US', { timeZone, day: 'numeric' }).format(d);
+    const weekday = new Intl.DateTimeFormat(locale, { timeZone, weekday: 'short' }).format(d);
+    const dayNum = new Intl.DateTimeFormat(locale, { timeZone, day: 'numeric' }).format(d);
     const full = new Intl.DateTimeFormat(locale, {
       timeZone,
       weekday: 'long',

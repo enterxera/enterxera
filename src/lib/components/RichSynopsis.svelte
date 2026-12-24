@@ -1,5 +1,27 @@
 <script lang="ts">
-  let { content = '', class: className = '' }: { content?: string | null; class?: string } = $props();
+  import {uiText as synopsisText} from '../translation';
+  let { publicCopy = false, content = '', class: className = '' }: { publicCopy?:boolean; content?: string | null; class?: string } = $props();
+
+  // Translate public synopsis text only. Never parse translated text as markup.
+  const original = new WeakMap<Text,string>();
+  function localizeSynopsis(root:HTMLElement) {
+    if (!publicCopy) return;
+    const walker=root.ownerDocument.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node=walker.currentNode as Text;
+      if (node.parentElement?.closest('style,script,code,pre,[translate=no]')) continue;
+      if (!original.has(node)) original.set(node,node.data);
+      const next=$synopsisText(original.get(node)!,true);
+      if (node.data!==next) node.data=next;
+    }
+  }
+  let inlineRoot=$state<HTMLElement>();
+  $effect(()=>{
+    if (!publicCopy) return;
+    void inlineHtml;
+    if (inlineRoot) localizeSynopsis(inlineRoot);
+    if (iframeEl?.contentDocument?.body) localizeSynopsis(iframeEl.contentDocument.body);
+  });
 
   let iframeEl = $state<HTMLIFrameElement | null>(null);
   let iframeHeight = $state(600);
@@ -84,6 +106,7 @@
     try {
       const doc = iframe?.contentDocument;
       if (!doc || !doc.body) return;
+      localizeSynopsis(doc.body);
 
       const updateHeight = () => {
         const firstChildH = doc.body?.firstElementChild?.getBoundingClientRect().height || 0;
@@ -170,6 +193,7 @@
 {:else}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
+    bind:this={inlineRoot}
     class="ex-rich-synopsis {className}"
     onclick={handleContainerClick}
     onkeydown={handleContainerKeydown}

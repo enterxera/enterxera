@@ -1,4 +1,7 @@
 <script lang="ts">
+  import {onMount} from "svelte";
+  import {initializePreferences} from "../lib/preferences";
+  onMount(initializePreferences);
   import type { Snippet } from 'svelte';
   import { setRuntimeGoogleClientId } from '../lib/googleAuth';
   import { setRuntimeSnapshotConfig } from '../lib/anilistClient';

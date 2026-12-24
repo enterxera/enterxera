@@ -139,7 +139,7 @@
       {#if status}<p>{status}<button onclick={sync}>Retry</button></p>{/if}
       <select aria-label="My calendar date" class="my-3 w-full rounded-xl bg-slate-800 p-3" bind:value={chosenDay}>
         <option value="">All days</option>
-        {#each days as day}<option>{day}</option>{/each}
+        {#each days as day}<option value={day}>{day}</option>{/each}
       </select>
       {#each upcoming.filter(r=>!chosenDay||dayKey(r.publishedAt)===chosenDay) as item}
         <button class="line" onclick={()=>open(item.anime!.id)}><span>{item.animeTitle}<small>{new Date(item.publishedAt).toLocaleString()}</small></span><b>{item.episodeLabel}</b></button>
