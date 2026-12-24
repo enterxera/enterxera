@@ -707,6 +707,23 @@ export async function fetchScheduleFromBrowser(): Promise<AiringScheduleItem[]> 
   return setClientCached(cacheKey, items, 5 * 60 * 1000);
 }
 
+// Retry one transient GET, respecting provider backoff and the original deadline.
+async function readSchedule(url:string,options:RequestInit) {
+  let first:Response;
+  try {first=await fetch(url,options)}
+  catch(error){
+    if(options.signal?.aborted || !navigator.onLine)throw error;
+    await new Promise(resolve=>setTimeout(resolve,450));
+    return fetch(url,options);
+  }
+  if(![429,502,503,504].includes(first.status))return first;
+  const retry=first.headers.get('Retry-After');
+  const delay=retry ? (/^\d+$/.test(retry)?Number(retry)*1000:Date.parse(retry)-Date.now()) : 650;
+  if(!Number.isFinite(delay)||delay>2500||first.status===429&&!retry)return first;
+  await new Promise(resolve=>setTimeout(resolve,Math.max(250,delay)));
+  return fetch(url,options);
+}
+
 export async function fetchCalendarFromAnimeSchedule(
   airType: CalendarAirType = 'sub',
   forceRefresh = false
@@ -720,7 +737,7 @@ export async function fetchCalendarFromAnimeSchedule(
   const params = new URLSearchParams({ airType });
   if (forceRefresh) params.set('refresh', '1');
 
-  const res = await fetch(`/api/calendar?${params.toString()}`, {
+  const res = await readSchedule(`/api/calendar?${params.toString()}`, {
     signal: AbortSignal.timeout(18000),
     cache: forceRefresh ? 'no-store' : 'default',
     credentials: 'same-origin',
@@ -2148,7 +2165,7 @@ export async function fetchReleasesViaBrowser(
   }
 
   const requestOfficial = async (): Promise<NewReleasesResponse> => {
-    const res = await fetch(`/api/releases?${queryParams.toString()}`, {
+    const res = await readSchedule(`/api/releases?${queryParams.toString()}`, {
       cache: queryParams.get('refresh') === '1' ? 'no-store' : 'default',
       credentials: 'same-origin',
       headers: { Accept: 'application/json' },

@@ -1,6 +1,6 @@
-const CACHE_NAME = 'enterxera-pwa-v2';
+const CACHE_NAME = 'enterxera-pwa-v3';
 const APP_SHELL = [
-  '/',
+  '/offline.html',
   '/manifest.webmanifest',
   '/brand/enterxera.svg',
   '/brand/icon.svg',
@@ -10,7 +10,10 @@ const APP_SHELL = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).catch(() => {})
+    caches.open(CACHE_NAME).then(async cache => {
+      await cache.add('/offline.html');
+      await Promise.allSettled(APP_SHELL.slice(1).map(path => cache.add(path)));
+    })
   );
   self.skipWaiting();
 });
@@ -37,12 +40,12 @@ self.addEventListener('fetch', (event) => {
   // Network-first for HTML navigation, cache-first for static assets
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req).catch(() => caches.match('/'))
+      fetch(req).catch(async () => (await caches.match('/offline.html')) || new Response('Offline. Reconnect and reload.', {status:503}))
     );
     return;
   }
 
-  if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/_app/immutable/')) {
+  if (url.pathname.startsWith('/brand/') || url.pathname.startsWith('/assets/') || url.pathname.startsWith('/_app/immutable/')) {
     event.respondWith(
       caches.match(req).then((cached) => {
         if (cached) return cached;

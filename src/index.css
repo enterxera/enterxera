@@ -281,3 +281,23 @@
   :where(main,header,footer,aside,dialog) :is(button,a) { touch-action: manipulation; }
   main :is(h1,h2,h3) { overflow-wrap: anywhere; }
 }
+
+@media (prefers-reduced-motion:no-preference) {
+  main[data-view] > section, main[data-view] > div:not(.fixed) {
+    animation: view-enter .22s ease-out;
+  }
+  @keyframes view-enter { from { opacity:.55; translate:0 5px } }
+  .exe-shimmer, .exe-shimmer-soft { animation-duration:1.8s }
+}
+@media (max-width:767px) {
+  main { scroll-padding-bottom:calc(72px + env(safe-area-inset-bottom)) }
+  :where(main,footer) :is(a,button,input,select) { scroll-margin-bottom:85px }
+}
+@media (prefers-reduced-motion:reduce), (update:slow) {
+  .exe-shimmer,.exe-shimmer-soft,.animate-pulse,.animate-bounce { animation:none!important }
+  .gpu-layer { will-change:auto!important }
+}
+
+.light-effects :is(.exe-shimmer,.exe-shimmer-soft,.animate-pulse,.animate-bounce){animation:none!important}
+.light-effects :is(.gpu-layer,[class*="backdrop-blur"]){will-change:auto!important;backdrop-filter:none!important}
+.light-effects main[data-view]>:is(section,div){animation:none}

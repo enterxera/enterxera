@@ -6,7 +6,7 @@
   let statusCode = $derived(page.status || 404);
   let isNotFound = $derived(statusCode === 404);
   let headline = $derived(
-    isNotFound ? 'That page could not be found' : 'Something interrupted this request'
+    isNotFound ? 'This page is off the schedule' : 'Something interrupted this request'
   );
   let description = $derived(
     isNotFound

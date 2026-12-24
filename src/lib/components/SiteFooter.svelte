@@ -40,6 +40,7 @@
         <a href="/" onclick={e=>follow(e,'home')}><BrandLogo variant="showcase"/></a>
         <p>Find your next anime, track episodes and see what airs next.</p>
         <div class="actions">
+          <button onclick={()=>window.dispatchEvent(new Event('enterxera:dashboard'))}>My dashboard</button>
           <button class="saved" onclick={watchlist}><Bookmark size={16}/>Watchlist <b>{count}</b></button>
           <button onclick={()=>window.dispatchEvent(new Event('enterxera:open-alerts'))}><BellRing size={16}/>Airing alerts</button>
         </div>

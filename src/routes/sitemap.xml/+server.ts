@@ -77,9 +77,9 @@ export const GET: RequestHandler = async (event) => {
   };
 
   const [reviewedIds, catalogIds, clixIds] = await Promise.all([
-    listFrameVMaxReviewedMalIds(),
-    listCatalogMalIds(runtimeEnv, 300),
-    loadTopClixMalIds(event.fetch, 1500),
+    listFrameVMaxReviewedMalIds().catch(()=>[]),
+    listCatalogMalIds(runtimeEnv, 300).catch(()=>[]),
+    loadTopClixMalIds(event.fetch, 1500).catch(()=>[]),
   ]);
 
   const animeIds = [...reviewedIds, ...catalogIds, ...FEATURED_FALLBACK_IDS, ...clixIds];

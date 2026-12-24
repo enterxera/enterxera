@@ -1,4 +1,8 @@
 <script lang="ts">
+  import {dayKey,supplementSchedule} from '../shared/viewer';
+  import EpisodeClock from './EpisodeClock.svelte';
+  import type {AnimeScheduleCalendarItem} from '../../types/anilist';
+  import {fetchCalendarFromAnimeSchedule} from '../anilistClient';
   import { trackerBanner } from '../actions/trackerBanner';
   import { releaseTimeline, filterSchedule, trackerArtwork } from '../shared/releaseTimeline';
   import { untrack } from 'svelte';
@@ -73,7 +77,23 @@
 
   let notice = $state('');
   let pending = $state(false);
-  let timeline = $derived(releaseTimeline(releases, upcomingReleases, nowMs));
+  let calendarRows=$state<AnimeScheduleCalendarItem[]>([]);
+  let comparison=$state('Checking calendar');
+  let selectedDay=$state('');
+  let extra=$derived(supplementSchedule([...releases,...upcomingReleases],calendarRows,nowMs));
+  let timeline = $derived(releaseTimeline([...releases,...extra], upcomingReleases, nowMs));
+  let dates=$derived([...new Set(timeline.past.map(item=>dayKey(item.publishedAt)))]);
+  async function compareSchedule(seq:number,force:boolean){
+    try {
+      const data=await fetchCalendarFromAnimeSchedule('sub',force);
+      if(seq!==releaseReqSeq)return;
+      if(!Array.isArray(data.items))throw Error();
+      calendarRows=data.items;
+      comparison='Calendar checked';
+    } catch {
+      if(seq===releaseReqSeq)comparison=calendarRows.length?'Using saved calendar':'Calendar comparison unavailable';
+    }
+  }
   let partial = $state(false);
   let stale = $derived(!!updatedAt && nowMs - Date.parse(updatedAt) > 15 * 60000);
   let releaseReqSeq = 0;
@@ -173,6 +193,7 @@
     pending = true;
     enrichingMore = false;
     const reqSeq = ++releaseReqSeq;
+    void compareSchedule(reqSeq,force);
     if (!releases.length && !upcomingReleases.length) {
       loading = true;
     }
@@ -261,7 +282,7 @@
     matched: filterSchedule(timeline.past,'matched','ALL','',nowMs),
     upcoming: timeline.next
   });
-  let source = $derived(groups[activeFilter]);
+  let source = $derived(activeFilter==='all' && selectedDay ? timeline.past.filter(item=>dayKey(item.publishedAt)===selectedDay) : groups[activeFilter]);
   let availablePlatforms = $derived.by(() => {
     const sourceList = filterSchedule(source, 'all', 'ALL', searchFilter, nowMs);
     const counts = new Map<string, number>();
@@ -281,7 +302,7 @@
     const match = (items: NewReleaseItem[]) => filterSchedule(items, 'all', selectedPlatform, searchFilter, nowMs);
     return {all: match(groups.all), '24h': match(groups['24h']), matched: match(groups.matched), upcoming: match(groups.upcoming)};
   });
-  let filteredReleases = $derived(results[activeFilter]);
+  let filteredReleases = $derived(activeFilter==='all' && selectedDay ? filterSchedule(source,'all',selectedPlatform,searchFilter,nowMs) : results[activeFilter]);
   // The tracker follows the full broadcast timeline, independently of the grid.
   let spotlight = $derived(timeline.past[0]);
 
@@ -341,6 +362,13 @@
         <span class="text-sm text-slate-200">No aired episodes available yet.</span>
       {/if}
     </header>
+    {#if timeline.next[0]}
+      {@const next=timeline.next[0]}
+      <button class="up-next" onclick={()=>handleOpenItem(next)}>
+        <span>Up next · {next.animeTitle} {next.episodeLabel ?? ''}</span>
+        <EpisodeClock at={next.publishedAt}/>
+      </button>
+    {/if}
     {#if notice}<p role="alert" class="mt-3 text-sm text-amber-200">{notice}</p>{/if}
 
     <div class="tabs" role="group" aria-label="Release filters">
@@ -349,6 +377,7 @@
         <button type="button" style:--accent={tab.color} aria-pressed={activeFilter === tab.key}
           onclick={() => {
             activeFilter = tab.key;
+            selectedDay = '';
             notice = '';
           }}>
           <span class="tab-icon"><Icon size={19}/></span>
@@ -360,6 +389,16 @@
     {#if partial && !pending}
       <p class="mt-3 text-xs text-amber-200" role="status">Partial schedule. Some episodes may be missing. Refresh to retry.</p>
     {/if}
+    <div class="history-tools">
+      {#if activeFilter==='all'}
+        <select aria-label="Release history by local date" bind:value={selectedDay}>
+          <option value="">All dates</option>
+          {#each dates as date}<option value={date}>{date}</option>{/each}
+          {#if selectedDay && !dates.includes(selectedDay)}<option value={selectedDay}>{selectedDay}</option>{/if}
+        </select>
+      {/if}
+      <span>{comparison}{extra.length?' · '+extra.length+' additional broadcasts':''}</span>
+    </div>
     <div class="tools">
       <div>
         <h2 class="font-display text-lg font-bold">{current.label}</h2>
@@ -414,7 +453,7 @@
       <p class="mt-4 text-xs text-slate-300" aria-live="polite">{filteredReleases.length} of {source.length} episodes</p>
     {/if}
     <!-- Episode Cards Grid -->
-    {#if errorMsg && releases.length === 0 && upcomingReleases.length === 0}
+    {#if errorMsg && !timeline.past.length && !timeline.next.length}
       <div class="mt-6 flex flex-col items-start justify-between gap-4 rounded-2xl border border-rose-400/25 bg-[#121629]/80 p-5 sm:flex-row sm:items-center">
         <div>
           <p class="text-sm font-semibold text-rose-200">Unable to sync Official Episode Releases feed</p>
@@ -438,6 +477,7 @@
         <button
           type="button"
           onclick={() => {
+            selectedDay = '';
             if (!searchFilter && selectedPlatform === 'ALL') activeFilter = timeline.past.length ? 'all' : 'upcoming';
             selectedPlatform = 'ALL';
             searchFilter = '';
@@ -668,6 +708,12 @@
 </section>
 
 <style>
+  .up-next,.history-tools{display:flex;align-items:center;gap:12px;justify-content:space-between;flex-wrap:wrap;font-size:13px;color:#add4eb}
+  .up-next{width:100%;padding:14px 16px;margin-top:12px;background:#0e2542;border:1px solid #34567e;border-radius:16px;text-align:left}
+  .up-next span{flex:1;min-width:120px;overflow-wrap:anywhere}
+  .history-tools{margin:14px 0}
+  .history-tools select{background:#0b1c33;border:1px solid #334f70;border-radius:12px;padding:0 14px;color:white}
+
   .broadcast{position:relative;isolation:isolate;display:flex;align-items:end;justify-content:space-between;gap:28px;overflow:hidden;border-radius:28px;border:1px solid #81d7ff40;background:radial-gradient(ellipse at 80% 0,#17577d,transparent 66%),#07122a;padding:clamp(22px,4vw,58px);min-height:320px}
   .backdrop,.broadcast::before{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
   .backdrop{display:flex;justify-content:flex-end;align-items:center;z-index:-3}

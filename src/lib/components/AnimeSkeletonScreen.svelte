@@ -40,7 +40,7 @@
   let indices = $derived(Array.from({ length: itemCount }, (_, i) => i));
 </script>
 
-<div role="status" aria-busy="true" aria-label={label}>
+<div class="skeleton" role="status" aria-busy="true" aria-label={label}>
   <span class="sr-only">{label}</span>
 
   {#if variant === 'hero'}
@@ -306,3 +306,10 @@
     </div>
   {/if}
 </div>
+
+<style>
+  @media(prefers-reduced-motion:no-preference){
+    .skeleton{animation:skeleton-in .18s ease-out}
+    @keyframes skeleton-in{from{opacity:.3}}
+  }
+</style>

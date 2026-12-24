@@ -1071,6 +1071,16 @@
     }
   }
 
+  function dragTabs(node:HTMLElement) {
+    const events=new AbortController();
+    const options={signal:events.signal};
+    node.addEventListener('mousedown',handleTabsMouseDown,options);
+    node.addEventListener('mousemove',handleTabsMouseMove,options);
+    node.addEventListener('mouseup',handleTabsMouseUp,options);
+    node.addEventListener('mouseleave',handleTabsMouseUp,options);
+    return {destroy:()=>events.abort()};
+  }
+
   function handleTabsMouseDown(e: MouseEvent) {
     if (!tabsContainer || e.button !== 0) return;
     isDraggingTabs = true;
@@ -1744,10 +1754,7 @@
           aria-label="Series sections"
           onscroll={updateTabsScrollState}
           onwheel={handleTabsWheel}
-          onmousedown={handleTabsMouseDown}
-          onmousemove={handleTabsMouseMove}
-          onmouseup={handleTabsMouseUp}
-          onmouseleave={handleTabsMouseUp}
+          use:dragTabs
           class="no-scrollbar flex w-full items-center gap-6 overflow-x-auto py-0.5 select-none sm:gap-7 lg:gap-8 cursor-grab active:cursor-grabbing"
         >
           {#each sectionNavTabs as tab (tab.id)}

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import {loadClixIndex} from '../clixIndex';
+  import {normalizeTitle,closeTitle} from '../shared/viewer';
   import { tick } from 'svelte';
   import { Film, Loader2, Search, Star, Tv, X } from 'lucide-svelte';
   import { fly } from 'svelte/transition';
@@ -73,7 +75,7 @@
 
       try {
         const res = await fetch(`/api/search?q=${encodeURIComponent(trimmed)}`, {
-          signal: controller.signal,
+          signal: AbortSignal.any([controller.signal,AbortSignal.timeout(7000)]),
         });
         if (res.ok) {
           const data = (await res.json()) as GlobalSearchResponse;
@@ -98,6 +100,21 @@
       }
 
       if (controller.signal.aborted) return;
+      if (!resolvedItems.length && trimmed.length>=4 && trimmed.length<90) {
+        const index=await loadClixIndex();
+        const key=normalizeTitle(trimmed);
+        if(controller.signal.aborted) return;
+        if(index && key.length>=4){
+          const matches=Object.values(index.n).filter(row=>row && [row[1],row[2]].some(title=>
+            title && Math.abs(title.length-trimmed.length)<12 && closeTitle(key,normalizeTitle(title))));
+          const corrected=matches.sort((a,b)=>b[8]-a[8])[0];
+          if(corrected){
+            const name=corrected[1]||corrected[2];
+            if(name!==trimmed) resolvedItems=await searchMalSuggestionsFromBrowser(name,controller.signal);
+          }
+        }
+      }
+      if(controller.signal.aborted)return;
       suggestions = resolvedItems;
       activeIndex = resolvedItems.length > 0 ? 0 : -1;
     } catch (err) {
@@ -113,6 +130,7 @@
 
   $effect(() => {
     const current = query;
+    activeAbort?.abort();
     clearTimeout(debounceTimer);
     if (current.trim().length < 2) {
       activeAbort?.abort();

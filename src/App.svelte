@@ -3,6 +3,7 @@
   import { tick, untrack } from 'svelte';
   import { ArrowRight, Building2, CalendarDays, Compass, Radio } from 'lucide-svelte';
   import AnimeCardShelf from './lib/components/AnimeCardShelf.svelte';
+  import ViewerHub from './lib/components/ViewerHub.svelte';
   import SiteFooter from './lib/components/SiteFooter.svelte';
   import CatalogSection from './lib/components/CatalogSection.svelte';
   import CharacterDetailPage from './lib/components/CharacterDetailPage.svelte';
@@ -84,6 +85,12 @@
     'contact',
   ];
 
+  $effect(()=>{
+    const profile=navigator as Navigator & {deviceMemory?:number;connection?:{saveData?:boolean}};
+    const lite=profile.connection?.saveData || (profile.deviceMemory??8)<=4 || (profile.hardwareConcurrency||8)<=4;
+    document.documentElement.classList.toggle('light-effects',lite);
+    return ()=>document.documentElement.classList.remove('light-effects');
+  });
   let activeView = $state<AppView>(untrack(() => initialView));
   let trending = $state<AnimeSummary[]>([]);
   let simulcasts = $state<AnimeSummary[]>([]);
@@ -209,7 +216,7 @@
         : null;
     }
     syncUrl(activeView, id, null);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
   }
 
   function openCharacterDetail(characterId: number) {
@@ -220,7 +227,7 @@
       activeCharacterSeo = null;
     }
     syncUrl(activeView, null, characterId);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
   }
 
   function handleDetailLoaded(detail: AnimeDetail) {
@@ -287,12 +294,12 @@
     if (sectionId) {
       const target = document.getElementById(sectionId);
       if (target) {
-        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        target.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' });
         return;
       }
     }
     if (viewChanged || !sectionId) {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
     }
   }
 
@@ -730,7 +737,7 @@
       onSearchCatalog={jumpToSearch}
     />
 
-    <main class="flex-1">
+    <main class="flex-1" data-view={activeView}>
       {#if apiError}
         <div class="mt-20 flex flex-wrap items-center justify-center gap-3 bg-[#0B1730] px-4 py-2.5 text-center text-xs text-white md:mt-16 md:px-6">
           <span>Connection error: {apiError}</span>
@@ -941,6 +948,9 @@
       {/if}
     </main>
 
+    <ViewerHub view={activeView} entries={watchlist} progress={episodeProgressMap}
+      {trending} seasonal={simulcasts} navigate={navigateToView} select={openAnimeDetail}
+      load={loadHomeLiveData} library={()=>{watchlistFilter='All';watchlistOpen=true}}/>
     <SiteFooter
       navigate={navigateToView}
       genre={jumpToGenre}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import {episodeState} from '../shared/viewer';
   import AiCaptain from './AiCaptain.svelte';
   import ScrollRail from './ScrollRail.svelte';
   import type { AnimeSummary, EpisodeWatchProgressEntry, WatchlistEntry } from '../../types/anilist';
@@ -16,7 +17,7 @@
   let local = $state(false);
   let pool = $derived([...new Map(works.map(w=>[w.id,w])).values()]);
   let saved = $derived(new Map(watchlist.map(w=>[w.id,w])));
-  let ongoing = $derived(watchlist.filter(w=>w.status==='Watching').sort((a,b)=>
+  let ongoing = $derived(watchlist.filter(w=>w.status==='Watching' && episodeState(progress[w.id]).next!==null).sort((a,b)=>
     (progress[b.id]?.updatedAt ?? b.addedAt).localeCompare(progress[a.id]?.updatedAt ?? a.addedAt)));
   let taste = $derived.by(()=>{
     const weights = new Map<string,number>();
@@ -27,9 +28,11 @@
     }
     return weights;
   });
+  let personal=$state(false);
+  let favorites=$derived([...taste].sort((a,b)=>b[1]-a[1]).slice(0,3).map(([name])=>name));
   let picks = $derived.by(()=>{
     const keywords = submitted.toLowerCase().split(/\s+/).filter(Boolean);
-    return pool.filter(w=>submitted || !saved.has(w.id)).map(w=>{
+    return pool.filter(w=>(submitted && !personal) || (!saved.has(w.id) && !progress[w.id]?.watchedEpisodes.length)).map(w=>{
       const info = [w.title,w.romajiTitle,...w.genres,w.description].join(' ').toLowerCase();
       const score = submitted
         ? keywords.filter(k=>info.includes(k)).length*2 + genres.reduce((n,g,i)=>n+(w.genres.includes(g)?4-i:0),0)
@@ -37,8 +40,9 @@
       return {w,score};
     }).filter(x=>!submitted || x.score>0).sort((a,b)=>b.score-a.score).slice(0,10);
   });
-  async function discover(value:string) {
+  async function discover(value:string, byHistory=false) {
     if (busy || !value.trim()) return;
+    personal=byHistory;
     query = value.trim();
     busy = true;
     genres = [];
@@ -67,8 +71,8 @@
         <button class="resume" onclick={()=>open(item.id)}>
           {#if item.coverImage}<img loading="lazy" src={item.coverImage} alt="" />{/if}
           <span><strong class="line-clamp-2">{item.title}</strong>
-            <small>{p?.watchedEpisodes.length ?? 0}{p?.totalEpisodes ? ' / '+p.totalEpisodes : ''} episodes watched</small>
-            {#if p?.totalEpisodes}<progress value={p.watchedEpisodes.length} max={p.totalEpisodes} aria-label={item.title}></progress>{/if}
+            <small>{episodeState(p).watched}{p?.totalEpisodes ? ' / '+p.totalEpisodes : ''} watched · Next EP {episodeState(p).next}</small>
+            {#if p?.totalEpisodes}<progress value={episodeState(p).watched} max={p.totalEpisodes} aria-label={item.title}></progress>{/if}
           </span>
         </button>
       {/each}
@@ -89,12 +93,15 @@
         <button aria-label="Find anime" disabled={busy || !query.trim()}><ArrowRight/></button>
       </form>
       <div class="flex flex-wrap gap-2">
+        {#if favorites.length}
+          <button disabled={busy} onclick={()=>discover(favorites.join(', '),true)}>Recommend from my genres</button>
+        {/if}
         {#each ['Cozy comedy','Dark fantasy','Space adventure'] as mood}
           <button disabled={busy} onclick={()=>discover(mood)}>{mood}</button>
         {/each}
         {#if submitted}<button disabled={busy} onclick={()=>{submitted='';query='';genres=[]}}>Clear ×</button>{/if}
       </div>
-      <small>Cloudflare Workers AI receives your search text. Matches come from this page.</small>
+      <small>Cloudflare Workers AI receives your search text. For personal picks, only your top genres are sent. Matches come from this page.</small>
       <div aria-live="polite">
         {#if busy}Finding matches…
         {:else}

@@ -74,6 +74,7 @@
       <button class="close" aria-label="Close account" onclick={()=>dialog.close()}><X size={18}/></button>
     </header>
     <div class="content">
+      <button class="row" onclick={()=>go(()=>window.dispatchEvent(new Event('enterxera:dashboard')))}><Bookmark size={18}/>My dashboard<ChevronRight size={16}/></button>
       <button class="library" onclick={()=>go(()=>onOpenWatchlist())}>
         <Bookmark size={17}/> My watchlist <span>{entries.length} titles</span><ChevronRight size={16}/>
       </button>

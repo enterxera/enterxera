@@ -57,7 +57,7 @@
 
 </script>
 
-<div class="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-4 max-w-[calc(100vw-2rem)] z-50 flex flex-col items-end gap-2">
+<div class="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] md:bottom-[calc(1rem+env(safe-area-inset-bottom))] right-4 max-w-[calc(100vw-2rem)] z-50 flex flex-col items-end gap-2">
   <AiringAlerts />
 
   {#if showInstallBanner}
