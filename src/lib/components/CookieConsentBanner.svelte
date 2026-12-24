@@ -1,267 +1,164 @@
 <script lang="ts">
-  import {
-    Check,
-    ChevronDown,
-    Cookie,
-    ExternalLink,
-    Lock,
-    Settings2,
-    ShieldCheck,
-    X,
-  } from 'lucide-svelte';
   import { onMount } from 'svelte';
-  import { fade, fly } from 'svelte/transition';
+  import { ShieldCheck, X, Settings2 } from 'lucide-svelte';
+  import { consentKey, readConsent, type Consent } from '../shared/consent';
+  import { lockBodyScroll } from '../actions/portal';
 
-  interface Props {
-    onNavigatePrivacy?: () => void;
+  let { onNavigatePrivacy }: { onNavigatePrivacy?: () => void } = $props();
+  let saved = $state<Consent | null>(null);
+  let visible = $state(false);
+  let editing = $state(false);
+  let analytics = $state(false);
+  let marketing = $state(false);
+  let warning = $state(false);
+  let dialog: HTMLDialogElement;
+  let timer: ReturnType<typeof setTimeout>;
+
+  function customize() {
+    clearTimeout(timer);
+    analytics = saved?.analytics ?? false;
+    marketing = saved?.marketing ?? false;
+    editing = true;
+    if (!dialog.open) dialog.showModal();
   }
 
-  let { onNavigatePrivacy }: Props = $props();
-
-  const CONSENT_STORAGE_KEY = 'enterxera_cookie_consent_v1';
-
-  interface CookiePreferences {
-    essential: boolean;
-    analytics: boolean;
-    marketing: boolean;
-    consentGiven: boolean;
-    timestamp: number;
+  function dismiss() {
+    if (dialog.open) dialog.close();
+    editing = false;
+    visible = !saved;
   }
 
-  let isVisible = $state(false);
-  let showCustomizeModal = $state(false);
-
-  // Preference checkboxes
-  let prefAnalytics = $state(true);
-  let prefMarketing = $state(true);
-
-  onMount(() => {
+  function save(allowAnalytics:boolean, allowMarketing:boolean) {
+    saved = { essential:true, consentGiven:true, analytics:allowAnalytics,
+      marketing:allowMarketing, timestamp:Date.now() };
+    warning = false;
     try {
-      const stored = localStorage.getItem(CONSENT_STORAGE_KEY);
-      if (!stored) {
-        // Subtle delay for top-site polished entrance
-        const timer = setTimeout(() => {
-          isVisible = true;
-        }, 750);
-        return () => clearTimeout(timer);
-      } else {
-        const parsed: CookiePreferences = JSON.parse(stored);
-        prefAnalytics = parsed.analytics ?? true;
-        prefMarketing = parsed.marketing ?? true;
-      }
+      localStorage.setItem(consentKey, JSON.stringify(saved));
     } catch {
-      isVisible = true;
+      warning = true;
     }
+    dismiss();
+    window.dispatchEvent(new CustomEvent('enterxera:consent-changed', {detail:{...saved}}));
+  }
 
-    const handleReopen = () => {
-      isVisible = true;
-      showCustomizeModal = true;
-    };
-
-    window.addEventListener('open-cookie-preferences', handleReopen);
-    return () => window.removeEventListener('open-cookie-preferences', handleReopen);
+  $effect(()=>{
+    if (editing) return lockBodyScroll();
   });
 
-  function saveConsent(analytics: boolean, marketing: boolean) {
-    const consentPayload: CookiePreferences = {
-      essential: true,
-      analytics,
-      marketing,
-      consentGiven: true,
-      timestamp: Date.now(),
-    };
-
-    try {
-      localStorage.setItem(CONSENT_STORAGE_KEY, JSON.stringify(consentPayload));
-    } catch {
-      // Ignore storage quota errors
+  onMount(()=>{
+    saved = readConsent();
+    if (!saved) timer = setTimeout(()=>visible = true, 600);
+    function sync(event:StorageEvent) {
+      if (event.storageArea !== localStorage || (event.key !== null && event.key !== consentKey)) return;
+      clearTimeout(timer);
+      saved = readConsent();
+      warning = false;
+      dismiss();
+      window.dispatchEvent(new CustomEvent('enterxera:consent-changed', {detail:saved ? {...saved} : null}));
     }
-
-    isVisible = false;
-    showCustomizeModal = false;
-  }
-
-  function handleAcceptAll() {
-    prefAnalytics = true;
-    prefMarketing = true;
-    saveConsent(true, true);
-  }
-
-  function handleRejectNonEssential() {
-    prefAnalytics = false;
-    prefMarketing = false;
-    saveConsent(false, false);
-  }
-
-  function handleSaveCustom() {
-    saveConsent(prefAnalytics, prefMarketing);
-  }
+    window.addEventListener('storage',sync);
+    window.addEventListener('open-cookie-preferences',customize);
+    return ()=>{
+      clearTimeout(timer);
+      window.removeEventListener('storage',sync);
+      window.removeEventListener('open-cookie-preferences',customize);
+    };
+  });
 </script>
 
-{#if isVisible}
-  <!-- Floating Crunchyroll-Style Dark Glassmorphic Consent Dock -->
-  <aside
-    aria-label="Cookie & Privacy Consent"
-    transition:fly={{ y: 40, duration: 250 }}
-    class="fixed inset-x-3 bottom-3 z-50 mx-auto max-w-4xl rounded-3xl border border-sky-400/25 bg-[#060F24]/96 p-4 shadow-[0_20px_60px_rgba(2,8,25,0.92)] backdrop-blur-2xl sm:bottom-5 sm:inset-x-5 sm:p-5"
-  >
-    {#if !showCustomizeModal}
-      <!-- Standard Crunchyroll-style banner lockup -->
-      <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-        <div class="flex items-start gap-3.5 min-w-0">
-          <div class="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#2563EB]/25 to-[#06B6D4]/25 ring-1 ring-sky-400/30">
-            <Cookie class="h-5 w-5 text-[#38BDF8]" />
-          </div>
-
-          <div class="min-w-0 text-xs text-slate-300/85">
-            <div class="flex flex-wrap items-center gap-2">
-              <span class="font-display text-sm font-bold tracking-tight text-white sm:text-base">
-                We Value Your Privacy &amp; Anime Experience
-              </span>
-              <span class="inline-flex items-center gap-1 rounded-md border border-emerald-400/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-300 uppercase">
-                <ShieldCheck class="h-3 w-3" />
-                <span>GDPR &amp; AdSense Compliant</span>
-              </span>
-            </div>
-            <p class="mt-1 leading-relaxed text-slate-300/75">
-              EnterXEra Anime uses cookies and local storage to save your watchlists, secure account sign-in, analyze site performance, and serve relevant legal broadcast info and advertising partners (including Google AdSense).
-              {#if onNavigatePrivacy}
-                <button
-                  type="button"
-                  onclick={onNavigatePrivacy}
-                  class="font-semibold text-[#38BDF8] underline underline-offset-2 hover:text-white"
-                >
-                  Read our Privacy &amp; Cookie Policy
-                </button>
-              {:else}
-                <a
-                  href="/privacy"
-                  class="font-semibold text-[#38BDF8] underline underline-offset-2 hover:text-white"
-                >
-                  Read our Privacy &amp; Cookie Policy
-                </a>
-              {/if}
-            </p>
-          </div>
-        </div>
-
-        <!-- Action Buttons -->
-        <div class="flex flex-wrap items-center gap-2.5 sm:shrink-0 lg:flex-nowrap">
-          <button
-            type="button"
-            onclick={() => (showCustomizeModal = true)}
-            class="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-sky-300/20 bg-[#0D1E42] px-3.5 py-2 text-xs font-semibold text-slate-200 transition-colors hover:border-cyan-300/40 hover:bg-[#163066] hover:text-white sm:flex-initial whitespace-nowrap"
-          >
-            <Settings2 class="h-3.5 w-3.5 text-[#38BDF8]" />
-            <span>Customize</span>
-          </button>
-
-          <button
-            type="button"
-            onclick={handleRejectNonEssential}
-            class="inline-flex min-h-[42px] flex-1 items-center justify-center rounded-xl border border-sky-300/20 bg-[#0D1E42] px-3.5 py-2 text-xs font-semibold text-slate-200 transition-colors hover:border-cyan-300/40 hover:bg-[#163066] hover:text-white sm:flex-initial whitespace-nowrap"
-          >
-            <span>Essential Only</span>
-          </button>
-
-          <button
-            type="button"
-            onclick={handleAcceptAll}
-            class="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] px-5 py-2 text-xs font-bold tracking-wide text-white uppercase shadow-[0_8px_24px_rgba(14,165,233,0.35)] transition-transform duration-150 hover:brightness-110 active:scale-[0.98] sm:w-auto whitespace-nowrap"
-          >
-            <Check class="h-4 w-4" />
-            <span>Accept All</span>
-          </button>
-        </div>
-      </div>
-    {:else}
-      <!-- Expanded Customization Mode -->
-      <div transition:fade={{ duration: 150 }} class="space-y-4">
-        <div class="flex items-center justify-between border-b border-sky-300/15 pb-3">
-          <div class="flex items-center gap-2">
-            <Settings2 class="h-4 w-4 text-[#38BDF8]" />
-            <h3 class="font-display text-sm font-bold text-white sm:text-base">
-              Customize Cookie &amp; Privacy Preferences
-            </h3>
-          </div>
-          <button
-            type="button"
-            onclick={() => (showCustomizeModal = false)}
-            aria-label="Back to summary"
-            class="rounded-lg p-1 text-slate-400 hover:text-white"
-          >
-            <X class="h-4 w-4" />
-          </button>
-        </div>
-
-        <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <!-- Strictly Necessary (Always On) -->
-          <div class="rounded-2xl border border-sky-300/20 bg-[#0A1736] p-3.5">
-            <div class="flex items-center justify-between">
-              <span class="font-display text-xs font-bold text-white">Strictly Necessary</span>
-              <span class="inline-flex items-center gap-1 rounded bg-sky-500/20 px-2 py-0.5 font-mono text-[10px] font-bold text-[#38BDF8] uppercase">
-                <Lock class="h-2.5 w-2.5" />
-                <span>Required</span>
-              </span>
-            </div>
-            <p class="mt-2 text-[11px] leading-relaxed text-slate-300/75">
-              Essential for watchlists, session persistence, language settings, and core security functions.
-            </p>
-          </div>
-
-          <!-- Analytics & Performance -->
-          <label class="cursor-pointer rounded-2xl border border-sky-300/20 bg-[#0A1736] p-3.5 transition-colors hover:border-cyan-300/40">
-            <div class="flex items-center justify-between">
-              <span class="font-display text-xs font-bold text-white">Analytics &amp; Experience</span>
-              <input
-                type="checkbox"
-                bind:checked={prefAnalytics}
-                class="h-4 w-4 rounded border-sky-400/30 bg-[#040814] text-[#0284C7] focus:ring-0 focus:ring-offset-0"
-              />
-            </div>
-            <p class="mt-2 text-[11px] leading-relaxed text-slate-300/75">
-              Helps us measure page loads, improve streaming guide reliability, and fix technical glitches.
-            </p>
-          </label>
-
-          <!-- Advertising & Google AdSense -->
-          <label class="cursor-pointer rounded-2xl border border-sky-300/20 bg-[#0A1736] p-3.5 transition-colors hover:border-cyan-300/40">
-            <div class="flex items-center justify-between">
-              <span class="font-display text-xs font-bold text-white">Advertising &amp; AdSense</span>
-              <input
-                type="checkbox"
-                bind:checked={prefMarketing}
-                class="h-4 w-4 rounded border-sky-400/30 bg-[#040814] text-[#0284C7] focus:ring-0 focus:ring-offset-0"
-              />
-            </div>
-            <p class="mt-2 text-[11px] leading-relaxed text-slate-300/75">
-              Allows verified advertising networks (Google AdSense) to display non-intrusive, relevant advertisements.
-            </p>
-          </label>
-        </div>
-
-        <div class="flex flex-wrap items-center justify-between gap-3 border-t border-sky-300/15 pt-3">
-          <div class="text-[11px] text-slate-400">
-            You can change your preferences at any time from the site footer.
-          </div>
-          <div class="flex items-center gap-2.5">
-            <button
-              type="button"
-              onclick={() => (showCustomizeModal = false)}
-              class="rounded-xl border border-sky-300/20 bg-[#0D1E42] px-3.5 py-2 text-xs font-semibold text-slate-300 hover:text-white"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              onclick={handleSaveCustom}
-              class="rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] px-5 py-2 text-xs font-bold text-white shadow hover:brightness-110"
-            >
-              Save Preferences
-            </button>
-          </div>
-        </div>
-      </div>
-    {/if}
+{#if visible && !editing}
+  <aside aria-label="Cookie preferences">
+    <div>
+      <h2><ShieldCheck size={22}/> Your privacy choices</h2>
+      <p>We use browser storage for your watchlist and settings. Optional analytics and marketing are off until you allow them.
+        <a href="/privacy" onclick={e=>{
+          if (onNavigatePrivacy && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
+            e.preventDefault();
+            onNavigatePrivacy();
+          }
+        }}>Privacy policy</a>
+      </p>
+    </div>
+    <div class="actions">
+      <button class="settings" onclick={customize}><Settings2 size={16}/>Customize</button>
+      <button onclick={()=>save(false,false)}>Reject all</button>
+      <button onclick={()=>save(true,true)}>Accept all</button>
+    </div>
   </aside>
 {/if}
+
+<dialog bind:this={dialog} aria-labelledby="cookie-title" oncancel={dismiss}>
+  <div class="sheet">
+    <header>
+      <h2 id="cookie-title"><ShieldCheck size={22}/> Cookie preferences</h2>
+      <button class="close" aria-label="Cancel changes" onclick={dismiss}><X size={18}/></button>
+    </header>
+    <p>Change these settings anytime from Cookie Preferences in the footer.</p>
+    <div class="row">
+      <div><strong>Essential</strong><p>Sign-in, saved lists and privacy choices.</p></div>
+      <small>Always on</small>
+    </div>
+    <label class="row">
+      <span><strong>Analytics</strong><span class="note">Allow usage and performance measurement.</span></span>
+      <input type="checkbox" role="switch" aria-label="Analytics" bind:checked={analytics}/>
+    </label>
+    <label class="row">
+      <span><strong>Marketing</strong><span class="note">Allow personalized advertising.</span></span>
+      <input type="checkbox" role="switch" aria-label="Marketing" bind:checked={marketing}/>
+    </label>
+    <div class="choices">
+      <button onclick={()=>save(false,false)}>Reject all</button>
+      <button onclick={()=>save(true,true)}>Accept all</button>
+      <button class="primary" onclick={()=>save(analytics,marketing)}>Save preferences</button>
+    </div>
+  </div>
+</dialog>
+{#if warning}
+  <aside role="status">
+    <p>Browser storage is unavailable. Your choice applies to this page only.</p>
+    <button onclick={()=>warning=false}>Dismiss</button>
+  </aside>
+{/if}
+
+<style>
+  aside,dialog{color:#f4f9ff;background:radial-gradient(ellipse at top left,#11365b,transparent 70%),#08152b;border:1px solid #365779;border-radius:22px;box-shadow:0 18px 60px #0009;font-size:14px}
+  aside{position:fixed;z-index:65;inset:auto 0 calc(14px + env(safe-area-inset-bottom));width:min(920px,calc(100% - 24px));margin:auto;padding:20px;display:flex;align-items:center;gap:20px;max-height:80dvh;overflow:auto;overscroll-behavior:contain}
+  h2,button,header,.row{display:flex;align-items:center;gap:10px}
+  h2{font-weight:750;font-size:17px;line-height:1.25}
+  h2 :global(svg){color:#69dcff;flex:none}
+  p,.note{display:block;font-size:13px;line-height:1.55;color:#bed0e6;margin-top:5px}
+  a,small{color:#83e5ff;font-weight:650}
+  a{text-decoration:underline;text-underline-offset:3px}
+  .actions,.choices{display:grid;gap:8px;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .actions{min-width:244px}
+  button{cursor:pointer;justify-content:center;min-height:44px;background:#122c4b;color:white;border:1px solid #42648a;border-radius:12px;font-weight:650;font-size:13px;padding:8px}
+  .settings,.primary{grid-column:1/-1}
+  .settings{color:#abdeff;border-color:transparent;background:transparent}
+  .primary{background:linear-gradient(110deg,#175ac6,#026993);border-color:#3aa8ff}
+  button:hover{border-color:#75dfff;background:#1a4169}
+  :is(button,input,a):focus-visible{outline:2px solid #66e5ff;outline-offset:2px}
+  dialog{position:fixed;inset:0;margin:auto;width:min(460px,calc(100% - 24px));max-height:90dvh;overscroll-behavior:contain;padding:0}
+  dialog::backdrop{background:#01091bcc}
+  .sheet{padding:22px}
+  header,.row{justify-content:space-between}
+  .close{width:44px;flex:none}
+  .row{padding:16px 0;border-bottom:1px solid #304462}
+  small{white-space:nowrap}
+  label,input{cursor:pointer}
+  input{appearance:none;width:46px;height:26px;flex:none;background:#344960;border:1px solid #64809f;border-radius:20px;padding:3px}
+  input:checked{background:#067da3;border-color:#67dbff}
+  input::before{content:'';display:block;width:18px;height:18px;background:white;border-radius:50%}
+  input:checked::before{transform:translateX(20px)}
+  .choices{margin-top:18px}
+  @media(max-width:720px){
+    aside{display:grid;padding:16px;gap:10px}
+    .actions{min-width:0}
+    .sheet{padding:16px 16px calc(16px + env(safe-area-inset-bottom))}
+    dialog{inset:auto 0 0;width:100%;max-width:none;border-radius:22px 22px 0 0}
+  }
+  @media(prefers-reduced-motion:no-preference){
+    aside,dialog[open]{animation:enter .25s ease-out}
+    input::before{transition:transform .18s}
+    @keyframes enter{from{opacity:0;transform:translateY(14px)}}
+  }
+</style>

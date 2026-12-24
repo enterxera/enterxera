@@ -56,7 +56,6 @@ import {
 import { resolveWatchOrder } from './shared/watchOrder';
 import {
   buildAnimeSnapshot,
-  buildPublicSnapshotUrl,
   mergeAnimeSnapshots,
   sanitizeSnapshotPayload,
   shouldCheckSnapshotFreshness,
@@ -2383,11 +2382,20 @@ function seedClientCachesFromSnapshot(snapshot: AnimePageSnapshot): void {
   }
 }
 
+const pendingAnimeSnapshots = new Map<number, Promise<AnimePageSnapshot | null>>();
+
 export async function fetchAnimeSnapshotFromBrowser(
   malId: number
 ): Promise<AnimePageSnapshot | null> {
-  if (!Number.isInteger(malId) || malId <= 0) return null;
+  if (!Number.isInteger(malId) || malId <= 0 || malId > 10_000_000) return null;
+  const pending = pendingAnimeSnapshots.get(malId);
+  if (pending) return pending;
+  const request = readBrowserAnimeSnapshot(malId).finally(() => pendingAnimeSnapshots.delete(malId));
+  pendingAnimeSnapshots.set(malId, request);
+  return request;
+}
 
+async function readBrowserAnimeSnapshot(malId: number): Promise<AnimePageSnapshot | null> {
   const memKey = `browser_snapshot_mal_v1:${malId}`;
   const memHit = getClientCached<AnimePageSnapshot>(memKey);
   if (memHit) return memHit;
@@ -2397,17 +2405,16 @@ export async function fetchAnimeSnapshotFromBrowser(
     7 * 24 * 60 * 60 * 1000
   );
 
-  const cfg = await getRuntimeSnapshotConfig();
-  const publicUrl = buildPublicSnapshotUrl(cfg, malId);
-  const fetchUrl = publicUrl || `/api/snapshots/${malId}`;
+  const fetchUrl = `/api/snapshots/${malId}?optional=1`;
 
   let remoteSnap: AnimePageSnapshot | null = null;
   try {
     const res = await fetch(fetchUrl, {
       signal: AbortSignal.timeout(getAdaptiveTimeoutMs(5000)),
     });
-    if (res.ok) {
+    if (res.ok && res.status !== 204) {
       remoteSnap = sanitizeSnapshotPayload(await res.json());
+      if (remoteSnap?.malId !== malId) remoteSnap = null;
     }
   } catch {
     remoteSnap = null;

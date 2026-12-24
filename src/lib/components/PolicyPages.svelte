@@ -1124,7 +1124,7 @@
                 06. Cookies, Advertising &amp; Opt-Out Choices
               </h2>
               <p class="mt-3">
-                EnterXEra Anime relies on browser <span class="font-mono text-slate-300">localStorage</span> rather than invasive first-party tracking cookies. Where third-party advertising partners (such as Google AdSense) are enabled, vendors may use cookies to serve relevant ads based on prior visits. You may opt out of personalized advertising at any time via Google Ads Settings (<a href="https://adssettings.google.com" target="_blank" rel="noopener noreferrer" class="font-mono text-[#38BDF8] hover:underline">adssettings.google.com</a>) or the Digital Advertising Alliance portal (<a href="https://optout.aboutads.info" target="_blank" rel="noopener noreferrer" class="font-mono text-[#38BDF8] hover:underline">aboutads.info</a>), or block cookies directly in your browser preferences.
+                We store your cookie choices in this browser’s local storage. Essential storage supports sign-in, watchlists and settings. Optional analytics and marketing are off by default. Choosing Reject all keeps both off. You can change your choices from Cookie Preferences in the footer. Clearing site data removes your saved choices.
               </p>
             </section>
 

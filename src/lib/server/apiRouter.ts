@@ -6339,6 +6339,9 @@ async function handleApiRequestInner(
     }
     const found = await readSnapshotForServer(env, malId);
     if (!found) {
+      if (params.get('optional') === '1') {
+        return new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
+      }
       return jsonResponse({ error: 'Snapshot not found' }, 404, { 'Cache-Control': 'no-store' });
     }
     const isFinished = (found.snapshot.status || '').toUpperCase() === 'FINISHED';
