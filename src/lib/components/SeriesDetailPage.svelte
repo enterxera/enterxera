@@ -1,5 +1,5 @@
 <script lang="ts">
-  import {tmdbStill} from '../shared/episodeArt';
+  import {tmdbStill, repeatedStills} from '../shared/episodeArt';
   import RegionGuide from './RegionGuide.svelte';
   import {preferences} from '../preferences';
   import ScrollRail from './ScrollRail.svelte';
@@ -698,7 +698,7 @@
     loadingSeasonEpisodes = true;
 
     try {
-      const data = await fetchSeasonEpisodesFromBrowser(seasonId);
+      const data = await fetchSeasonEpisodesFromBrowser(seasonId, forceReload);
       if (reqSeq === seasonRequestSeq && detail) {
         seasonEpisodesData = data;
         loadingSeasonEpisodes = false;
@@ -754,6 +754,7 @@
     return seasonEpisodesData?.episodes ?? [];
   });
 
+  const duplicateArt = $derived(repeatedStills(activeEpisodesList));
   let trackedSeasonAnimeId = $derived(activeEpisodeSeasonId || detail?.id || animeId);
 
   let watchedEpisodeSet = $derived(
@@ -2870,7 +2871,8 @@
             {@const isCurrentlyPlaying = activeEpisodeIndex === ep.originalIndex}
             {@const isWatched = watchedEpisodeSet.has(ep.epNum)}
             {@const hiddenEpisode = $preferences.shield && !isWatched}
-            {@const still = [hiddenEpisode ? null : (tmdbStill(ep.thumbnail) ?? ep.thumbnail), displayedSeasonFallbackImage, detail?.coverImage, detail?.heroPoster, "/brand/icon-192.png"].find(src => src && !episodeFailedMap[src])}
+            {@const candidate = tmdbStill(ep.thumbnail) ?? ep.thumbnail}
+            {@const still = hiddenEpisode ? displayedSeasonFallbackImage : candidate && !duplicateArt.has(candidate) && !episodeFailedMap[candidate] ? candidate : null}
             {#if ep.inSiteEmbedUrl}
               <div
                 class="gpu-layer group flex flex-col overflow-hidden rounded-2xl border text-left transition-transform duration-200 ease-out hover:-translate-y-1 {isCurrentlyPlaying
@@ -2899,7 +2901,7 @@
                     {/key}
                   {:else}
                     <div class="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#0F2347] to-[#040814]">
-                      <Film class="h-7 w-7 text-sky-300/45" />
+                      <span class="font-mono text-3xl font-bold text-sky-200">EP {ep.epNum}</span>
                     </div>
                   {/if}
 
@@ -3021,7 +3023,7 @@
                       {/key}
                     {:else}
                       <div class="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#0F2347] to-[#040814]">
-                        <Film class="h-7 w-7 text-sky-300/30" />
+                        <span class="font-mono text-3xl font-bold text-sky-200">EP {ep.epNum}</span>
                       </div>
                     {/if}
 
@@ -3066,7 +3068,7 @@
                       {/key}
                     {:else}
                       <div class="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#0F2347] to-[#040814]">
-                        <Film class="h-7 w-7 text-sky-300/45" />
+                        <span class="font-mono text-3xl font-bold text-sky-200">EP {ep.epNum}</span>
                       </div>
                     {/if}
 

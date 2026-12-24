@@ -1,4 +1,4 @@
-import {applyEpisodeArt, hasTmdbStill, tmdbStill} from './shared/episodeArt';
+import {applyEpisodeArt, hasTmdbStill, tmdbStill, repeatedStills} from './shared/episodeArt';
 import { recoverAired } from './shared/releaseTimeline';
 import type {
   AiringScheduleItem,
@@ -160,7 +160,7 @@ export function getCachedHomeFeedSnapshot(): HomeFeedResponse | null {
 }
 
 export function getCachedReleasesSnapshot(queryParams: URLSearchParams): NewReleasesResponse | null {
-  const swrKey = `official_releases_v2:${queryParams.toString()}`;
+  const swrKey = `official_releases_v3:${queryParams.toString()}`;
   return readSwrCache<NewReleasesResponse>(swrKey, 6 * 60 * 60 * 1000);
 }
 
@@ -1965,11 +1965,26 @@ export async function fetchAnimeDetailFromBrowser(
 }
 
 export async function fetchSeasonEpisodesFromBrowser(
-  seasonMalId: number
+  seasonMalId: number,
+  forceReload = false
 ): Promise<SeasonEpisodesResponse> {
   const cacheKey = `browser_season_eps_mal_v4:${seasonMalId}`;
-  const cached = getClientCached<SeasonEpisodesResponse>(cacheKey);
-  if (cached) return cached;
+  if (!forceReload) {
+    const cached = getClientCached<SeasonEpisodesResponse>(cacheKey);
+    if (cached?.episodes.length) return cached;
+    const saved = await fetchAnimeSnapshotFromBrowser(seasonMalId).catch(() => null);
+    const d = saved?.detail;
+    if (d?.id === seasonMalId && d.streamingEpisodes.length) {
+      return setClientCached<SeasonEpisodesResponse>(cacheKey, {
+        id: seasonMalId, title: d.title, titleLogo: d.titleLogo, format: d.format,
+        status: d.status, episodesCount: d.episodes, duration: d.duration, siteUrl: d.siteUrl,
+        streamingProviders: d.streamingProviders, sourceLabel: 'Saved episode guide',
+        episodes: d.streamingEpisodes
+      });
+    }
+    const season = saved?.seasonEpisodes?.[String(seasonMalId)];
+    if (season?.episodes.length) return season;
+  }
 
   const query = `
     query SeasonEpisodesByMal($idMal: Int!) {
@@ -2163,7 +2178,7 @@ export async function fetchReleasesViaBrowser(
 ): Promise<NewReleasesResponse> {
   const swrParams = new URLSearchParams(queryParams);
   swrParams.delete('refresh');
-  const swrKey = `official_releases_v2:${swrParams.toString()}`;
+  const swrKey = `official_releases_v3:${swrParams.toString()}`;
   const swrCached = readSwrCache<NewReleasesResponse>(swrKey, 6 * 60 * 60 * 1000);
   if (swrCached && onEpisodeStillsReady) {
     onEpisodeStillsReady(swrCached);
@@ -2313,6 +2328,7 @@ export async function enrichReleaseItemsViaBrowser(
 
   const enrichPayload = targets.map(it => ({
     animeId: it.anime?.id ?? 0,
+    anilistId: it.anime?.anilistId ?? (Number(it.id.match(/^(?:aired|upcoming):al-(\d+):/)?.[1]) || null),
     title: it.anime?.title || it.animeTitle,
     romajiTitle: it.anime?.romajiTitle ?? null,
     format: it.anime?.format ?? it.format,
@@ -2334,7 +2350,8 @@ export async function enrichReleaseItemsViaBrowser(
     });
     if (res.ok) {
       const json = (await res.json()) as {
-        tmdbConfigured?: boolean,
+        needsLiveArt?: boolean;
+        tmdbConfigured?: boolean;
         enrichments?: Array<{
           episodeTitle: string | null;
           episodeThumbnail: string | null;
@@ -2342,7 +2359,7 @@ export async function enrichReleaseItemsViaBrowser(
           thumbnailSource?: NewReleaseItem['thumbnailSource'];
         }>;
       };
-      if (json.tmdbConfigured === false) onUnavailable?.();
+      if (json.needsLiveArt !== false && json.tmdbConfigured === false) onUnavailable?.();
       if (json.enrichments) {
         targets.forEach((it, idx) => {
           const ep = json.enrichments?.[idx];
@@ -2365,7 +2382,7 @@ export function persistReleasesSnapshot(
 ): void {
   const swrParams = new URLSearchParams(queryParams);
   swrParams.delete('refresh');
-  const swrKey = `official_releases_v2:${swrParams.toString()}`;
+  const swrKey = `official_releases_v3:${swrParams.toString()}`;
   writeSwrCache(swrKey, stripReleaseSeeds(response));
 }
 
@@ -2429,10 +2446,11 @@ async function readBrowserAnimeSnapshot(malId: number): Promise<AnimePageSnapsho
   const memHit = getClientCached<AnimePageSnapshot>(memKey);
   if (memHit) return memHit;
 
-  const swrHit = readSwrCache<AnimePageSnapshot>(
+  const saved = sanitizeSnapshotPayload(readSwrCache<AnimePageSnapshot>(
     `${SNAPSHOT_SWR_PREFIX}${malId}`,
     7 * 24 * 60 * 60 * 1000
-  );
+  ));
+  const swrHit = saved?.malId === malId && saved.detail.id === malId ? saved : null;
 
   const fetchUrl = `/api/snapshots/${malId}?optional=1`;
 
@@ -2555,9 +2573,12 @@ function findMissingAiredEpisodeNumbers(detail: AnimeDetail): number[] {
   const missing: number[] = [];
   const seen = new Set<number>();
   const episodes = detail.streamingEpisodes ?? [];
+  const repeated = repeatedStills(episodes);
   for (let i = 0; i < episodes.length; i++) {
     const ep = episodes[i];
-    if (!ep || ep.isUpcoming || tmdbStill(ep.thumbnail)) continue;
+    if (!ep || ep.isUpcoming) continue;
+    const url = tmdbStill(ep.thumbnail);
+    if (url && !repeated.has(url)) continue;
     const epNum = parseSnapshotEpisodeNumber(ep.title, i);
     if (!seen.has(epNum)) {
       seen.add(epNum);
@@ -2577,7 +2598,7 @@ async function backfillMissingEpisodeStills(
   const initialMissing = findMissingAiredEpisodeNumbers(detail);
   if (initialMissing.length === 0) return null;
 
-  const cooldownKey = `stills_backfill_v3:${malId}`;
+  const cooldownKey = `stills_backfill_v4:${malId}`;
   const recentCheck = readSwrCache<{ checkedAt: number }>(
     cooldownKey,
     STILL_BACKFILL_COOLDOWN_MS
@@ -2653,9 +2674,10 @@ async function backfillMissingEpisodeStills(
       const recoveredMap = resData?.recovered ?? {};
       let passRecovered = 0;
 
+      const requested = new Set(remainingMissing);
       workingEpisodes = workingEpisodes.map((ep, idx) => {
-        if (tmdbStill(ep.thumbnail)) return ep;
         const epNum = parseSnapshotEpisodeNumber(ep.title, idx);
+        if (ep.isUpcoming || !requested.has(epNum)) return ep;
         const patch = recoveredMap[String(epNum)];
         if (!patch?.thumbnail || (ep.thumbnail && !tmdbStill(patch.thumbnail))) return ep;
         passRecovered += 1;
@@ -2709,6 +2731,14 @@ export async function loadSeriesDossierWithSnapshot(
   }
 ): Promise<void> {
   const isCancelled = () => Boolean(callbacks.isCancelled?.());
+  // Show the saved dossier immediately, even on a slow snapshot server.
+  const local = getClientCached<AnimePageSnapshot>(`browser_snapshot_mal_v1:${malId}`) ??
+    sanitizeSnapshotPayload(readSwrCache(`${SNAPSHOT_SWR_PREFIX}${malId}`, 7 * 86400000));
+  if (local?.malId === malId && local.detail.id === malId && !isCancelled()) {
+    callbacks.onSnapshot?.(local);
+    callbacks.onDetail(local.detail, { fromSnapshot: true, isFinal: false });
+    if (local.watchOrder) callbacks.onWatchOrder(local.watchOrder, { fromSnapshot: true });
+  }
   const snapshot = await fetchAnimeSnapshotFromBrowser(malId).catch(() => null);
   if (isCancelled()) return;
 

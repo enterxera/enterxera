@@ -74,3 +74,10 @@ test('AniList stills allow TMDB upgrades and survive failed lookups', () => {
   assert.equal(hasTmdbStill(upgraded), true);
   assert.equal(applyEpisodeArt(upgraded,item).thumbnailSource,'tmdb');
 });
+
+test('repeated snapshot images are flagged across TMDB sizes', async () => {
+  const {repeatedStills} = await import('../src/lib/shared/episodeArt.ts');
+  const first = buildTmdbStillUrl('one.jpg');
+  assert.deepEqual([...repeatedStills([{thumbnail:first},{thumbnail:first.replace('original','w300')},
+    {thumbnail:buildTmdbStillUrl('two.jpg')}])],[first]);
+});

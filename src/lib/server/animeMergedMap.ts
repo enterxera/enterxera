@@ -3,7 +3,7 @@ export const ANIME_MERGED_JSON_URL =
 
 const MERGED_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
 const MERGED_RETRY_COOLDOWN_MS = 15 * 60 * 1000;
-const COMPACT_CACHE_FILENAME = 'anime-merged-tmdb-v1.json';
+const COMPACT_CACHE_FILENAME = 'anime-merged-tmdb-v2.json';
 
 export interface MergedAnimeTmdbMapping {
   malId: number | null;
@@ -125,7 +125,7 @@ function parseTheMovieDbField(
   if (raw === null || raw === undefined) {
     return { tmdbTvId: null, tmdbMovieId: null };
   }
-  if (typeof raw === 'number') {
+  if (typeof raw === 'number' || typeof raw === 'string') {
     const id = toPositiveInt(raw);
     if (!id) return { tmdbTvId: null, tmdbMovieId: null };
     return formatHint === 'movie'
@@ -383,15 +383,11 @@ export async function lookupMergedTmdbMapping(
   const index = await ensureMergedIndex();
   if (!index) return null;
 
-  if (cleanMal) {
-    const byMal = index.byMalId.get(cleanMal);
-    if (byMal) return byMal;
-  }
-  if (cleanAl) {
-    const byAl = index.byAnilistId.get(cleanAl);
-    if (byAl) return byAl;
-  }
-  return null;
+  const mal = cleanMal ? index.byMalId.get(cleanMal) : undefined;
+  const al = cleanAl ? index.byAnilistId.get(cleanAl) : undefined;
+  if (mal?.tmdbTvId || mal?.tmdbMovieId) return mal;
+  if (al && (!cleanMal || !al.malId || al.malId === cleanMal)) return al;
+  return mal ?? null;
 }
 
 export function resolveMergedTmdbTarget(

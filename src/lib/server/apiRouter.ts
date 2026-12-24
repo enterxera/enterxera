@@ -1,4 +1,4 @@
-import { buildTmdbStillUrl } from '../shared/episodeArt';
+import { buildTmdbStillUrl, repeatedStills, tmdbStill } from '../shared/episodeArt';
 import {providerGroups} from '../shared/plus';
 import { calendarWeeks } from '../shared/calendarDays';
 import { canonicalOrigin } from '../shared/seo';
@@ -1865,6 +1865,7 @@ function selectCandidateTmdbSeasons(
 
 
 interface MatchTmdbEpisodeParams {
+  mappedSeason?: boolean;
   seasonHint: number;
   episodeHint: number;
   malEpNum: number;
@@ -1925,6 +1926,16 @@ function matchTmdbEpisodeEntry(
           singleSeasonOnly: Boolean(singleSeasonOnlyArg),
         };
 
+  // A nearby air date alone must not redirect a mapped episode to a neighbour.
+  if (opts.mappedSeason) {
+    const season = seasonsMap.get(opts.seasonHint) ?? [];
+    const exact = season.find(e => e.episode_number === opts.episodeHint);
+    if (exact && isAirDateCompatible(opts.airDateHint, exact.air_date, 14)) return exact;
+    const absolute = opts.absHint && season.find(e => e.episode_number === opts.absHint);
+    if (absolute && isAirDateCompatible(opts.airDateHint, absolute.air_date, 14)) return absolute;
+    // Split cours may use absolute numbering. Only match inside the mapped season.
+    seasonsMap = new Map([[opts.seasonHint, season]]);
+  }
   const normTitleHint = normalizeCleanTitle(opts.titleHint);
   const targetAirMs = parseDateMs(opts.airDateHint);
   const isSequelOrLater = Boolean(
@@ -1951,6 +1962,7 @@ function matchTmdbEpisodeEntry(
       if (epMs === null) continue;
       const diffDays = Math.abs(epMs - targetAirMs) / (1000 * 60 * 60 * 24);
       if (diffDays <= 5) {
+        if (opts.mappedSeason && diffDays > 1 && ep.episode_number !== opts.episodeHint) continue;
         const epTitleNorm = normalizeCleanTitle(ep.name);
         const sim =
           normTitleHint.length >= 4 && epTitleNorm.length >= 4
@@ -2168,7 +2180,7 @@ async function fetchAniZipEnrichment(
   const hasTmdbKey = Boolean(
     env.TMDB_READ_ACCESS_TOKEN?.trim() || env.TMDB_API_KEY?.trim()
   );
-  const cacheKey = `anizip_mal_tmdb_v7:${malId}:${includeEpisodes ? 'full' : 'logo'}:s${seasonNum}:${isSequel ? 'seq' : 's1'}:${hasTmdbKey ? 'tmdb' : 'std'}:${lightweightBulkMode ? 'bulk' : 'detail'}`;
+  const cacheKey = `anizip_mal_tmdb_v8:${malId}:${includeEpisodes ? 'full' : 'logo'}:s${seasonNum}:${isSequel ? 'seq' : 's1'}:${hasTmdbKey ? 'tmdb' : 'std'}:${lightweightBulkMode ? 'bulk' : 'detail'}`;
   const cached = getCached<AniZipEnrichment>(cacheKey);
   if (cached) return cached;
 
@@ -2456,7 +2468,7 @@ async function fetchAniZipEnrichment(
 
             const batchRes = await fetchTmdbSeasonsInBatches(
               resolvedTmdbId,
-              seasonsList,
+              hasValidMergedSeason ? [preferredMergedSeason!] : seasonsList,
               env,
               waitUntil,
               14,
@@ -2482,6 +2494,7 @@ async function fetchAniZipEnrichment(
                   azEp.title?.en || azEp.title?.['x-jat'] || azEp.title?.ja || null;
 
                 const tmdbEp = matchTmdbEpisodeEntry(tmdbSeasonsMap, {
+                  mappedSeason: hasValidMergedSeason,
                   seasonHint: sHint,
                   episodeHint: eHint,
                   malEpNum,
@@ -2965,6 +2978,7 @@ async function resolveEpisodeStillAndTitle(
   env: ApiEnv,
   series: {
     animeId: number;
+    anilistId?: number | null;
     title?: string;
     romajiTitle?: string | null;
     format?: string | null;
@@ -2986,8 +3000,9 @@ async function resolveEpisodeStillAndTitle(
   thumbnailSource: ReleaseThumbnailSource;
 }> {
   const hasMal = series.animeId > 0;
-  const identity = hasMal ? series.animeId : JSON.stringify([series.title, series.format, series.seasonYear]);
-  const relCacheKey = 'rel_ep_still_v5:' + identity + ':' + series.resolvedSeasonNum + ':' + episodeNumber;
+  const alId = Number.isSafeInteger(series.anilistId) && Number(series.anilistId) > 0 ? series.anilistId : null;
+  const identity = hasMal ? series.animeId : alId ? "al-" + alId : JSON.stringify([series.title, series.format, series.seasonYear]);
+  const relCacheKey = 'rel_ep_still_v6:' + identity + ':' + series.resolvedSeasonNum + ':' + episodeNumber;
   const cachedStill = getCached<{
     episodeTitle: string | null;
     episodeThumbnail: string | null;
@@ -3027,7 +3042,7 @@ async function resolveEpisodeStillAndTitle(
             imdbId: null,
             episodes: {},
           } as AniZipEpisodeMapRecord),
-    hasMal ? lookupMergedTmdbMapping(series.animeId) : null,
+    hasMal || alId ? lookupMergedTmdbMapping(series.animeId, alId) : null,
   ]);
 
   const mergedTarget = resolveMergedTmdbTarget(mergedMapping, series.format ?? 'TV');
@@ -3210,6 +3225,7 @@ async function resolveEpisodeStillAndTitle(
           );
 
           const tmdbEp = matchTmdbEpisodeEntry(tmdbSeasonsMap, {
+            mappedSeason: hasValidMergedSeason,
             seasonHint: targetSeason,
             episodeHint: targetEp,
             malEpNum: episodeNumber,
@@ -5496,7 +5512,7 @@ async function handleApiRequestInner(
       const hasTmdbCreds = Boolean(
         env.TMDB_READ_ACCESS_TOKEN?.trim() || env.TMDB_API_KEY?.trim()
       );
-      const epsCacheKey = `enrich_episodes_v5:${malId}:${hasTmdbCreds ? 'tmdb' : 'std'}:${body.status ?? ''}:${body.episodes ?? 0}:${body.airedEpisodes ?? 0}:${body.nextAiringEpisode?.episode ?? 0}:${body.streamingEpisodes?.length ?? 0}`;
+      const epsCacheKey = `enrich_episodes_v6:${malId}:${hasTmdbCreds ? 'tmdb' : 'std'}:${body.status ?? ''}:${body.episodes ?? 0}:${body.airedEpisodes ?? 0}:${body.nextAiringEpisode?.episode ?? 0}:${body.streamingEpisodes?.length ?? 0}`;
       const memEps = getCached<SeasonEpisodesResponse>(epsCacheKey);
       if (memEps) {
         return jsonResponse(memEps, 200, edgeCacheHeaders(600, 7200, 1800));
@@ -5597,6 +5613,7 @@ async function handleApiRequestInner(
       const body = (await request.json()) as {
         requests?: Array<{
           animeId: number;
+          anilistId?: number | null;
           title?: string;
           romajiTitle?: string | null;
           format?: string | null;
@@ -5612,6 +5629,8 @@ async function handleApiRequestInner(
 
       const requests = Array.isArray(body.requests) ? body.requests.slice(0, 75) : [];
       const enrichedSeriesBudget = new Set<string>();
+      const snapshots = new Map<number, ReturnType<typeof readSnapshotForServer>>();
+      let needsLiveArt = false;
       // Keep outbound fetches well within Cloudflare Workers Free Tier's 50-subrequest ceiling
       const subrequestBudget = { remaining: 28 };
 
@@ -5630,14 +5649,44 @@ async function handleApiRequestInner(
             const key = item.animeId ? String(item.animeId) : 'title:' + item.title;
             const allowFetch = enrichedSeriesBudget.has(key) || enrichedSeriesBudget.size < 6;
             if (allowFetch) enrichedSeriesBudget.add(key);
-            return await resolveEpisodeStillAndTitle(
+            // A single saved MAL JSON can satisfy several cards in this batch.
+            let savedTitle: string | null = null;
+            let series = item;
+            if (allowFetch && item.animeId > 0 && item.episodeNumber) {
+              let pending = snapshots.get(item.animeId);
+              if (!pending) {
+                pending = readSnapshotForServer(env, item.animeId).catch(() => null);
+                snapshots.set(item.animeId, pending);
+              }
+              const snapshot = (await pending)?.snapshot;
+              if (snapshot?.malId === item.animeId && snapshot.detail.id === item.animeId) {
+                const detail = snapshot.detail;
+                series = { ...item, title: detail.title, romajiTitle: detail.romajiTitle || item.romajiTitle,
+                  anilistId: detail.anilistId ?? item.anilistId, format: detail.format || item.format,
+                  seasonYear: detail.seasonYear ?? item.seasonYear };
+                for (const list of [detail.streamingEpisodes, snapshot.seasonEpisodes?.[String(item.animeId)]?.episodes ?? []]) {
+                  const ep = list.find(e => parseEpisodeNumberFromTitle(e.title) === item.episodeNumber);
+                  if (!ep) continue;
+                  const name = ep.title.replace(/^Episode\s+\d+\s*[-:–—]?\s*/i, '').trim();
+                  if (name) savedTitle ??= name;
+                  const url = tmdbStill(ep.thumbnail);
+                  if (url && !repeatedStills(list).has(url) &&
+                      ![detail.bannerImage, detail.coverImage, detail.heroPoster].some(src => tmdbStill(src) === url)) {
+                    return { episodeTitle: savedTitle, episodeThumbnail: url, isEpisodeStill: true, thumbnailSource: 'tmdb' };
+                  }
+                }
+              }
+            }
+            needsLiveArt = true;
+            const live = await resolveEpisodeStillAndTitle(
               env,
-              item,
+              series,
               item.episodeNumber,
               allowFetch,
               waitUntil,
               subrequestBudget
             );
+            return { ...live, episodeTitle: savedTitle ?? live.episodeTitle };
           } catch {
             return {
               episodeTitle: null,
@@ -5649,7 +5698,7 @@ async function handleApiRequestInner(
         })
       );
 
-      return jsonResponse({ enrichments, tmdbConfigured: Boolean(
+      return jsonResponse({ enrichments, needsLiveArt, tmdbConfigured: Boolean(
         env.TMDB_API_KEY?.trim() || env.TMDB_READ_ACCESS_TOKEN?.trim()
       ) });
     } catch {
@@ -5836,7 +5885,9 @@ async function handleApiRequestInner(
         }
       }
 
-      const seasonList = [...candidateSeasons].sort((a, b) => a - b);
+      const mapped = mergedTarget?.tmdbSeason;
+      const seasonList = mapped != null && validSet.has(mapped)
+        ? [mapped] : [...candidateSeasons].sort((a, b) => a - b);
       const batchRes = await fetchTmdbSeasonsInBatches(
         resolvedTmdbId,
         seasonList,
@@ -5884,6 +5935,7 @@ async function handleApiRequestInner(
         const azTitle = azEp?.title?.en || azEp?.title?.['x-jat'] || azEp?.title?.ja || null;
 
         const tmdbEp = matchTmdbEpisodeEntry(tmdbSeasonsMap, {
+          mappedSeason: hasValidMergedSeason,
           seasonHint: sHint,
           episodeHint: eHint,
           malEpNum,

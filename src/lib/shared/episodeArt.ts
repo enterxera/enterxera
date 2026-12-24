@@ -30,3 +30,15 @@ export function applyEpisodeArt(item: NewReleaseItem, patch: Patch): NewReleaseI
   return { ...item, episodeTitle, episodeThumbnail: tmdbStill(patch.episodeThumbnail) ?? patch.episodeThumbnail,
     isEpisodeStill: patch.isEpisodeStill, thumbnailSource: patch.thumbnailSource ?? null };
 }
+
+export function repeatedStills(episodes: ReadonlyArray<{thumbnail?:string|null; isUpcoming?:boolean|null}>) {
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const ep of episodes) {
+    const url = tmdbStill(ep.thumbnail) ?? ep.thumbnail;
+    if (!url || ep.isUpcoming) continue;
+    if (seen.has(url)) repeated.add(url);
+    seen.add(url);
+  }
+  return repeated;
+}

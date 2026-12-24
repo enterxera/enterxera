@@ -516,7 +516,9 @@
       <div class="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
         {#each filteredReleases as item, index (item.id)}
           {@const shield = $preferences.shield && !(item.anime && item.episodeNumber && progress[item.anime.id]?.watchedEpisodes.includes(item.episodeNumber))}
-          {@const thumbUrl = [shield && item.thumbnailSource !== 'series-art' ? null : (tmdbStill(item.episodeThumbnail) ?? item.episodeThumbnail), item.anime?.bannerImage, item.anime?.coverImage].find(src => src && !imageErrors[item.id + '::' + src])}
+          {@const thumbUrl = shield || item.isUpcoming
+            ? [item.anime?.bannerImage, item.anime?.coverImage, item.thumbnailSource === 'series-art' ? item.episodeThumbnail : null].find(src => src && !imageErrors[item.id + '::' + src])
+            : item.isEpisodeStill ? (tmdbStill(item.episodeThumbnail) ?? item.episodeThumbnail) : null}
           {@const imgKey = thumbUrl ? `${item.id}::${thumbUrl}` : item.id}
           {@const isResolving = resolvingId === item.id}
           <article use:trackCard={item.id} style:--delay={(index % 6) * 45 + "ms"}
@@ -546,7 +548,7 @@
                   class="flex h-full w-full flex-col items-center justify-center gap-2 p-4 text-center"
                   style={`background: linear-gradient(145deg, ${item.anime?.coverColor || '#1E3A8A'}, #040814);`}
                 >
-                  <Film class="h-8 w-8 text-sky-300/65" />
+                  <span class="font-mono text-2xl font-bold text-sky-200">{item.episodeLabel}</span>
                   <span class="line-clamp-1 font-display text-xs font-semibold text-sky-100/80">
                     {item.mainSeriesTitle}
                   </span>
