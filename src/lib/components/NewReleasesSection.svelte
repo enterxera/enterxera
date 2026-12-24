@@ -28,7 +28,7 @@
     persistReleasesSnapshot,
     resolveMalIdByTitle,
   } from '../anilistClient';
-  import { watchImg } from '../utils/imgAction';
+  import { episodeImage } from '../utils/imgAction';
   import {
     formatExactLocalReleaseTime,
     formatRelativeElapsed,
@@ -72,7 +72,6 @@
   }
   let resolvingId = $state<string | null>(null);
   let imageErrors = $state<Record<string, boolean>>({});
-  let imageLoaded = $state<Record<string, boolean>>({});
 
   let nowMs = $state(Date.now());
   const tzInfo = getBrowserTimeZoneInfo();
@@ -493,7 +492,7 @@
       <div class="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
         {#each filteredReleases as item, index (item.id)}
           {@const shield = $preferences.shield && !(item.anime && item.episodeNumber && progress[item.anime.id]?.watchedEpisodes.includes(item.episodeNumber))}
-          {@const thumbUrl = [shield ? null : item.episodeThumbnail, item.anime?.bannerImage, item.anime?.coverImage].find(src => src && !imageErrors[item.id + '::' + src])}
+          {@const thumbUrl = [shield ? null : item.episodeThumbnail, item.anime?.bannerImage, item.anime?.coverImage, "/brand/icon-192.png"].find(src => src && !imageErrors[item.id + '::' + src])}
           {@const imgKey = thumbUrl ? `${item.id}::${thumbUrl}` : item.id}
           {@const isResolving = resolvingId === item.id}
           <article use:trackCard={item.id} style:--delay={(index % 6) * 45 + "ms"}
@@ -507,22 +506,17 @@
               class="relative aspect-video w-full cursor-pointer overflow-hidden bg-[#050C1D] text-left"
             >
               {#if thumbUrl && !imageErrors[imgKey]}
-                {#if !imageLoaded[imgKey]}
-                  <div class="exe-shimmer absolute inset-0"></div>
-                {/if}
-                <img
-                  use:watchImg={{
-                    src: thumbUrl, retryStill: true,
-                    onLoad: () => (imageLoaded[imgKey] = true),
-                    onError: () => (imageErrors[imgKey] = true),
-                  }}
-                  src={thumbUrl}
-                  alt=""
-                  loading="lazy"
-                  decoding="async"
-                  referrerpolicy="no-referrer"
-                  class="h-full w-full object-cover transition-[transform,opacity] duration-500 group-hover:scale-105 {imageLoaded[imgKey] ? 'opacity-100' : 'opacity-0'}"
-                />
+                {#key thumbUrl}
+                  <img
+                    use:episodeImage={() => (imageErrors[imgKey] = true)}
+                    src={thumbUrl}
+                    alt=""
+                    loading="lazy"
+                    decoding="async"
+                    referrerpolicy="no-referrer"
+                    class="h-full w-full object-cover transition-[transform,opacity] duration-500 group-hover:scale-105"
+                  />
+                {/key}
               {:else}
                 <div
                   class="flex h-full w-full flex-col items-center justify-center gap-2 p-4 text-center"

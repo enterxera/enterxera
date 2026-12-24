@@ -52,7 +52,7 @@
     isGuidePlaceholderEpisode,
     pickPrimaryWatchProvider,
   } from '../shared/streamingHelpers';
-  import { watchImg } from '../utils/imgAction';
+  import { watchImg, episodeImage } from '../utils/imgAction';
   import { splitTitleSeasonPart } from '../utils/titleLogo';
   import AnimeSkeletonScreen from './AnimeSkeletonScreen.svelte';
   import AnimeReviewsSection from './AnimeReviewsSection.svelte';
@@ -148,7 +148,6 @@
   let posterLoadedMap = $state<Record<string, boolean>>({});
   let logoFailedMap = $state<Record<string, boolean>>({});
   let logoLoadedMap = $state<Record<string, boolean>>({});
-  let episodeLoadedMap = $state<Record<string, boolean>>({});
   let episodeFailedMap = $state<Record<string, boolean>>({});
   let personalNote = $state('');
   let noteSaved = $state(false);
@@ -275,7 +274,6 @@
     posterLoadedMap = {};
     logoFailedMap = {};
     logoLoadedMap = {};
-    episodeLoadedMap = {};
     episodeFailedMap = {};
     personalNote = loadNoteForId(id);
     if (authStore.user) {
@@ -2871,7 +2869,7 @@
             {@const isCurrentlyPlaying = activeEpisodeIndex === ep.originalIndex}
             {@const isWatched = watchedEpisodeSet.has(ep.epNum)}
             {@const hiddenEpisode = $preferences.shield && !isWatched}
-            {@const still = hiddenEpisode ? null : [ep.thumbnail, displayedSeasonFallbackImage, detail?.coverImage].find(src => src && !episodeFailedMap[src])}
+            {@const still = [hiddenEpisode ? null : ep.thumbnail, displayedSeasonFallbackImage, detail?.coverImage, detail?.heroPoster, "/brand/icon-192.png"].find(src => src && !episodeFailedMap[src])}
             {#if ep.inSiteEmbedUrl}
               <div
                 class="gpu-layer group flex flex-col overflow-hidden rounded-2xl border text-left transition-transform duration-200 ease-out hover:-translate-y-1 {isCurrentlyPlaying
@@ -2887,22 +2885,17 @@
                 >
                   {#if still}
                     {@const epThumb = still}
-                    {#if !episodeLoadedMap[epThumb]}
-                      <div class="exe-shimmer absolute inset-0"></div>
-                    {/if}
-                    <img
-                      use:watchImg={{
-                        src: epThumb, retryStill: true,
-                        onLoad: () => (episodeLoadedMap[epThumb] = true),
-                        onError: () => (episodeFailedMap[epThumb] = true),
-                      }}
-                      src={epThumb}
-                      alt={hiddenEpisode ? 'Episode '+ep.epNum : ep.title}
-                      loading="lazy"
-                      decoding="async"
-                      referrerpolicy="no-referrer"
-                      class="h-full w-full object-cover transition-[transform,opacity] duration-300 group-hover:scale-105 {episodeLoadedMap[epThumb] ? (isWatched ? 'opacity-70' : 'opacity-100') : 'opacity-0'}"
-                    />
+                    {#key epThumb}
+                      <img
+                        use:episodeImage={() => (episodeFailedMap[epThumb] = true)}
+                        src={epThumb}
+                        alt={hiddenEpisode ? 'Episode '+ep.epNum : ep.title}
+                        loading="lazy"
+                        decoding="async"
+                        referrerpolicy="no-referrer"
+                        class="h-full w-full object-cover transition-[transform,opacity] duration-300 group-hover:scale-105 {isWatched ? 'opacity-70' : 'opacity-100'}"
+                      />
+                    {/key}
                   {:else}
                     <div class="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#0F2347] to-[#040814]">
                       <Film class="h-7 w-7 text-sky-300/45" />
@@ -3014,22 +3007,17 @@
                   <div class="relative aspect-[16/9] w-full overflow-hidden bg-[#040814] cursor-not-allowed">
                     {#if still}
                       {@const epThumbOut = still}
-                      {#if !episodeLoadedMap[epThumbOut]}
-                        <div class="exe-shimmer absolute inset-0"></div>
-                      {/if}
-                      <img
-                        use:watchImg={{
-                          src: epThumbOut, retryStill: true,
-                          onLoad: () => (episodeLoadedMap[epThumbOut] = true),
-                          onError: () => (episodeFailedMap[epThumbOut] = true),
-                        }}
-                        src={epThumbOut}
-                        alt={hiddenEpisode ? 'Episode '+ep.epNum : ep.title}
-                        loading="lazy"
-                        decoding="async"
-                        referrerpolicy="no-referrer"
-                        class="h-full w-full object-cover opacity-75 {episodeLoadedMap[epThumbOut] ? 'opacity-75' : 'opacity-0'}"
-                      />
+                      {#key epThumbOut}
+                        <img
+                          use:episodeImage={() => (episodeFailedMap[epThumbOut] = true)}
+                          src={epThumbOut}
+                          alt={hiddenEpisode ? 'Episode '+ep.epNum : ep.title}
+                          loading="lazy"
+                          decoding="async"
+                          referrerpolicy="no-referrer"
+                          class="h-full w-full object-cover opacity-75"
+                        />
+                      {/key}
                     {:else}
                       <div class="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#0F2347] to-[#040814]">
                         <Film class="h-7 w-7 text-sky-300/30" />
@@ -3064,22 +3052,17 @@
                   >
                     {#if still}
                       {@const epThumbOut = still}
-                      {#if !episodeLoadedMap[epThumbOut]}
-                        <div class="exe-shimmer absolute inset-0"></div>
-                      {/if}
-                      <img
-                        use:watchImg={{
-                          src: epThumbOut, retryStill: true,
-                          onLoad: () => (episodeLoadedMap[epThumbOut] = true),
-                          onError: () => (episodeFailedMap[epThumbOut] = true),
-                        }}
-                        src={epThumbOut}
-                        alt={hiddenEpisode ? 'Episode '+ep.epNum : ep.title}
-                        loading="lazy"
-                        decoding="async"
-                        referrerpolicy="no-referrer"
-                        class="h-full w-full object-cover transition-[transform,opacity] duration-300 group-hover:scale-105 {episodeLoadedMap[epThumbOut] ? (isWatched ? 'opacity-70' : 'opacity-100') : 'opacity-0'}"
-                      />
+                      {#key epThumbOut}
+                        <img
+                          use:episodeImage={() => (episodeFailedMap[epThumbOut] = true)}
+                          src={epThumbOut}
+                          alt={hiddenEpisode ? 'Episode '+ep.epNum : ep.title}
+                          loading="lazy"
+                          decoding="async"
+                          referrerpolicy="no-referrer"
+                          class="h-full w-full object-cover transition-[transform,opacity] duration-300 group-hover:scale-105 {isWatched ? 'opacity-70' : 'opacity-100'}"
+                        />
+                      {/key}
                     {:else}
                       <div class="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#0F2347] to-[#040814]">
                         <Film class="h-7 w-7 text-sky-300/45" />
