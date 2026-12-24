@@ -1,3 +1,4 @@
+import { repeatedStills, stillIdentity, tmdbStill } from './episodeArt.ts';
 import type {
   AnimeAwardItem,
   AnimeDetail,
@@ -644,8 +645,9 @@ export function computeSnapshotCompleteness(input: {
   seasonEpisodes: Record<string, SeasonEpisodesResponse>;
 }): SnapshotCompleteness {
   const episodes = input.detail.streamingEpisodes ?? [];
+  const duplicates = repeatedStills(episodes);
   const episodeStillsCount = episodes.filter(
-    (ep) => Boolean(ep.thumbnail) && ep.thumbnail !== input.detail.coverImage && ep.thumbnail !== input.detail.bannerImage
+    (ep) => Boolean(ep.thumbnail) && !duplicates.has(stillIdentity(ep.thumbnail)!) && ep.thumbnail !== input.detail.coverImage && ep.thumbnail !== input.detail.bannerImage
   ).length;
   const episodeOverviewsCount = episodes.filter((ep) => Boolean(ep.overview?.trim())).length;
   const providersCount = input.detail.streamingProviders?.length ?? 0;
@@ -805,6 +807,8 @@ function mergeEpisodesKeepingRicher(
   if (incomingEps.length === 0) return existingEps;
   if (existingEps.length === 0) return incomingEps;
 
+  const previousDuplicates = repeatedStills(existingEps);
+  const nextDuplicates = repeatedStills(incomingEps);
   const targetLen = Math.max(existingEps.length, incomingEps.length);
   const merged: StreamingEpisodeItem[] = [];
   for (let i = 0; i < targetLen; i++) {
@@ -820,7 +824,9 @@ function mergeEpisodesKeepingRicher(
     }
     merged.push({
       ...next,
-      thumbnail: next.thumbnail || prev.thumbnail,
+      thumbnail: tmdbStill(prev.thumbnail) && !previousDuplicates.has(stillIdentity(prev.thumbnail)!) &&
+        (!tmdbStill(next.thumbnail) || nextDuplicates.has(stillIdentity(next.thumbnail)!))
+        ? prev.thumbnail : next.thumbnail || prev.thumbnail,
       overview: next.overview || prev.overview || null,
       runtime: next.runtime ?? prev.runtime ?? null,
       airingAt: next.airingAt ?? prev.airingAt ?? null,
@@ -955,6 +961,11 @@ export function mergeAnimeSnapshots(
     ...existing.seasonEpisodes,
     ...incoming.seasonEpisodes,
   };
+
+  for (const [key, season] of Object.entries(incoming.seasonEpisodes)) {
+    const prev = existing.seasonEpisodes[key];
+    if (prev) mergedSeasons[key] = { ...season, episodes: mergeEpisodesKeepingRicher(prev.episodes, season.episodes) };
+  }
 
   return buildAnimeSnapshot({
     malId: incoming.malId,

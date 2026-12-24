@@ -1,4 +1,4 @@
-import {applyEpisodeArt, hasTmdbStill, tmdbStill, repeatedStills} from './shared/episodeArt';
+import {applyEpisodeArt, hasTmdbStill, tmdbStill, repeatedStills, stillIdentity} from './shared/episodeArt';
 import { recoverAired } from './shared/releaseTimeline';
 import type {
   AiringScheduleItem,
@@ -2415,7 +2415,7 @@ export async function getRuntimeSnapshotConfig(): Promise<SnapshotPublicConfig |
 }
 
 function seedClientCachesFromSnapshot(snapshot: AnimePageSnapshot): void {
-  setClientCached(`browser_detail_mal_v4:${snapshot.malId}`, snapshot.detail, 5 * 60 * 1000);
+  setClientCached(`browser_detail_mal_v6:${snapshot.malId}`, snapshot.detail, 5 * 60 * 1000);
   if (snapshot.watchOrder) {
     setClientCached(
       `browser_watch_order_mal_v2:${snapshot.malId}`,
@@ -2557,8 +2557,9 @@ export async function persistAnimePageSnapshot(input: {
   return savePromise;
 }
 
-const STILL_BACKFILL_COOLDOWN_MS = 4 * 60 * 60 * 1000;
-const inflightStillBackfills = new Map<number, Promise<AnimeDetail | null>>();
+type StillGuide = Pick<AnimeDetail, 'title' | 'format' | 'streamingEpisodes'> &
+  Partial<Pick<AnimeDetail, 'anilistId' | 'season' | 'seasonYear' | 'romajiTitle' | 'status'>>;
+const inflightStillBackfills = new WeakMap<StreamingEpisodeItem[], Promise<StreamingEpisodeItem[] | null>>();
 
 function parseSnapshotEpisodeNumber(title: string, fallbackIndex: number): number {
   const match = title.match(/^Episode\s+(\d+)/i);
@@ -2569,16 +2570,16 @@ function parseSnapshotEpisodeNumber(title: string, fallbackIndex: number): numbe
   return fallbackIndex + 1;
 }
 
-function findMissingAiredEpisodeNumbers(detail: AnimeDetail): number[] {
+function findMissingAiredEpisodeNumbers(detail: StillGuide): number[] {
   const missing: number[] = [];
   const seen = new Set<number>();
   const episodes = detail.streamingEpisodes ?? [];
   const repeated = repeatedStills(episodes);
   for (let i = 0; i < episodes.length; i++) {
     const ep = episodes[i];
-    if (!ep || ep.isUpcoming) continue;
+    if (!ep || (ep.isUpcoming && detail.status !== 'FINISHED' && !(ep.airingAt && ep.airingAt * 1000 <= Date.now()))) continue;
     const url = tmdbStill(ep.thumbnail);
-    if (url && !repeated.has(url)) continue;
+    if (url && !repeated.has(stillIdentity(url)!)) continue;
     const epNum = parseSnapshotEpisodeNumber(ep.title, i);
     if (!seen.has(epNum)) {
       seen.add(epNum);
@@ -2588,24 +2589,14 @@ function findMissingAiredEpisodeNumbers(detail: AnimeDetail): number[] {
   return missing;
 }
 
-async function backfillMissingEpisodeStills(
-  malId: number,
-  detail: AnimeDetail
-): Promise<AnimeDetail | null> {
+async function fetchRepairedStills(malId: number, detail: StillGuide): Promise<StreamingEpisodeItem[] | null> {
   if (typeof window === 'undefined') return null;
   if (detail.format === 'MOVIE') return null;
 
   const initialMissing = findMissingAiredEpisodeNumbers(detail);
   if (initialMissing.length === 0) return null;
 
-  const cooldownKey = `stills_backfill_v4:${malId}`;
-  const recentCheck = readSwrCache<{ checkedAt: number }>(
-    cooldownKey,
-    STILL_BACKFILL_COOLDOWN_MS
-  );
-  if (recentCheck) return null;
-
-  const existingInflight = inflightStillBackfills.get(malId);
+  const existingInflight = inflightStillBackfills.get(detail.streamingEpisodes);
   if (existingInflight) return existingInflight;
 
   const startMonth =
@@ -2619,11 +2610,10 @@ async function backfillMissingEpisodeStills(
             ? 10
             : null;
 
-  const task = (async (): Promise<AnimeDetail | null> => {
+  const task = (async (): Promise<StreamingEpisodeItem[] | null> => {
     let workingEpisodes = [...(detail.streamingEpisodes ?? [])];
     let totalRecovered = 0;
-    let totalFetchedSeasons = 0;
-    let hadHttpOk = false;
+
 
     for (let pass = 0; pass < 2; pass++) {
       const remainingMissing = findMissingAiredEpisodeNumbers({
@@ -2664,22 +2654,26 @@ async function backfillMissingEpisodeStills(
           }),
         });
         if (!res.ok) break;
-        hadHttpOk = true;
+
         resData = (await res.json()) as MissingStillsResponse;
       } catch {
         break;
       }
 
-      totalFetchedSeasons += resData?.fetchedSeasons ?? 0;
+
       const recoveredMap = resData?.recovered ?? {};
       let passRecovered = 0;
 
       const requested = new Set(remainingMissing);
+      const badPatches = repeatedStills(Object.values(recoveredMap));
+      const retained = new Set(workingEpisodes.map(ep => stillIdentity(ep.thumbnail)).filter(Boolean));
       workingEpisodes = workingEpisodes.map((ep, idx) => {
         const epNum = parseSnapshotEpisodeNumber(ep.title, idx);
-        if (ep.isUpcoming || !requested.has(epNum)) return ep;
+        if (!requested.has(epNum)) return ep;
         const patch = recoveredMap[String(epNum)];
         if (!patch?.thumbnail || (ep.thumbnail && !tmdbStill(patch.thumbnail))) return ep;
+        const identity = stillIdentity(patch.thumbnail);
+        if (!identity || badPatches.has(identity) || retained.has(identity)) return ep;
         passRecovered += 1;
         const isGenericTitle =
           /^Episode\s+\d+(?:\s*[-–:]\s*Episode\s+\d+)?$/i.test(ep.title.trim());
@@ -2699,25 +2693,35 @@ async function backfillMissingEpisodeStills(
       }
     }
 
-    if (hadHttpOk && (totalRecovered > 0 || totalFetchedSeasons > 0)) {
-      writeSwrCache(cooldownKey, { checkedAt: Date.now() });
-    }
-
     if (totalRecovered === 0) return null;
 
-    const upgraded: AnimeDetail = {
-      ...detail,
-      streamingEpisodes: workingEpisodes,
-    };
-    setClientCached(`browser_detail_mal_v6:${malId}`, upgraded);
-    writeSwrCache(`detail_mal_v6:${malId}`, upgraded);
-    return upgraded;
+    return workingEpisodes;
   })().finally(() => {
-    inflightStillBackfills.delete(malId);
+    inflightStillBackfills.delete(detail.streamingEpisodes);
   });
-
-  inflightStillBackfills.set(malId, task);
+  inflightStillBackfills.set(detail.streamingEpisodes, task);
   return task;
+}
+
+async function backfillMissingEpisodeStills(malId: number, detail: AnimeDetail) {
+  const streamingEpisodes = await fetchRepairedStills(malId, detail);
+  if (!streamingEpisodes) return null;
+  const upgraded = { ...detail, streamingEpisodes };
+  setClientCached(`browser_detail_mal_v6:${malId}`, upgraded);
+  writeSwrCache(`detail_mal_v6:${malId}`, upgraded);
+  return upgraded;
+}
+
+export async function repairSeasonStills(data: SeasonEpisodesResponse) {
+  const saved = getClientCached<AnimePageSnapshot>(`browser_snapshot_mal_v1:${data.id}`);
+  const episodes = await fetchRepairedStills(data.id, {
+    ...saved?.detail, title: data.title, format: data.format, status: data.status,
+    streamingEpisodes: data.episodes
+  });
+  if (!episodes) return null;
+  const upgraded = { ...data, episodes };
+  setClientCached(`browser_season_eps_mal_v4:${data.id}`, upgraded, 6 * 60 * 60 * 1000);
+  return upgraded;
 }
 
 export async function loadSeriesDossierWithSnapshot(

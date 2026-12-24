@@ -81,3 +81,14 @@ test('repeated snapshot images are flagged across TMDB sizes', async () => {
   assert.deepEqual([...repeatedStills([{thumbnail:first},{thumbnail:first.replace('original','w300')},
     {thumbnail:buildTmdbStillUrl('two.jpg')}])],[first]);
 });
+
+test('detail cards preserve spoiler protection without repeating the series poster', async () => {
+  const {episodeCardImage,repeatedStills} = await import('../src/lib/shared/episodeArt.ts');
+  const a = buildTmdbStillUrl('first.jpg');
+  const b = buildTmdbStillUrl('second.jpg');
+  const duplicate = repeatedStills([{thumbnail:a},{thumbnail:a+'?v=2',isUpcoming:true}]);
+  assert.equal(episodeCardImage(a,true,new Set(),{}),null);
+  assert.equal(episodeCardImage(a,false,duplicate,{}),null);
+  assert.equal(episodeCardImage(b,false,duplicate,{}),b);
+  assert.equal(episodeCardImage(b,false,duplicate,{[b]:true}),null);
+});

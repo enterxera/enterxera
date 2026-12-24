@@ -1,4 +1,4 @@
-import { buildTmdbStillUrl, repeatedStills, tmdbStill } from '../shared/episodeArt';
+import { buildTmdbStillUrl, repeatedStills, stillIdentity, tmdbStill } from '../shared/episodeArt';
 import {providerGroups} from '../shared/plus';
 import { calendarWeeks } from '../shared/calendarDays';
 import { canonicalOrigin } from '../shared/seo';
@@ -5670,7 +5670,7 @@ async function handleApiRequestInner(
                   const name = ep.title.replace(/^Episode\s+\d+\s*[-:–—]?\s*/i, '').trim();
                   if (name) savedTitle ??= name;
                   const url = tmdbStill(ep.thumbnail);
-                  if (url && !repeatedStills(list).has(url) &&
+                  if (url && !repeatedStills(list).has(stillIdentity(url)!) &&
                       ![detail.bannerImage, detail.coverImage, detail.heroPoster].some(src => tmdbStill(src) === url)) {
                     return { episodeTitle: savedTitle, episodeThumbnail: url, isEpisodeStill: true, thumbnailSource: 'tmdb' };
                   }

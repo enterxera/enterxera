@@ -31,14 +31,26 @@ export function applyEpisodeArt(item: NewReleaseItem, patch: Patch): NewReleaseI
     isEpisodeStill: patch.isEpisodeStill, thumbnailSource: patch.thumbnailSource ?? null };
 }
 
+// Size aliases and cache-busting queries refer to the same TMDB file.
+export function stillIdentity(src?: string | null) {
+  return tmdbStill(src)?.split(/[?#]/)[0] ?? src;
+}
+
 export function repeatedStills(episodes: ReadonlyArray<{thumbnail?:string|null; isUpcoming?:boolean|null}>) {
   const seen = new Set<string>();
   const repeated = new Set<string>();
   for (const ep of episodes) {
-    const url = tmdbStill(ep.thumbnail) ?? ep.thumbnail;
-    if (!url || ep.isUpcoming) continue;
+    const url = stillIdentity(ep.thumbnail);
+    if (!url) continue;
     if (seen.has(url)) repeated.add(url);
     seen.add(url);
   }
   return repeated;
+}
+
+export function episodeCardImage(src: string | null, hidden: boolean,
+    repeated: Set<string>, failed: Record<string, boolean>) {
+  const url = tmdbStill(src) ?? src;
+  if (hidden || !url || failed[url] || repeated.has(stillIdentity(url)!)) return null;
+  return url;
 }

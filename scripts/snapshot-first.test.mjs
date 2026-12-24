@@ -58,3 +58,35 @@ test('cached main metadata is rendered before the server snapshot returns', asyn
   });
   assert.deepEqual(events,[['Saved series',true],'/api/snapshots/987653?optional=1']);
 });
+
+test('saved season repairs duplicate images by episode number and keeps valid art', async t=>{
+  const {repairSeasonStills,fetchSeasonEpisodesFromBrowser}=await import('../src/lib/anilistClient.ts');
+  const base='https://image.tmdb.org/t/p/original/';
+  const data={id:987655,title:'Example',format:'TV',status:'FINISHED',episodes:[
+    {title:'Episode 2',thumbnail:base+'repeat.jpg',isUpcoming:true},
+    {title:'Episode 1',thumbnail:base+'repeat.jpg?v=1'},
+    {title:'Episode 3',thumbnail:base+'third.jpg'}
+  ]};
+  globalThis.window={};
+  t.after(()=>{delete globalThis.window});
+  const calls=[];
+  t.mock.method(globalThis,'fetch',async (url,opts)=>{
+    calls.push([url,JSON.parse(opts.body).missingEpisodes]);
+    return Response.json({recovered:{1:{thumbnail:base+'first.jpg'},2:{thumbnail:base+'second.jpg'}}});
+  });
+  const repaired=await repairSeasonStills(data);
+  assert.deepEqual(calls,[['/api/enrich/missing-stills',[2,1]]]);
+  assert.deepEqual(repaired.episodes.map(e=>e.thumbnail),['second.jpg','first.jpg','third.jpg'].map(x=>base+x));
+  assert.equal(await fetchSeasonEpisodesFromBrowser(data.id),repaired);
+});
+
+test('saved individual thumbnails survive a later response with a repeated image',async()=>{
+  const {sanitizeSnapshotPayload,mergeAnimeSnapshots}=await import('../src/lib/shared/animeSnapshot.ts');
+  const prev=sanitizeSnapshotPayload(snapshot(987656));
+  const bad=snapshot(987656);
+  for(const ep of bad.detail.streamingEpisodes)ep.thumbnail='https://image.tmdb.org/t/p/original/poster.jpg';
+  const next=sanitizeSnapshotPayload(bad);
+  assert.equal(next.completeness.episodeStillsCount,0);
+  const merged=mergeAnimeSnapshots(prev,next);
+  assert.deepEqual(merged.detail.streamingEpisodes.map(e=>e.thumbnail),prev.detail.streamingEpisodes.map(e=>e.thumbnail));
+});

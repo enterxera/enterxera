@@ -1,5 +1,5 @@
 <script lang="ts">
-  import {tmdbStill, repeatedStills} from '../shared/episodeArt';
+  import {episodeCardImage, repeatedStills} from '../shared/episodeArt';
   import RegionGuide from './RegionGuide.svelte';
   import {preferences} from '../preferences';
   import ScrollRail from './ScrollRail.svelte';
@@ -41,6 +41,7 @@
   import { lockBodyScroll, portal } from '../actions/portal';
   import {
     fetchSeasonEpisodesFromBrowser,
+    repairSeasonStills,
     fetchWatchOrderFromBrowser,
     loadSeriesDossierWithSnapshot,
     persistAnimePageSnapshot,
@@ -698,13 +699,21 @@
     loadingSeasonEpisodes = true;
 
     try {
-      const data = await fetchSeasonEpisodesFromBrowser(seasonId, forceReload);
+      let data = await fetchSeasonEpisodesFromBrowser(seasonId, forceReload);
       if (reqSeq === seasonRequestSeq && detail) {
         seasonEpisodesData = data;
         loadingSeasonEpisodes = false;
+        // Show saved JSON while repairing only missing or duplicated artwork.
+        const repaired = await repairSeasonStills(data).catch(() => null);
+        if (reqSeq !== seasonRequestSeq || !detail) return;
+        if (repaired) {
+          data = repaired;
+          seasonEpisodesData = repaired;
+        }
         const key = String(seasonId);
         const existingSeason = currentSnapshot?.seasonEpisodes?.[key];
-        if (!existingSeason || existingSeason.episodes.length !== data.episodes.length) {
+        if (!existingSeason || existingSeason.episodes.length !== data.episodes.length ||
+            data.episodes.some((ep, i) => ep.thumbnail !== existingSeason.episodes[i]?.thumbnail)) {
           const nextSeasons = {
             ...(currentSnapshot?.seasonEpisodes ?? {}),
             [key]: data,
@@ -2825,6 +2834,10 @@
           </div>
         {/if}
 
+        {#if $preferences.shield && orderedStreamingEpisodes.some(ep => !watchedEpisodeSet.has(ep.epNum))}
+          <p class="mt-4 text-sm text-sky-200">Spoiler shield hides unwatched episode images.</p>
+        {/if}
+
         {#if isPaginatedEpisodes && episodeRangeBatches.length > 1}
           <div class="mt-5 flex items-center gap-2">
             <button
@@ -2871,8 +2884,7 @@
             {@const isCurrentlyPlaying = activeEpisodeIndex === ep.originalIndex}
             {@const isWatched = watchedEpisodeSet.has(ep.epNum)}
             {@const hiddenEpisode = $preferences.shield && !isWatched}
-            {@const candidate = tmdbStill(ep.thumbnail) ?? ep.thumbnail}
-            {@const still = hiddenEpisode ? displayedSeasonFallbackImage : candidate && !duplicateArt.has(candidate) && !episodeFailedMap[candidate] ? candidate : null}
+            {@const still = episodeCardImage(ep.thumbnail, hiddenEpisode, duplicateArt, episodeFailedMap)}
             {#if ep.inSiteEmbedUrl}
               <div
                 class="gpu-layer group flex flex-col overflow-hidden rounded-2xl border text-left transition-transform duration-200 ease-out hover:-translate-y-1 {isCurrentlyPlaying
