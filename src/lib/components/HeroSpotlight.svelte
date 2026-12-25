@@ -1,6 +1,6 @@
 <script lang="ts">
   import {preferences} from '../preferences';
-  import { ArrowRight, Bookmark, Check, ChevronLeft, ChevronRight, Play } from 'lucide-svelte';
+  import { ArrowRight, Bookmark, Check, ChevronLeft, ChevronRight, Pause, Play } from 'lucide-svelte';
   import { fade, fly } from 'svelte/transition';
   import { watchImg } from '../utils/imgAction';
   import { splitTitleSeasonPart } from '../utils/titleLogo';
@@ -19,6 +19,8 @@
 
   let activeIndex = $state(0);
   let paused = $state(false);
+  let touching = $state(false);
+  let keyboardFocus = $state(false);
   let imageFailed = $state<Record<string, boolean>>({});
   let imageLoaded = $state<Record<string, boolean>>({});
   let logoFailed = $state<Record<string, boolean>>({});
@@ -30,7 +32,7 @@
   let reduced = $state(false);
   let visible = $state(true);
   let stage: HTMLElement;
-  let stopped = $derived(paused || suspended || reduced || !visible);
+  let stopped = $derived(paused || touching || keyboardFocus || suspended || reduced || !visible);
   $effect(() => {
     const media = matchMedia('(prefers-reduced-motion: reduce)');
     const update = () => {
@@ -85,11 +87,11 @@
     if (e.touches.length !== 1) return;
     touchStartX = e.touches[0].clientX;
     touchStartY = e.touches[0].clientY;
-    paused = true;
+    touching = true;
   }
 
   function handleTouchEnd(e: TouchEvent) {
-    paused = false;
+    touching = false;
     if (e.changedTouches.length !== 1 || heroWorks.length <= 1) return;
     const dx = e.changedTouches[0].clientX - touchStartX;
     const dy = e.changedTouches[0].clientY - touchStartY;
@@ -100,7 +102,7 @@
   }
 
   function handleKeydown(e: KeyboardEvent) {
-    if (heroWorks.length <= 1) return;
+    if (!stage?.contains(e.target as Node) || heroWorks.length <= 1) return;
     if (e.key === 'ArrowRight') {
       e.preventDefault();
       nextSlide();
@@ -188,18 +190,26 @@
   }
 </script>
 
-<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<svelte:window onkeydown={handleKeydown} />
+{#snippet playback()}
+  {#if !reduced && !suspended && heroWorks.length > 1}
+    <button type="button" class="motion-control" aria-label={paused ? 'Play slideshow' : 'Pause slideshow'}
+      onclick={() => { keyboardFocus = false; paused = !paused; }}>
+      {#if paused}<Play size={15} fill="currentColor" />{:else}<Pause size={15} fill="currentColor" />{/if}
+    </button>
+  {/if}
+{/snippet}
+
 <section
   id="top" style:--anime-accent={/^#[0-9a-f]{6}$/i.test(currentWork?.coverColor??"")?currentWork?.coverColor:"#38bdf8"} bind:this={stage}
   aria-label="Featured trending anime"
   aria-roledescription="carousel"
-  onmouseenter={() => (paused = true)}
-  onmouseleave={() => (paused = false)}
-  onfocusin={() => (paused = true)}
-  onfocusout={() => (paused = false)}
+  class:still={stopped}
+  onfocusin={(event) => keyboardFocus = (event.target as HTMLElement).matches(':focus-visible:not(.motion-control)')}
+  onfocusout={() => keyboardFocus = false}
+  ontouchcancel={() => touching = false}
   ontouchstart={handleTouchStart}
   ontouchend={handleTouchEnd}
-  onkeydown={handleKeydown}
   class="relative w-full overflow-hidden bg-[#040814]"
 >
   {#if loading || featuredWorks.length === 0}
@@ -233,7 +243,7 @@
               alt={`${currentWork.title} key art`}
               decoding="async"
               referrerpolicy="no-referrer"
-              style:animation-play-state={stopped ? 'paused' : 'running'} class="animate-ken-burns gpu-layer h-full w-full object-cover transition-opacity duration-300 {currentWork.bannerImage ? 'object-[55%_25%]' : 'object-[center_20%]'} {imageLoaded[bannerSrc] ? 'opacity-100' : 'opacity-0'}"
+              style:animation-play-state={stopped ? 'paused' : 'running'} class="cinema-art gpu-layer h-full w-full object-cover transition-opacity duration-300 {currentWork.bannerImage ? 'object-[55%_25%]' : 'object-[center_20%]'} {imageLoaded[bannerSrc] ? 'opacity-100' : 'opacity-0'}"
             />
           {:else}
             <div
@@ -261,25 +271,33 @@
         </div>
       {/key}
 
+      <div class="atmosphere" aria-hidden="true">
+        <div class="bloom"></div>
+        {#each Array(16) as _, i}
+          <i style:left={(i * 37 + 7) % 100 + '%'} style:top={(i * 23 + 12) % 95 + '%'}
+            style:animation-delay={-i * 1.43 + 's'} style:animation-duration={5 + i % 6 + 's'}></i>
+        {/each}
+      </div>
+
       <!-- Foreground Cinema Content -->
       <div
         class="relative z-10 mx-auto flex min-h-[580px] max-w-[1440px] flex-col justify-end px-4 pt-[calc(5rem_+_env(safe-area-inset-top))] pb-8 sm:min-h-[650px] sm:px-6 sm:pt-[calc(6rem_+_env(safe-area-inset-top))] sm:pb-10 lg:min-h-[720px] lg:px-10 lg:pb-12"
       >
         <div class="flex flex-col justify-between gap-6 lg:flex-row lg:items-end lg:gap-10">
           <!-- Left Editorial Spotlight Stack -->
-          <div class="spotlight grid max-w-2xl" style:--tone={accentColor}>
+          <div class="spotlight grid min-w-0 max-w-2xl" style:--tone={accentColor}>
           {#key currentWork.id}
             <div
-              in:fly={{ y: 20, duration: reduced ? 0 : 500, delay: 60 }}
+              in:fly={{ x: reduced ? 0 : -18, duration: reduced ? 0 : 540, delay: reduced ? 0 : 135 }}
               out:fade={{ duration: reduced ? 0 : 220 }}
-              class="col-start-1 row-start-1 max-w-2xl"
+              class="col-start-1 row-start-1 min-w-0 max-w-2xl [overflow-wrap:anywhere]"
             >
               <div
                 class="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-semibold tracking-wider text-slate-200/85 uppercase"
               >
                 <span class="rank inline-flex items-center gap-2 text-cyan-100">
                   <span
-                    class="inline-block h-3.5 w-1 rounded-full bg-gradient-to-b from-[#22D3EE] to-[#2563EB]"
+                    class="pulse"
                     aria-hidden="true"
                   ></span>
                   <span class="font-mono tabular-nums">#{String(activeIndex + 1).padStart(2, '0')} Trending</span>
@@ -296,7 +314,7 @@
 
               {#if currentWork.titleLogo && !logoFailed[currentWork.titleLogo]}
                 {@const logoSrc = currentWork.titleLogo}
-                <div in:fly={{ y: 16, duration: 340, delay: 80 }} class="mt-4">
+                <div in:fly={{ y: reduced ? 0 : 16, duration: reduced ? 0 : 340, delay: reduced ? 0 : 80 }} class="mt-4">
                   <h1 class="sr-only">{currentWork.title}</h1>
                   <div class="relative min-h-[64px]">
                     {#if !logoLoaded[logoSrc]}
@@ -328,7 +346,7 @@
                   {/if}
                 </div>
               {:else}
-                <div in:fly={{ y: 16, duration: 340, delay: 80 }} class="mt-3.5">
+                <div in:fly={{ y: reduced ? 0 : 16, duration: reduced ? 0 : 340, delay: reduced ? 0 : 80 }} class="mt-3.5">
                   <h1 class="exe-carved-title font-display text-[clamp(2.2rem,4.8vw,4.1rem)] leading-[1.04] font-bold tracking-tight [text-wrap:balance]">
                     {titleParts?.baseTitle || currentWork.title}
                   </h1>
@@ -348,7 +366,7 @@
 
               <!-- Clean Inline Editorial Metadata -->
               <div
-                in:fly={{ y: 12, duration: 320, delay: 120 }}
+                in:fly={{ y: reduced ? 0 : 12, duration: reduced ? 0 : 320, delay: reduced ? 0 : 120 }}
                 class="mt-3.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-200/90 sm:text-sm"
               >
                 {#if currentWork.malScore}
@@ -378,7 +396,7 @@
               </div>
 
               <p
-                in:fly={{ y: 12, duration: 320, delay: 155 }}
+                in:fly={{ y: reduced ? 0 : 12, duration: reduced ? 0 : 320, delay: reduced ? 0 : 155 }}
                 class="mt-3.5 line-clamp-2 max-w-xl text-sm leading-[1.68] text-slate-200/82 sm:mt-4 sm:line-clamp-3 sm:text-[15px]"
               >
                 {currentWork.description}
@@ -386,13 +404,13 @@
 
               <!-- Tactile Cinema CTAs -->
               <div
-                in:fly={{ y: 12, duration: 320, delay: 190 }}
+                in:fly={{ y: reduced ? 0 : 12, duration: reduced ? 0 : 320, delay: reduced ? 0 : 190 }}
                 class="mt-6 flex flex-col items-stretch gap-2.5 sm:mt-7 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3.5"
               >
                 <button
                   type="button"
                   onclick={() => onSelectAnime(currentWork)}
-                  class="group inline-flex min-h-[46px] items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] px-6 py-3 text-xs font-bold tracking-wide text-white uppercase whitespace-nowrap shrink-0 shadow-[0_12px_32px_rgba(14,165,233,0.42)] transition-all duration-150 hover:brightness-110 active:scale-[0.98] sm:text-sm"
+                  class="explore group inline-flex min-h-[46px] items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] px-6 py-3 text-xs font-bold tracking-wide text-white uppercase whitespace-nowrap shrink-0 shadow-[0_12px_32px_rgba(14,165,233,0.42)] transition-all duration-150 hover:brightness-110 active:scale-[0.98] sm:text-sm"
                 >
                   <Play class="h-4 w-4 fill-white transition-transform duration-150 group-hover:scale-110" />
                   <span>{$preferences.lang==='si'?'විස්තර බලන්න':'Explore Series'}</span>
@@ -418,7 +436,7 @@
           </div>
 
           <!-- Right / Bottom Cinema Carousel Controls -->
-          <div class="flex w-full flex-col gap-3 lg:w-auto lg:items-end">
+          <div class="flex w-full flex-col gap-3 lg:w-auto lg:shrink-0 lg:items-end">
             <!-- Mobile: Sleek Segmented Progress Bar + Next Up + Prev/Next -->
             <div class="flex flex-col gap-2.5 lg:hidden">
               <div class="flex items-center gap-1.5" role="tablist" aria-label="Select featured anime">
@@ -452,18 +470,19 @@
                   <button
                     type="button"
                     onclick={nextSlide}
-                    class="flex min-w-0 items-center gap-2.5 text-left transition-opacity hover:opacity-90"
+                    class="flex min-w-0 items-center gap-2.5 text-left max-[380px]:flex-col max-[380px]:items-start max-[380px]:gap-1 transition-opacity hover:opacity-90"
                   >
                     <span class="font-mono text-[11px] font-semibold text-[#38BDF8] uppercase shrink-0">
                       Up Next
                     </span>
-                    <span class="truncate text-xs font-semibold text-slate-200">
+                    <span class="max-w-full truncate text-xs font-semibold text-slate-200">
                       {nextWork.title}
                     </span>
                   </button>
                 {/if}
 
                 <div class="flex items-center gap-2 shrink-0">
+                  {@render playback()}
                   <span class="font-mono text-[11px] font-semibold text-slate-300/80 tabular-nums">
                     {String(activeIndex + 1).padStart(2, '0')}/{String(heroWorks.length).padStart(2, '0')}
                   </span>
@@ -488,7 +507,7 @@
             </div>
 
             <!-- Desktop: Interactive Poster Filmstrip Dock + Counter & Arrows -->
-            <div class="hidden lg:flex lg:flex-col lg:items-end lg:gap-3">
+            <div class="filmstrip hidden lg:flex lg:flex-col lg:items-end lg:gap-4">
               <div class="flex items-center gap-3">
                 {#if nextWork}
                   <button
@@ -502,6 +521,7 @@
                   <span class="hidden xl:inline text-slate-600" aria-hidden="true">|</span>
                 {/if}
 
+                {@render playback()}
                 <span class="font-mono text-xs font-semibold text-slate-300/85 tabular-nums">
                   {String(activeIndex + 1).padStart(2, '0')} / {String(heroWorks.length).padStart(2, '0')}
                 </span>
@@ -591,7 +611,61 @@
   .spotlight{position:relative;isolation:isolate;text-shadow:0 2px 16px #000}
   .spotlight::before{content:"";position:absolute;inset:-12% -15%;z-index:-1;background:radial-gradient(ellipse at 35% 60%,#030918cc,transparent 72%);pointer-events:none}
   .rank{border:1px solid color-mix(in srgb,var(--tone),white 35%);border-radius:999px;padding:6px 12px;background:color-mix(in srgb,var(--tone) 30%,#050b1a);box-shadow:0 0 30px color-mix(in srgb,var(--tone) 35%,transparent)}
-  @media(min-width:1024px){.spotlight{padding:24px;border-left:3px solid var(--tone);background:linear-gradient(105deg,#040917c9,transparent 92%);border-radius:0 24px 24px 0}}
+  .atmosphere {
+    position:absolute; inset:0; overflow:hidden; pointer-events:none;
+    background:linear-gradient(0deg,#040814,transparent 20%);
+  }
+  .bloom {
+    position:absolute; inset:15% -12% -24% 36%;
+    background:radial-gradient(ellipse, color-mix(in srgb,var(--anime-accent) 25%,transparent), transparent 68%);
+  }
+  .atmosphere i,.pulse {
+    width:6px; height:6px; border-radius:50%; background:#bafaff;
+    box-shadow:0 0 8px #22d3ee,0 0 16px var(--anime-accent);
+  }
+  .atmosphere i { position:absolute; width:3px; height:3px; opacity:0 }
+  .atmosphere i:nth-child(3n) { background:var(--anime-accent); width:5px; height:5px }
+  .filmstrip {
+    padding:14px 16px 16px; border-radius:24px;
+    background:linear-gradient(130deg,#0a1935b8,#030917e6);
+    border:1px solid #bae6fd30; box-shadow:inset 0 1px #ffffff0d,0 18px 46px #0005;
+    backdrop-filter:blur(14px);
+  }
+  .motion-control {
+    display:grid; place-items:center; width:38px; height:38px; border-radius:50%;
+    border:1px solid #7dd3fc55; color:#cffafe; background:#0c2142;
+  }
+  .motion-control:hover { background:#155e75 }
+  .explore { position:relative; isolation:isolate; overflow:hidden }
+  .explore::before {
+    content:''; position:absolute; inset:0; z-index:-1;
+    background:linear-gradient(110deg,transparent 33%,#ffffff45,transparent 67%);
+    transform:translateX(-110%);
+  }
+  @media(min-width:1024px){
+    .spotlight{padding:24px 12px 24px 24px;background:linear-gradient(105deg,#040917b3,transparent 92%)}
+    .spotlight::after {
+      content:''; position:absolute; left:0; top:4%; bottom:4%; width:2px;
+      background:linear-gradient(transparent,var(--anime-accent) 25%,#67e8f9 70%,transparent);
+    }
+  }
+  @media(max-width:767px){
+    .atmosphere i:nth-child(even){display:none}
+    .bloom{inset:0 -40% 25% 10%}
+  }
+  @media(prefers-reduced-motion:no-preference){
+    .cinema-art { animation:pan 12s ease-in-out infinite alternate }
+    .bloom { animation:drift 8s ease-in-out infinite alternate }
+    .atmosphere i { animation-name:rise; animation-iteration-count:infinite; animation-timing-function:linear }
+    .pulse { animation:beat 2s ease-in-out infinite }
+    .explore::before { animation:shine 7s ease-in-out infinite }
+    .still :is(.cinema-art,.bloom,.atmosphere i,.pulse), .still .explore::before { animation-play-state:paused }
+  }
+  @keyframes pan { from {transform:scale(1.01)} to {transform:scale(1.105) translate(-1.4%,.8%)} }
+  @keyframes drift { to {transform:translate(-12%,-9%);opacity:.52} }
+  @keyframes rise { 0%{transform:translate(-16px,86px)} 35%{opacity:.75} 100%{transform:translate(28px,-94px);opacity:0} }
+  @keyframes beat { 50%{transform:scale(1.45);opacity:.6} }
+  @keyframes shine { 0%,12%{transform:translateX(-110%)} 32%,100%{transform:translateX(110%)} }
   @media(max-width:639px){#top{touch-action:pan-y pinch-zoom}.spotlight{font-size:14px}}
   @media(max-width:639px){
     #top h1{overflow-wrap:anywhere;font-size:clamp(1.75rem,8vw,2.2rem)}
