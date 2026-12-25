@@ -648,9 +648,9 @@
         </div>
 
         <!-- Hero Identity Grid -->
-        <div class="mt-8 flex flex-col gap-7 sm:mt-10 lg:flex-row lg:items-end lg:gap-10">
+        <div class="mt-6 flex flex-col gap-6 sm:mt-10 sm:flex-row sm:items-center lg:items-end lg:gap-10">
           <!-- Character Portrait & Official Gallery Switcher -->
-          <div class="w-44 shrink-0 sm:w-52 lg:w-60">
+          <div class="w-44 shrink-0 self-center sm:w-48 lg:self-end lg:w-60">
             {#if activePortraitUrl && !portraitFailed}
               <button
                 type="button"
@@ -750,7 +750,7 @@
               {/if}
             </div>
 
-            <h1 class="mt-3 font-display text-3xl font-extrabold tracking-tight text-white sm:text-5xl lg:text-6xl">
+            <h1 class="mt-3 font-display text-3xl font-extrabold tracking-tight text-white [overflow-wrap:anywhere] sm:text-4xl md:text-5xl lg:text-6xl">
               {detail.name}
             </h1>
 
@@ -821,6 +821,26 @@
       </div>
     </section>
 
+    <nav aria-label="Character sections" class="sticky top-[calc(72px_+_env(safe-area-inset-top))] z-30 border-b border-sky-300/15 bg-[#050c1d]/95 backdrop-blur md:top-[calc(64px_+_env(safe-area-inset-top))]">
+      <div class="no-scrollbar mx-auto flex max-w-[1440px] gap-2 overflow-x-auto px-4 py-2 sm:px-6 lg:px-10">
+        {#each [
+          { id: 'stats', label: 'Stats & abilities', visible: hasCombatOrPowerProfile || vitalStatTiles.length || hasIdentityOrLineage || loadingLore },
+          { id: 'bio', label: 'Biography', visible: true },
+          { id: 'va', label: 'Voice cast', visible: detail.voiceActors.length },
+          { id: 'media', label: 'Appearances', visible: detail.animeAppearances.length || detail.mangaAppearances.length }
+        ] as item}
+          {#if item.visible}
+            <button type="button" class="min-h-11 shrink-0 rounded-xl bg-sky-400/10 px-4 text-xs font-semibold text-sky-100 transition-colors hover:bg-sky-400/20 focus-visible:outline-cyan-300 sm:text-sm"
+              onclick={() => {
+                const heading = document.getElementById('character-' + item.id + '-heading');
+                heading?.focus({ preventScroll: true });
+                heading?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+              }}>{item.label}</button>
+          {/if}
+        {/each}
+      </div>
+    </nav>
+
     <!-- 2. TWO-COLUMN CHARACTER DOSSIER -->
     <div class="mx-auto max-w-[1440px] px-4 pt-8 sm:px-6 sm:pt-10 lg:px-10">
       <div class="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:gap-10">
@@ -831,7 +851,7 @@
             <section aria-labelledby="character-stats-heading" class="space-y-6">
               <div class="flex flex-wrap items-end justify-between gap-3 border-b border-sky-300/15 pb-4">
                 <div>
-                  <h2 id="character-stats-heading" class="font-display text-xl font-extrabold tracking-tight text-white sm:text-2xl">
+                  <h2 id="character-stats-heading" tabindex="-1" class="scroll-mt-[calc(11rem_+_env(safe-area-inset-top))] font-display text-xl font-extrabold tracking-tight text-white sm:text-2xl">
                     Powers, Abilities & Character Stats
                   </h2>
                   <p class="mt-0.5 text-xs text-slate-400">
@@ -1168,7 +1188,7 @@
           <section aria-labelledby="character-bio-heading" class="rounded-3xl border border-sky-300/15 bg-[#08132B]/85 p-6 shadow-[0_18px_48px_rgba(3,10,28,0.45)] sm:p-8">
             <div class="flex flex-wrap items-center justify-between gap-3 border-b border-sky-300/12 pb-4">
               <div>
-                <h2 id="character-bio-heading" class="font-display text-xl font-extrabold tracking-tight text-white sm:text-2xl">
+                <h2 id="character-bio-heading" tabindex="-1" class="scroll-mt-[calc(11rem_+_env(safe-area-inset-top))] font-display text-xl font-extrabold tracking-tight text-white sm:text-2xl">
                   Biography & Background
                 </h2>
                 <p class="mt-0.5 text-xs text-slate-400">
@@ -1255,7 +1275,7 @@
             <section aria-labelledby="character-va-heading">
               <div class="flex flex-wrap items-end justify-between gap-4 border-b border-sky-300/15 pb-4">
                 <div>
-                  <h2 id="character-va-heading" class="font-display text-xl font-extrabold tracking-tight text-white sm:text-2xl">
+                  <h2 id="character-va-heading" tabindex="-1" class="scroll-mt-[calc(11rem_+_env(safe-area-inset-top))] font-display text-xl font-extrabold tracking-tight text-white sm:text-2xl">
                     Voice Actors
                   </h2>
                   <p class="mt-0.5 text-xs text-slate-400">
@@ -1341,7 +1361,7 @@
             <section aria-labelledby="character-media-heading">
               <div class="flex flex-wrap items-end justify-between gap-4 border-b border-sky-300/15 pb-4">
                 <div>
-                  <h2 id="character-media-heading" class="font-display text-xl font-extrabold tracking-tight text-white sm:text-2xl">
+                  <h2 id="character-media-heading" tabindex="-1" class="scroll-mt-[calc(11rem_+_env(safe-area-inset-top))] font-display text-xl font-extrabold tracking-tight text-white sm:text-2xl">
                     Series Appearances
                   </h2>
                   <p class="mt-0.5 text-xs text-slate-400">
@@ -1460,7 +1480,7 @@
 
         <!-- Sticky Right Profile Sheet -->
         <aside class="lg:col-span-4">
-          <div class="space-y-6 lg:sticky lg:top-24">
+          <div class="space-y-6 lg:sticky lg:top-36">
             <!-- Character Vital Specs -->
             <div class="rounded-3xl border border-sky-300/15 bg-[#08132B]/90 p-6 shadow-[0_18px_48px_rgba(3,10,28,0.45)]">
               <div class="flex items-center gap-2.5 border-b border-sky-300/12 pb-4">

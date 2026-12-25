@@ -161,6 +161,7 @@
   let activeEmbedId = $state<string | null>(null);
   let activeEpisodeIndex = $state<number | null>(null);
   let currentSnapshot = $state<AnimePageSnapshot | null>(null);
+  let episodeQuery = $state('');
   let episodeFilter = $state<'all' | 'canon' | 'filler'>('all');
   let episodeProgressMap = $state<Record<string, EpisodeWatchProgressEntry>>({});
   let framevmaxReviewMap = $state<Record<number, { episode: number; youtubeId: string; url: string; quality: string }>>({});
@@ -259,6 +260,7 @@
     showAllThemes = false;
     showAllEpisodes = false;
     episodePage = 0;
+    episodeQuery = '';
     episodeFilter = 'all';
     sourceMangaModalOpen = false;
     sourceMangaTarget = null;
@@ -685,6 +687,7 @@
     activeEpisodeIndex = null;
     showAllEpisodes = false;
     episodePage = 0;
+    episodeQuery = '';
     episodeFilter = 'all';
     seasonEpisodesError = null;
 
@@ -809,13 +812,17 @@
   });
 
   let filteredStreamingEpisodes = $derived.by(() => {
-    if (episodeFilter === 'canon') {
-      return indexedStreamingEpisodes.filter((ep) => !ep.isFiller && !ep.isRecap);
-    }
-    if (episodeFilter === 'filler') {
-      return indexedStreamingEpisodes.filter((ep) => Boolean(ep.isFiller || ep.isRecap));
-    }
-    return indexedStreamingEpisodes;
+    const query = episodeQuery.trim().toLowerCase();
+    const number = query.match(/^(?:ep(?:isode)?\s*|#)?(\d+)$/);
+    return indexedStreamingEpisodes.filter((ep) => {
+      const extra = ep.isFiller || ep.isRecap;
+      if (episodeFilter === 'canon' && extra) return false;
+      if (episodeFilter === 'filler' && !extra) return false;
+      if (!query) return true;
+      if (number) return ep.epNum === Number(number[1]);
+      if ($preferences.shield && !watchedEpisodeSet.has(ep.epNum)) return false;
+      return ep.title?.toLowerCase().includes(query);
+    });
   });
 
   let sortedStreamingEpisodes = $derived.by(() => {
@@ -1001,6 +1008,13 @@
     const tabs: Array<{ id: string; label: string }> = [
       { id: 'detail-overview', label: 'Overview' },
     ];
+    tabs.push({
+      id: 'detail-episodes',
+      label:
+        activeEpisodesList.length > 0
+          ? `Episodes (${activeEpisodesList.length})`
+          : 'Episodes',
+    });
     if (hasThemeSongs) {
       tabs.push({ id: 'detail-themes', label: 'Theme Songs' });
     }
@@ -1010,13 +1024,6 @@
     if (activeStreamingProviders.length > 0) {
       tabs.push({ id: 'detail-where-to-watch', label: 'Where to Watch' });
     }
-    tabs.push({
-      id: 'detail-episodes',
-      label:
-        activeEpisodesList.length > 0
-          ? `Episodes (${activeEpisodesList.length})`
-          : 'Episodes',
-    });
     tabs.push({ id: 'detail-cast', label: 'Cast & Staff' });
     tabs.push({ id: 'detail-reviews', label: 'Reviews' });
     if (detail.recommendations.length > 0) {
@@ -1180,7 +1187,7 @@
     <!-- 1. CRUNCHYROLL FULL-BLEED CINEMATIC HERO STAGE -->
     <section class="relative w-full bg-[#040814] {statusMenuOpen ? 'z-[35]' : 'z-10'}">
       {#if showTrailer && detail.trailer?.site === 'youtube'}
-        <div class="mx-auto max-w-[1440px] px-4 pt-24 pb-10 sm:px-6 sm:pt-24 lg:px-10 lg:pt-28">
+        <div class="mx-auto max-w-[1440px] px-4 pt-[calc(6rem_+_env(safe-area-inset-top))] pb-7 sm:px-6 lg:px-10 lg:pt-28">
           <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
             <button
               type="button"
@@ -1293,10 +1300,10 @@
             </div>
 
             <!-- Main Crunchyroll Poster + Series Metadata Lockup -->
-            <div class="mt-8 flex flex-col gap-8 lg:mt-10 lg:flex-row lg:items-end">
+            <div class="mt-6 flex flex-col gap-5 sm:mt-8 sm:gap-7 lg:mt-10 lg:flex-row lg:items-end">
               <!-- Floating Crisp Poster -->
-              <div class="flex items-end gap-5 lg:block lg:shrink-0">
-                <div class="relative aspect-[2/3] w-28 shrink-0 overflow-hidden rounded-2xl border border-sky-300/25 bg-[#08132B] shadow-[0_24px_60px_rgba(2,10,30,0.9)] sm:w-36 lg:w-56">
+              <div class="flex items-center gap-4 sm:gap-6 lg:block lg:shrink-0">
+                <div class="relative aspect-[2/3] w-[clamp(5rem,28vw,7rem)] shrink-0 overflow-hidden rounded-2xl border border-sky-300/25 bg-[#08132B] shadow-[0_24px_60px_rgba(2,10,30,0.9)] sm:w-36 lg:w-56 xl:w-64">
                   {#if detailPosterSrc && !posterFailedMap[detailPosterSrc]}
                     {#if !posterLoadedMap[detailPosterSrc]}
                       <div class="exe-shimmer absolute inset-0"></div>
@@ -1324,8 +1331,8 @@
                   {/if}
                 </div>
 
-                <!-- Mobile Quick Sub-title next to small poster -->
-                <div class="lg:hidden">
+                <!-- Compact title beside the poster -->
+                <div class="min-w-0 flex-1 [overflow-wrap:anywhere] lg:hidden">
                   <div class="text-xs font-bold tracking-wider text-[#38BDF8] uppercase">
                     {detail.studios[0] ?? detail.format}
                   </div>
@@ -1345,7 +1352,7 @@
                         src={mobLogoUrl}
                         alt=""
                         referrerpolicy="no-referrer"
-                        class="exe-carved-logo gpu-layer max-h-20 w-auto max-w-[220px] object-contain object-left transition-opacity duration-200 sm:max-h-24 sm:max-w-[280px] {logoLoadedMap[mobLogoUrl] ? 'opacity-100' : 'absolute inset-0 opacity-0'}"
+                        class="exe-carved-logo gpu-layer max-h-20 w-auto max-w-full object-contain object-left transition-opacity duration-200 sm:max-h-24 sm:max-w-[min(100%,280px)] {logoLoadedMap[mobLogoUrl] ? 'opacity-100' : 'absolute inset-0 opacity-0'}"
                       />
                     </div>
                     {#if titleParts?.seasonPart}
@@ -2789,7 +2796,25 @@
         </div>
       {/if}
 
-      {#if loadingSeasonEpisodes || (activeEpisodeSeasonId === detail.id && enrichingEpisodes && orderedStreamingEpisodes.length === 0)}
+      {#if activeEpisodesList.length}
+        <div class="mt-5 flex flex-wrap items-center gap-3 rounded-2xl border border-sky-300/15 bg-[#08152d] p-3 sm:px-4">
+          <label class="flex min-h-11 w-full items-center gap-2 rounded-xl border border-sky-200/20 bg-[#040c1c] px-3 focus-within:border-cyan-300 sm:max-w-md sm:flex-1">
+            <Search class="h-4 w-4 shrink-0 text-cyan-300" />
+            <input type="search" aria-label="Find episode by number or title"
+              placeholder="Episode number or title"
+              class="min-w-0 flex-1 bg-transparent text-base text-white outline-none placeholder:text-slate-400 sm:text-sm"
+              bind:value={episodeQuery} oninput={() => { episodePage = 0; showAllEpisodes = false; }} />
+          </label>
+          <span role="status" class="text-xs font-semibold text-sky-200 tabular-nums">
+            {filteredStreamingEpisodes.length} of {activeEpisodesList.length} episodes
+          </span>
+          {#if $preferences.shield}
+            <span class="text-xs text-slate-300 sm:ml-auto">Use numbers for unwatched episodes</span>
+          {/if}
+        </div>
+      {/if}
+
+      {#if loadingSeasonEpisodes || (activeEpisodeSeasonId === detail.id && enrichingEpisodes && activeEpisodesList.length === 0)}
         <AnimeSkeletonScreen variant="episodes" label="Loading episode guide..." />
       {:else if seasonEpisodesError}
         <div class="mt-6 rounded-2xl border border-sky-300/15 bg-[#09152E]/85 p-6 text-center sm:p-8">
@@ -2880,7 +2905,7 @@
           </div>
         {/if}
 
-        <div class="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-4">
+        <div class="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3 xl:grid-cols-4">
           {#each orderedStreamingEpisodes as ep (`${activeEpisodeSeasonId}-${ep.epNum}-${ep.title}`)}
             {@const isCurrentlyPlaying = activeEpisodeIndex === ep.originalIndex}
             {@const isWatched = watchedEpisodeSet.has(ep.epNum)}
@@ -3242,7 +3267,7 @@
               Next Range
             </button>
           </div>
-        {:else if activeEpisodesList.length > 12}
+        {:else if sortedStreamingEpisodes.length > 12}
           <div class="mt-6 flex justify-center">
             <button
               type="button"
@@ -3251,10 +3276,18 @@
             >
               {showAllEpisodes
                 ? 'Show Fewer Episodes'
-                : `Show All ${activeEpisodesList.length} Episodes`}
+                : `Show All ${sortedStreamingEpisodes.length} Episodes`}
             </button>
           </div>
         {/if}
+      {:else if activeEpisodesList.length}
+        <div class="mt-6 rounded-2xl border border-sky-300/15 p-6 text-center">
+          <p class="text-sm text-slate-200">No episodes match your search and filters.</p>
+          <button type="button" class="mt-2 min-h-11 px-4 text-sm font-bold text-cyan-300 hover:underline"
+            onclick={() => { episodeQuery = ''; episodeFilter = 'all'; episodePage = 0; showAllEpisodes = false; }}>
+            Clear search and filters
+          </button>
+        </div>
       {:else}
         <!-- Honest 100% Real Empty State when no episode guide is published yet -->
         <div class="mt-6 flex flex-col items-start justify-between gap-6 rounded-2xl border border-sky-300/15 bg-[#09152E]/85 p-6 sm:flex-row sm:items-center">
