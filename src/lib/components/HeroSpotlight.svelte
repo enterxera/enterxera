@@ -206,7 +206,7 @@
     <AnimeSkeletonScreen variant="hero" label="Loading featured anime spotlight..." />
   {:else if currentWork}
     {@const accentColor = currentWork.coverColor || '#2563EB'}
-    <div class="relative h-[580px] w-full overflow-hidden sm:h-[650px] lg:h-[720px]">
+    <div class="relative w-full overflow-hidden">
       <!-- Backdrop Stage -->
       {#key currentWork.id}
         {@const bannerSrc = currentWork.bannerImage || currentWork.heroPoster || currentWork.coverImage}
@@ -263,7 +263,7 @@
 
       <!-- Foreground Cinema Content -->
       <div
-        class="relative z-10 mx-auto flex h-[580px] max-w-[1440px] flex-col justify-end px-4 pt-20 pb-8 sm:h-[650px] sm:px-6 sm:pt-24 sm:pb-10 lg:h-[720px] lg:px-10 lg:pb-12"
+        class="relative z-10 mx-auto flex min-h-[580px] max-w-[1440px] flex-col justify-end px-4 pt-[calc(5rem_+_env(safe-area-inset-top))] pb-8 sm:min-h-[650px] sm:px-6 sm:pt-[calc(6rem_+_env(safe-area-inset-top))] sm:pb-10 lg:min-h-[720px] lg:px-10 lg:pb-12"
       >
         <div class="flex flex-col justify-between gap-6 lg:flex-row lg:items-end lg:gap-10">
           <!-- Left Editorial Spotlight Stack -->
