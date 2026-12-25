@@ -30,6 +30,7 @@
   interface Props {
     initialWorks: AnimeSummary[];
     watchlistIds: Set<number>;
+    catalogTag?: string | null;
     externalGenre?: string | null;
     externalQuery?: string | null;
     onSelectAnime: (work: AnimeSummary) => void;
@@ -39,6 +40,7 @@
   let {
     initialWorks,
     watchlistIds,
+    catalogTag = $bindable(null),
     externalGenre = null,
     externalQuery = null,
     onSelectAnime,
@@ -261,7 +263,7 @@
   }
 
   let spotlightWork = $derived(
-    initialWorks.find(w => w.bannerImage) ?? feature ?? initialWorks[0]
+    catalogTag ? items.find(w => w.bannerImage) : initialWorks.find(w => w.bannerImage) ?? feature ?? initialWorks[0]
   );
 
   async function fetchCatalog(pageToLoad: number, append: boolean) {
@@ -284,6 +286,7 @@
         status: status || undefined,
         q: searchQuery.trim() || undefined,
         format: selectedFormat || undefined,
+        tag: catalogTag ?? undefined,
         genre: selectedGenre !== 'All Genres' ? selectedGenre : undefined,
         platform: selectedPlatform || undefined,
         sort: sortBy,
@@ -324,8 +327,8 @@
     }
   });
 
-  let filterKey = $derived(JSON.stringify([searchQuery.trim(), selectedFormat, selectedGenre, selectedPlatform, sortBy, year, status]));
-  let hasFilters = $derived(Boolean(searchQuery || selectedFormat || selectedGenre !== 'All Genres' || selectedPlatform || year || status || sortBy !== 'POPULARITY_DESC'));
+  let filterKey = $derived(JSON.stringify([catalogTag, searchQuery.trim(), selectedFormat, selectedGenre, selectedPlatform, sortBy, year, status]));
+  let hasFilters = $derived(Boolean(catalogTag || searchQuery || selectedFormat || selectedGenre !== 'All Genres' || selectedPlatform || year || status || sortBy !== 'POPULARITY_DESC'));
 
   $effect(() => {
     void filterKey;
@@ -356,6 +359,7 @@
   });
 
   function resetFilters() {
+    catalogTag = null;
     cancelSuggestions();
     year = '';
     status = '';
@@ -382,6 +386,12 @@
       <div class="intro">
         <p class="eyebrow"><span></span> ANIME CATALOG</p>
         <h1>{#if $preferences.lang==='si'}ඊළඟ <em>ඇනිමේ එක සොයන්න.</em>{:else}Find your next <em>anime.</em>{/if}</h1>
+        {#if catalogTag}
+          <button type="button" class="mb-3 rounded-full border border-cyan-300/40 bg-cyan-400/10 px-4 py-2 text-sm font-semibold text-cyan-200 hover:bg-cyan-400/20"
+            aria-label={ 'Remove tag ' + catalogTag } onclick={() => (catalogTag = null)}>
+            Tag: {catalogTag} &times;
+          </button>
+        {/if}
         <div bind:this={searchContainerEl} class="relative z-40 w-full max-w-xl">
           <Search
             class="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-sky-300/60"

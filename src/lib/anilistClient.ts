@@ -1,3 +1,4 @@
+import { normalizeAnimeTags } from './shared/animeTags.ts';
 import {applyEpisodeArt, hasTmdbStill, tmdbStill, repeatedStills, stillIdentity} from './shared/episodeArt';
 import { recoverAired } from './shared/releaseTimeline';
 import type {
@@ -1008,6 +1009,7 @@ export async function fetchCatalogFromBrowser(opts: {
   signal?: AbortSignal;
   format?: string;
   genre?: string;
+  tag?: string;
   platform?: string;
   sort?: string;
   page?: number;
@@ -1015,6 +1017,7 @@ export async function fetchCatalogFromBrowser(opts: {
 }): Promise<CatalogPageResponse> {
   const q = (opts.q ?? '').trim();
   const formatRaw = (opts.format ?? '').trim();
+  const tag = opts.tag?.trim() || undefined;
   const genreRaw = (opts.genre ?? '').trim();
   const platformRaw = (opts.platform ?? '').trim();
   const sortRaw = (opts.sort ?? 'POPULARITY_DESC').trim();
@@ -1027,12 +1030,12 @@ export async function fetchCatalogFromBrowser(opts: {
   const sort = ALLOWED_SORTS.has(sortRaw) ? sortRaw : 'POPULARITY_DESC';
 
   const {year, status, signal} = opts;
-  const cacheKey = 'catalog_v3:' + JSON.stringify([q,format,genre,platformRaw,sort,page,perPage,year,status]);
+  const cacheKey = 'catalog_v4:' + JSON.stringify([q,format,genre,tag,platformRaw,sort,page,perPage,year,status]);
   const cached = getClientCached<CatalogPageResponse>(cacheKey);
   if (cached) return cached;
 
   // Only use the ranking endpoint when it can filter and sort the entire result set.
-  const canUseDirectMalCatalog = !q && !format && !genre && !licensedBy && !status && !year &&
+  const canUseDirectMalCatalog = !q && !format && !genre && !tag && !licensedBy && !status && !year &&
     (sort === 'POPULARITY_DESC' || sort === 'SCORE_DESC');
 
   if (canUseDirectMalCatalog) {
@@ -1114,8 +1117,8 @@ export async function fetchCatalogFromBrowser(opts: {
   };
   if (q) variables.search = q;
   if (format) variables.format = format;
-  if (genre === 'Mecha') variables.tag = genre;
-  else if (genre) variables.genre = genre;
+  if (tag) variables.tag = tag;
+  if (genre) variables.genre = genre;
   if (status) variables.status = status;
   if (year) variables.year = year;
   if (licensedBy) variables.licensedBy = licensedBy;
@@ -1393,7 +1396,7 @@ export async function fetchAnimeDetailFromBrowser(
           tags {
             name
             rank
-            isMediaSpoiler
+            isMediaSpoiler isGeneralSpoiler isAdult
           }
           trailer {
             id
@@ -1749,10 +1752,7 @@ export async function fetchAnimeDetailFromBrowser(
       titleLogo: null,
       bannerSrcSet: null,
       heroPoster: base.coverImage,
-      tags: (m?.tags ?? [])
-        .filter((t) => !t.isMediaSpoiler)
-        .slice(0, 8)
-        .map((t) => ({ name: t.name, rank: t.rank })),
+      tags: normalizeAnimeTags(m?.tags),
       trailer: m?.trailer ?? null,
       staff: (m?.staff?.edges ?? []).map((edge) => ({
         id: edge.node.id,

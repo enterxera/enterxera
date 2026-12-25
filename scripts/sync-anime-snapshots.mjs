@@ -1,3 +1,4 @@
+import { normalizeAnimeTags } from '../src/lib/shared/animeTags.ts';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -106,7 +107,7 @@ async function buildAndSaveSnapshot(malId, baseUrl, outDir) {
         startDate { year month day }
         nextAiringEpisode { airingAt episode timeUntilAiring }
         siteUrl
-        tags { name rank isMediaSpoiler }
+        tags { name rank isMediaSpoiler isGeneralSpoiler isAdult }
         trailer { id site thumbnail }
         staff(perPage: 12, sort: RELEVANCE) {
           edges { role node { id name { full native } } }
@@ -226,10 +227,7 @@ async function buildAndSaveSnapshot(malId, baseUrl, outDir) {
       : (m?.studios?.nodes ?? []).map((n) => n.name).filter(Boolean),
     nextAiringEpisode: m?.nextAiringEpisode ?? null,
     siteUrl: `https://myanimelist.net/anime/${malId}`,
-    tags: (m?.tags ?? [])
-      .filter((t) => !t.isMediaSpoiler)
-      .slice(0, 8)
-      .map((t) => ({ name: t.name, rank: t.rank })),
+    tags: normalizeAnimeTags(m?.tags),
     trailer: m?.trailer ?? null,
     staff: (m?.staff?.edges ?? []).map((e) => ({
       id: e.node.id,

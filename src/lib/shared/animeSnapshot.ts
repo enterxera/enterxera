@@ -1,3 +1,4 @@
+import { normalizeAnimeTags } from './animeTags.ts';
 import { repeatedStills, stillIdentity, tmdbStill } from './episodeArt.ts';
 import type {
   AnimeAwardItem,
@@ -329,21 +330,7 @@ function sanitizeDetail(raw: unknown, malId: number): AnimeDetail | null {
   const r = raw as Record<string, unknown>;
   const awards = sanitizeAwards(r.awards);
 
-  const tags = Array.isArray(r.tags)
-    ? r.tags
-        .slice(0, 24)
-        .map((t) => {
-          if (!t || typeof t !== 'object') return null;
-          const tr = t as Record<string, unknown>;
-          const name = stripControlChars(tr.name, 80);
-          if (!name) return null;
-          return {
-            name,
-            rank: finiteNumberOrNull(tr.rank, 0, 100) ?? 0,
-          };
-        })
-        .filter((x): x is { name: string; rank: number } => Boolean(x))
-    : [];
+  const tags = normalizeAnimeTags(r.tags);
 
   const trailerRaw = r.trailer as Record<string, unknown> | null | undefined;
   const trailer =

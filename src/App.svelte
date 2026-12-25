@@ -126,6 +126,7 @@
   let activeCharacterSeo = $state<CharacterPageSeo | null>(untrack(() => initialCharacterSeo));
   let watchlistFilter = $state<WatchStatus | 'All'>('All');
   let watchlistOpen = $state(false);
+  let catalogTag = $state<string | null>(null);
   let footerGenre = $state<string | null>(null);
   let globalSearchQuery = $state<string | null>(null);
   let watchlist = $state<WatchlistEntry[]>([]);
@@ -646,12 +647,14 @@
 
   async function jumpToGenre(genre: string) {
     globalSearchQuery = null;
+    catalogTag = null;
     footerGenre = genre;
     await navigateToView('browse');
   }
 
   async function jumpToSearch(query: string) {
     footerGenre = null;
+    catalogTag = null;
     globalSearchQuery = query;
     await navigateToView('browse');
   }
@@ -770,6 +773,12 @@
           onBack={closeAnimeDetail}
           onSelectAnimeId={openAnimeDetail}
           onSelectCharacterId={openCharacterDetail}
+          onSelectTag={(name) => {
+            footerGenre = null;
+            globalSearchQuery = null;
+            catalogTag = name;
+            void navigateToView('browse');
+          }}
           onDetailLoaded={handleDetailLoaded}
           onSetWatchStatus={setWatchStatusForWork}
           onToggleWatchlist={toggleWatchlist}
@@ -902,6 +911,7 @@
         <div class="pt-20 md:pt-14">
           <CatalogSection
             initialWorks={trending}
+            bind:catalogTag
             externalGenre={footerGenre}
             externalQuery={globalSearchQuery}
             {watchlistIds}

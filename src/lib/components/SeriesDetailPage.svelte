@@ -87,6 +87,7 @@
     watchlistIds: Set<number>;
     onBack: () => void;
     onSelectAnimeId: (id: number) => void;
+    onSelectTag: (name: string) => void;
     onSelectCharacterId?: (characterId: number) => void;
     onDetailLoaded?: (detail: AnimeDetail) => void;
     onSetWatchStatus: (work: AnimeSummary, status: WatchStatus | null) => void;
@@ -99,6 +100,7 @@
     watchlistIds,
     onBack,
     onSelectAnimeId,
+    onSelectTag,
     onSelectCharacterId,
     onDetailLoaded,
     onSetWatchStatus,
@@ -161,6 +163,7 @@
   let activeEmbedId = $state<string | null>(null);
   let activeEpisodeIndex = $state<number | null>(null);
   let currentSnapshot = $state<AnimePageSnapshot | null>(null);
+  let expandedTagsFor = $state<number | null>(null);
   let episodeQuery = $state('');
   let episodeFilter = $state<'all' | 'canon' | 'filler'>('all');
   let episodeProgressMap = $state<Record<string, EpisodeWatchProgressEntry>>({});
@@ -2363,11 +2366,12 @@
             {#if detail.tags.length > 0}
               <div class="mt-6 border-t border-sky-300/15 pt-5">
                 <div class="text-xs font-bold tracking-wider text-slate-300 uppercase">
-                  Top Series Themes
+                  Series tags ({detail.tags.length})
                 </div>
                 <div class="mt-3 space-y-2.5">
-                  {#each detail.tags.slice(0, 5) as tag (tag.name)}
-                    <div>
+                  {#each (expandedTagsFor === detail.id ? detail.tags : detail.tags.slice(0, 5)) as tag (tag.name)}
+                    <button type="button" class="block min-h-11 w-full rounded-lg px-2 text-left hover:bg-sky-400/10 focus-visible:outline-cyan-300"
+                      onclick={() => onSelectTag(tag.name)} aria-label={'Browse ' + tag.name + ', relevance ' + tag.rank + '%'}>
                       <div class="flex items-center justify-between text-xs">
                         <span class="font-medium text-slate-200">{tag.name}</span>
                         <span class="font-mono text-[#38BDF8] tabular-nums">{tag.rank}%</span>
@@ -2378,8 +2382,15 @@
                           style={`width: ${tag.rank}%`}
                         ></div>
                       </div>
-                    </div>
+                    </button>
                   {/each}
+                  {#if detail.tags.length > 5}
+                    <button type="button" class="min-h-11 w-full text-sm font-semibold text-cyan-300 hover:underline"
+                      aria-expanded={expandedTagsFor === detail.id}
+                      onclick={() => (expandedTagsFor = expandedTagsFor === detail.id ? null : detail.id)}>
+                      {expandedTagsFor === detail.id ? 'Show fewer tags' : 'Show all ' + detail.tags.length + ' tags'}
+                    </button>
+                  {/if}
                 </div>
               </div>
             {/if}
