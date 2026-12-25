@@ -217,6 +217,18 @@
       onSelectAnimeId(targetId);
     }
   }
+
+  function revealProgress(track: HTMLElement) {
+    if (typeof IntersectionObserver === 'undefined') return;
+    track.classList.add('waiting');
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      track.classList.remove('waiting');
+      observer.disconnect();
+    });
+    observer.observe(track);
+    return { destroy: () => observer.disconnect() };
+  }
 </script>
 
 <section id="detail-watch-order" class="scroll-mt-36 mx-auto max-w-[1440px] px-4 pt-10 sm:px-6 sm:pt-14 lg:px-10">
@@ -254,8 +266,12 @@
             {#if step.coverImage}<img class="my-2 aspect-[5/4] w-full rounded-lg object-cover object-top" loading="lazy" decoding="async" alt="" src={step.coverImage}/>{/if}
             <strong>{step.title}</strong>
             {#if step.episodes}
-              <progress class="mt-2 w-full accent-cyan-400" aria-label={step.title} value={progress[step.id]?.watchedEpisodes.length??0} max={step.episodes}></progress>
-              <span>{progress[step.id]?.watchedEpisodes.length??0} / {step.episodes} watched</span>
+              {@const watched = progress[step.id]?.watchedEpisodes.length ?? 0}
+              <progress class="sr-only" aria-label={step.title} value={watched} max={step.episodes}></progress>
+              <span class="watch-track" aria-hidden="true" use:revealProgress>
+                <span class="watch-fill" style:--fraction={Math.min(1, watched / step.episodes)}></span>
+              </span>
+              <span class="tabular-nums">{watched} / {step.episodes} watched</span>
             {/if}
           </button>
         {/each}
@@ -613,3 +629,28 @@
     {/if}
   {/if}
 </section>
+
+<style>
+  .watch-track {
+    display: block;
+    height: 6px;
+    margin: 10px 0 6px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: rgb(148 184 222 / 22%);
+  }
+
+  .watch-fill {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, #2584ff, #22d3ee, #75f6e7);
+    transform-origin: left;
+    transform: scaleX(var(--fraction));
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .watch-track:global(.waiting) .watch-fill { transform: scaleX(0); }
+    .watch-fill { transition: transform 850ms cubic-bezier(.22, 1, .36, 1); }
+  }
+</style>
